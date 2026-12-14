@@ -62,10 +62,10 @@ class BasicsTest(CliTestCase):
         code, out, _ = self.ryx("--version")
         self.assertEqual((code, out.strip()), (0, "ryx 0.1.0"))
 
-    def test_modules_lista_os_seis(self):
+    def test_modules_lista_os_sete(self):
         code, out, _ = self.ryx("modules")
         self.assertEqual(code, 0)
-        for name in ("shell", "diagnostics", "packages", "server", "automation", "ai"):
+        for name in ("shell", "diagnostics", "packages", "server", "automation", "ai", "tasks"):
             self.assertIn(f"{name} [experimental, ligado]", out)
 
     def test_uso_incorreto_sai_com_2(self):
@@ -315,6 +315,47 @@ class AutomationFlowTest(CliTestCase):
         code, out, _ = self.ryx("automation", "run", "prune-backups", "--apply")
         self.assertIn("[simulação]", out)
         self.assertEqual(self.ryx("automation", "run", "nao-existe")[0], 1)
+
+
+class TasksFlowTest(CliTestCase):
+    """Fila entre processos: enfileira num processo, roda noutro (reinício real, §26 passo 4)."""
+
+    def setUp(self):
+        super().setUp()
+        self.config = self.ryx_home / "config"
+        write(self.config / "config.toml", '[core]\nlog_level = "info"\n')
+
+    def test_enfileira_em_um_processo_e_roda_em_outro(self):
+        code, out, _ = self.ryx("tasks", "submit", "checksum", "config.toml")
+        self.assertEqual(code, 0)
+        self.assertIn("[simulação]", out)
+        self.assertEqual(self.ryx("tasks", "list")[1].strip(), "nenhuma tarefa")
+
+        code, out, _ = self.ryx("tasks", "submit", "checksum", "config.toml", "--apply")
+        self.assertEqual(code, 0, out)
+        task_id = out.split()[1]
+
+        code, out, _ = self.ryx("tasks", "run", "--apply")  # processo novo, sem memória do anterior
+        self.assertEqual(code, 0, out)
+        self.assertIn("1 tarefa(s) processada(s), 0 falha(s)", out)
+
+        code, out, _ = self.ryx("tasks", "show", task_id)
+        self.assertEqual(code, 0)
+        self.assertIn("estado: SUCCEEDED", out)
+        self.assertIn("sha256: ", out)
+
+    def test_argumento_fora_da_raiz_e_erro_de_usuario(self):
+        code, _, err = self.ryx("tasks", "submit", "checksum", "../segredo", "--apply")
+        self.assertEqual(code, 1)
+        self.assertIn("erro: tarefa recusada", err)
+        self.assertNotIn("Traceback", err)
+
+    def test_cancelar_e_simulado_sem_apply(self):
+        task_id = self.ryx("tasks", "submit", "checksum", "config.toml", "--apply")[1].split()[1]
+        code, out, _ = self.ryx("tasks", "cancel", task_id)
+        self.assertEqual(code, 0)
+        self.assertIn("[simulação]", out)
+        self.assertIn("estado: QUEUED", self.ryx("tasks", "show", task_id)[1])
 
 
 if __name__ == "__main__":

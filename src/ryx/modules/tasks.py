@@ -1,0 +1,136 @@
+"""Fila de tarefas limitadas pela CLI: submit, list, show, run, cancel.
+
+Escritas são simulação sem --apply.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+
+from ryx.modules import UserError, add_apply_flags
+from ryx.permissions import Risk, decide
+from ryx.registry import Context, ModuleSpec
+from ryx.taskqueue import FAILED, KINDS, TaskError, TaskQueue
+
+SPEC = ModuleSpec("tasks", "fila persistente de tarefas limitadas (checksum)")
+QUEUE_FILE = "tasks.json"
+
+
+def _queue(ctx: Context) -> TaskQueue:
+    return TaskQueue(
+        ctx.paths.state_dir / QUEUE_FILE,
+        root=ctx.paths.config_dir,
+        owner=f"pid-{os.getpid()}",
+    )
+
+
+def _submit(args: argparse.Namespace, ctx: Context) -> int:
+    decision = decide(Risk.REVERSIBLE, args.apply, args.yes)
+    queue = _queue(ctx)
+    if not decision.execute:
+        # Valida sem gravar: argumento ruim aparece já na simulação.
+        try:
+            KINDS[args.kind].check_args({"path": args.path})
+        except TaskError as exc:
+            raise UserError(str(exc)) from exc
+        ctx.out(f"[simulação] enfileirar {args.kind} de {args.path} ({decision.reason})")
+        return 0
+    try:
+        task = queue.submit(args.kind, {"path": args.path})
+    except TaskError as exc:
+        raise UserError(str(exc)) from exc
+    if task["state"] == FAILED:
+        raise UserError(f"tarefa recusada: {task['error']}")
+    ctx.out(f"tarefa {task['id']} enfileirada ({task['kind']}, {task['args']['path']})")
+    return 0
+
+
+def _list(_args: argparse.Namespace, ctx: Context) -> int:
+    tasks = _queue(ctx).list_tasks()
+    if not tasks:
+        ctx.out("nenhuma tarefa")
+        return 0
+    for task in tasks:
+        detail = f" — {task['error']}" if task["error"] else ""
+        tries = f"{task['attempts']}/{task['max_attempts']}"
+        ctx.out(f"{task['id']} {task['state']} {task['kind']} tentativas {tries}{detail}")
+    return 0
+
+
+def _show(args: argparse.Namespace, ctx: Context) -> int:
+    try:
+        task = _queue(ctx).get(args.id)
+    except TaskError as exc:
+        raise UserError(str(exc)) from exc
+    ctx.out(f"id: {task['id']}")
+    ctx.out(f"estado: {task['state']}")
+    ctx.out(f"tipo: {task['kind']} {task['args']}")
+    ctx.out(f"tentativas: {task['attempts']}/{task['max_attempts']}")
+    if task["error"]:
+        ctx.out(f"erro: {task['error']}")
+    if task["result"]:
+        for key, value in task["result"].items():
+            ctx.out(f"{key}: {value}")
+    ctx.out("histórico:")
+    for step in task["history"]:
+        ctx.out(f"  {step['at']} {step['from']} → {step['to']} ({step['why']})")
+    return 0
+
+
+def _run(args: argparse.Namespace, ctx: Context) -> int:
+    decision = decide(Risk.REVERSIBLE, args.apply, args.yes)
+    queue = _queue(ctx)
+    if not decision.execute:
+        queued = [t["id"] for t in queue.list_tasks() if t["state"] == "QUEUED"]
+        ctx.out(f"[simulação] rodar {len(queued)} tarefa(s) na fila ({decision.reason})")
+        return 0
+    try:
+        finished = queue.run_pending()
+    except TaskError as exc:
+        raise UserError(str(exc)) from exc
+    for task in finished:
+        ctx.out(f"{task['id']} {task['state']} {task['kind']}")
+    failed = [t for t in finished if t["state"] == FAILED]
+    ctx.out(f"{len(finished)} tarefa(s) processada(s), {len(failed)} falha(s)")
+    return 1 if failed else 0
+
+
+def _cancel(args: argparse.Namespace, ctx: Context) -> int:
+    decision = decide(Risk.REVERSIBLE, args.apply, args.yes)
+    if not decision.execute:
+        ctx.out(f"[simulação] cancelar {args.id} ({decision.reason})")
+        return 0
+    try:
+        task = _queue(ctx).cancel(args.id)
+    except TaskError as exc:
+        raise UserError(str(exc)) from exc
+    ctx.out(f"tarefa {task['id']} cancelada")
+    return 0
+
+
+def add_parser(subparsers: argparse._SubParsersAction) -> None:
+    parser = subparsers.add_parser("tasks", help=SPEC.summary)
+    actions = parser.add_subparsers(dest="action", required=True)
+    submit = actions.add_parser("submit", help="enfileira uma tarefa embutida")
+    submit.add_argument("kind", choices=sorted(KINDS))
+    submit.add_argument("path", help="caminho relativo à pasta de config (ex.: config.toml)")
+    add_apply_flags(submit)
+    actions.add_parser("list", help="lista as tarefas e o estado de cada uma")
+    show = actions.add_parser("show", help="mostra uma tarefa e o histórico de estados")
+    show.add_argument("id")
+    run_parser = actions.add_parser("run", help="recupera tarefas interrompidas e roda a fila")
+    add_apply_flags(run_parser)
+    cancel = actions.add_parser("cancel", help="cancela uma tarefa que ainda está na fila")
+    cancel.add_argument("id")
+    add_apply_flags(cancel)
+
+
+_HANDLERS = {"submit": _submit, "list": _list, "show": _show, "run": _run, "cancel": _cancel}
+
+
+def run(args: argparse.Namespace, ctx: Context) -> int:
+    handler = _HANDLERS.get(args.action)
+    if handler is None:
+        raise UserError(f"ação desconhecida: {args.action}")
+    return handler(args, ctx)

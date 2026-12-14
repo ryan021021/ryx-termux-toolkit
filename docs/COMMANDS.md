@@ -59,6 +59,26 @@ Só leitura. Fora do Termux só avisa.
 | `ryx automation run prune-backups [--apply --yes]` | sensível | apaga backups além de `backup.keep` |
 | `ryx automation crontab` | leitura | imprime linhas de cron **sugeridas** (não instala) |
 
+## `tasks`
+
+Fila persistente de tarefas limitadas (v2.1 §7). Estado em `state/tasks.json`, escrita atômica.
+Máquina de estados: `CREATED → VALIDATED → QUEUED → RUNNING → SUCCEEDED`, com `FAILED` e `CANCELLED`.
+
+| Comando | Risco | O que faz |
+|---|---|---|
+| `ryx tasks submit checksum ARQUIVO [--apply]` | reversível | enfileira o SHA-256 de `ARQUIVO`, caminho relativo à pasta de config |
+| `ryx tasks list` | leitura | lista as tarefas, estado, tentativas e erro |
+| `ryx tasks show ID` | leitura | mostra a tarefa, o resultado e o histórico de estados |
+| `ryx tasks run [--apply]` | reversível | recupera tarefas com lease vencido e roda a fila em ordem de criação |
+| `ryx tasks cancel ID [--apply]` | reversível | cancela tarefa que ainda está em `QUEUED` |
+
+Limites: caminho com `..`, absoluto, com barra invertida ou `:` é recusado no envio e de novo na execução (symlink criado
+depois não escapa da pasta de config). Arquivo maior que 16 MiB é recusado. Uma tarefa `RUNNING` cujo lease
+(60 s para `checksum`) venceu volta à fila com nova tentativa, até 2 tentativas no total; depois vira `FAILED`.
+Resultado que chega depois do lease ou depois de uma recuperação é descartado.
+Se `tasks.lock` ficar para trás (processo morto no meio de uma alteração), a fila recusa escrever até você apagá-lo
+com a certeza de que nenhum `ryx` está rodando.
+
 ## `ai`
 
 `ryx ai check` — para cada provedor em `ai.providers` (`claude`, `gemini`, `codex`): instalado?, versão e se a
