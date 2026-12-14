@@ -59,6 +59,14 @@ Só leitura. Fora do Termux só avisa.
 | `ryx automation run prune-backups [--apply --yes]` | sensível | apaga backups além de `backup.keep` |
 | `ryx automation crontab` | leitura | imprime linhas de cron **sugeridas** (não instala) |
 
+Cada rotina tem um orçamento (v2.1 §23), mostrado no `list`. Antes de rodar, `run` recusa e explica:
+rotina desligada (`enabled`), em pausa (`cooldown_seconds`, contado da última execução gravada, com
+sucesso ou falha), fora da tomada ou com carga não medida (`require_charging`) e rotina que usa rede
+sem `allow_cellular_data`. Na execução, tenta até `max_attempts` vezes e corta cada tentativa em
+`max_runtime_seconds` (onde não há SIGALRM, como no Windows, avisa que o limite não vale). Rotinas
+que gravam guardam o último resultado em `state.json`, na chave `automation`; rotinas de leitura não
+guardam histórico, então não entram em pausa.
+
 ## `tasks`
 
 Fila persistente de tarefas limitadas (v2.1 §7). Estado em `state/tasks.json`, escrita atômica.

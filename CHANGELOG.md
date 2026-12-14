@@ -11,10 +11,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 - `ryx tasks`: fila persistente de tarefas com máquina de estados (`CREATED` a `CANCELLED`), lease,
   recuperação após reinício e tarefa `checksum` (SHA-256 de arquivo relativo à pasta de config).
   Caminho com `..`, absoluto, barra invertida ou `:` é recusado no envio e de novo na execução.
-- Orçamento de automação (`Budget`) com os sete campos da v2.1 §23, validados. `enabled` e
-  `require_confirmation` já são aplicados; `max_attempts`, `cooldown_seconds`, `max_runtime_seconds`,
-  `allow_cellular_data` e `require_charging` são validados e declarados, mas ainda não ligados ao runtime.
-  A fila usa limites próprios de cada tipo de tarefa.
+- Orçamento de automação (`Budget`) com os sete campos da v2.1 §23, validados e aplicados em
+  `ryx automation run`: `enabled`, `require_confirmation`, `cooldown_seconds` (pausa depois de cada
+  execução, também depois de falha, guardada em `state.json`), `require_charging` (carga não medida
+  conta como fora da tomada), `allow_cellular_data` (rotina com rede não roda sem ele, porque o tipo
+  de rede não é medido), `max_attempts` e `max_runtime_seconds` (SIGALRM; no Windows o limite não é
+  aplicado e a saída avisa). As rotinas embutidas não mudaram de orçamento. A fila usa limites próprios
+  de cada tipo de tarefa.
 - `ryx doctor` mostra `nó: <estado> (severidade: …)`; `--json` acrescenta `node_state` e `severity`.
 - `docs/COMPATIBILITY.md`: matriz de compatibilidade com PASS, FAIL, BLOCKED, NOT RUN e NOT VERIFIED.
 

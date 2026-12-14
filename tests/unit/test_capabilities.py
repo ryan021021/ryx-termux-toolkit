@@ -173,6 +173,39 @@ class BateriaTest(unittest.TestCase):
         self.assertEqual(cap.state, caps.UNKNOWN)
 
 
+class CargaTest(unittest.TestCase):
+    def read(self, termux, which, tabela):
+        return caps.read_charging(termux, which=which, status=status_de(tabela))
+
+    def bateria(self, saida, code=0):
+        return self.read(True, lambda c: f"/bin/{c}", {"termux-battery-status": (code, saida)})
+
+    def test_fora_do_termux_nao_mede(self):
+        self.assertIsNone(self.read(False, lambda c: f"/bin/{c}", {})[0])
+
+    def test_sem_termux_api_nao_mede(self):
+        charging, evidence = self.read(True, lambda _c: None, {})
+        self.assertIsNone(charging)
+        self.assertIn("termux-api", evidence)
+
+    def test_comando_que_nao_respondeu_nao_mede(self):
+        self.assertIsNone(self.read(True, lambda c: f"/bin/{c}", {})[0])
+
+    def test_na_tomada_e_fora_dela(self):
+        casos = (("PLUGGED_AC", True), ("PLUGGED_USB", True), ("UNPLUGGED", False))
+        for plugged, esperado in casos:
+            with self.subTest(plugged=plugged):
+                charging, evidence = self.bateria(json.dumps({"plugged": plugged}))
+                self.assertIs(charging, esperado)
+                self.assertEqual(evidence, f"plugged={plugged}")
+
+    def test_resposta_sem_plugged_ou_invalida_nao_mede(self):
+        casos = (("{}", 0), ('{"plugged": 1}', 0), ("lixo", 0), ('{"plugged": "AC"}', 1))
+        for saida, code in casos:
+            with self.subTest(saida=saida, code=code):
+                self.assertIsNone(self.bateria(saida, code)[0])
+
+
 class PerfilA15Test(unittest.TestCase):
     """Simulação do A15 medido na Fase 0 (não é prova no aparelho).
 

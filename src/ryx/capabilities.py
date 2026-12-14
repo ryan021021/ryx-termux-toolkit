@@ -153,6 +153,32 @@ def probe_battery(
     return cap(SUPPORTED, f"{level}%")
 
 
+def read_charging(
+    is_termux: bool, which: Which = shutil.which, status: Status = run_status
+) -> tuple[bool | None, str]:
+    """Na tomada? (True, False ou None quando não deu para medir) e a evidência.
+
+    Usa o campo `plugged` do termux-battery-status; qualquer valor diferente de UNPLUGGED conta
+    como ligado na energia. Fora do Termux, ou sem resposta, devolve None: nunca adivinha.
+    """
+    if not is_termux:
+        return None, "carga só é medida no Termux, pelo termux-api"
+    if which(BATTERY_COMMAND) is None:
+        return None, "termux-api não instalado"
+    result = status([BATTERY_COMMAND])
+    if result is None:
+        return None, f"{BATTERY_COMMAND} não respondeu"
+    code, out = result
+    try:
+        data = json.loads(out) if code == 0 else None
+    except ValueError:
+        data = None
+    plugged = data.get("plugged") if isinstance(data, dict) else None
+    if not isinstance(plugged, str) or not plugged:
+        return None, f"{BATTERY_COMMAND} não informou se está na tomada (código {code})"
+    return plugged != "UNPLUGGED", f"plugged={plugged}"
+
+
 def collect(
     is_termux: bool,
     which: Which = shutil.which,

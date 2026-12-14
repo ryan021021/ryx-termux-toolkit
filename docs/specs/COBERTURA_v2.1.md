@@ -38,7 +38,11 @@ Cada seção da [v2.1](KRAKEN_MESH_v2.1.md) contra o que existe. Fonte: `grep` e
 | T109 matriz de compatibilidade | feita | esta atualização | `docs/COMPATIBILITY.md` |
 | CI (§20) | rodou pela primeira vez no PR #1; verde em `c28a9e0` (Ubuntu 3.11–3.13, macOS 3.12–3.13, lint e segurança) | `1bc5be3`, `c28a9e0` | `docs/COMPATIBILITY.md`, linhas CI1 a CI3 e L4 |
 
-Ainda aberto, pela própria matriz: rodar a fila, o orçamento e o estado do nó no A15 (linhas A15-6 e A15-7);
-ligar `max_attempts`, `cooldown_seconds`, `max_runtime_seconds`, `allow_cellular_data` e `require_charging`
-ao runtime (hoje o `Budget` de `automation` não é lido pela fila, e `cooldown_seconds` não é aplicado em
-lugar nenhum); e o segundo aparelho para os passos 5 a 12 do MVP (BLOCKED).
+Ainda aberto, pela própria matriz: rodar a fila, o orçamento e o estado do nó no A15 (linhas A15-6 e A15-7,
+com `scripts/verificar-a15.sh`); e o segundo aparelho para os passos 5 a 12 do MVP (BLOCKED).
+
+T110 completada depois: os sete campos do orçamento valem em `ryx automation run` (pausa, tomada, rede,
+tentativas e limite de tempo), com 14 testes novos e 6 mutantes mortos. Limites conhecidos: o tipo de rede
+não é medido, então `allow_cellular_data=false` só bloqueia rotina que declara usar rede (nenhuma embutida
+usa); a tomada só é medida no Termux com termux-api; o limite de tempo não vale no Windows. A fila (T108)
+continua com limites próprios por tipo de tarefa.
