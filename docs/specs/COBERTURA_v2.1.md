@@ -36,6 +36,7 @@ Cada seção da [v2.1](KRAKEN_MESH_v2.1.md) contra o que existe. Fonte: `grep` e
 | T110 orçamento de automação (§23) | feita para validação e para `enabled` e `require_confirmation` | `3be0872` | `tests/unit/test_automation.py` |
 | T108 fila persistente, máquina de estados e `checksum` (F1) | feita para Linux; falta rodar no aparelho | `2e2f8b5` | `tests/unit/test_taskqueue.py`, `tests/integration/test_cli.py` |
 | T109 matriz de compatibilidade | feita | esta atualização | `docs/COMPATIBILITY.md` |
+| CI (§20) | rodou pela primeira vez no PR #1; verde em `c28a9e0` (Ubuntu 3.11–3.13, macOS 3.12–3.13, lint e segurança) | `1bc5be3`, `c28a9e0` | `docs/COMPATIBILITY.md`, linhas CI1 a CI3 e L4 |
 
 Ainda aberto, pela própria matriz: rodar a fila, o orçamento e o estado do nó no A15 (linhas A15-6 e A15-7);
 ligar `max_attempts`, `cooldown_seconds`, `max_runtime_seconds`, `allow_cellular_data` e `require_charging`
