@@ -5,6 +5,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 ## [Unreleased]
 
 ### Adicionado
+- `scripts/verificar-a15.sh antes|depois`: roda no Termux as checagens A15-6 e A15-7 da matriz de
+  compatibilidade (suíte, `doctor`, orçamento e fila com reinício real) numa pasta isolada e grava
+  um relatório com `RESULTADO …: PASS/FAIL`.
 - `ryx tasks`: fila persistente de tarefas com máquina de estados (`CREATED` a `CANCELLED`), lease,
   recuperação após reinício e tarefa `checksum` (SHA-256 de arquivo relativo à pasta de config).
   Caminho com `..`, absoluto, barra invertida ou `:` é recusado no envio e de novo na execução.

@@ -36,8 +36,8 @@ Regras desta matriz:
 | A15-3 | A15 | `backup create`/`list`/`verify`/`restore` com e sem `--apply` | **PASS** | `5597d76` | `íntegro`, restauração só dentro do destino | commit `5597d76` |
 | A15-4 | A15 | `shell install --apply` e idempotência | **PASS** | `5597d76` | 2ª execução: `nada a fazer` | commit `5597d76` |
 | A15-5 | A15 | Capacidades: `proc.loadavg` negado e `battery.read` via termux-api | **PASS** | `95f11ec` (T104) | ADR-0003: `UNSUPPORTED` e `SUPPORTED` medidos no aparelho em 21/10 | não reexecutado no HEAD |
-| A15-6 | A15 | `doctor` com nó, severidade e orçamento de automação (T110, T111) | **NOT RUN** | — | — | falta rodar no aparelho |
-| A15-7 | A15 | Fila: `tasks submit`, `run` e `show` no aparelho, com reinício real | **NOT RUN** | — | só Linux (L3) | falta rodar no aparelho antes de dizer que funciona no Termux |
+| A15-6 | A15 | `doctor` com nó, severidade e orçamento de automação (T110, T111) | **NOT RUN** | — | — | falta rodar no aparelho: `sh scripts/verificar-a15.sh antes` |
+| A15-7 | A15 | Fila: `tasks submit`, `run` e `show` no aparelho, com reinício real | **NOT RUN** | — | só Linux (L3) | falta rodar no aparelho antes de dizer que funciona no Termux: `verificar-a15.sh antes`, fechar o Termux, `verificar-a15.sh depois` |
 | A15-8 | A15 | `packages install --apply` (`pkg install`) | **NOT VERIFIED** | — | — | não há transcrição no HEAD |
 | A15-9 | A15 | `server status` e checagem do sshd (T106) | **NOT VERIFIED** | — | `VERIFICATION.md` registra um aviso falso de `sv` na 1ª rodada, tratado na T106 | sem nova rodada depois da T106 |
 | A15-10 | A15 | Simulação de perfil do A15 (`tests/compatibility/`) | **NOT RUN** como aparelho | `2e2f8b5` | roda em L1, mas a fixture é simulada (`_meta.simulated`) | não é prova de aparelho |

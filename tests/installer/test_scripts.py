@@ -315,6 +315,35 @@ class ScriptsDirTest(ScriptTestCase):
         self.assertEqual(code, 0, out)
         self.assertNotIn("PLANTADO", out)
 
+    def a15(self, fase):
+        return self.sh("scripts/verificar-a15.sh", fase, env={"RYX_VERIFICAR_SEM_SUITE": "1"})
+
+    def test_verificar_a15_sem_fase_e_erro_de_uso(self):
+        code, _, err = self.sh("scripts/verificar-a15.sh")
+        self.assertEqual(code, 2)
+        self.assertIn("uso:", err)
+
+    def test_verificar_a15_antes_e_depois_em_processos_separados(self):
+        code, out, _ = self.a15("antes")
+        self.assertEqual(code, 0, out)
+        self.assertIn("RESULTADO A15-6: PASS", out)
+        self.assertTrue((self.ryx_home / "relatorio-antes.txt").is_file())
+        code, out, _ = self.a15("depois")
+        self.assertEqual(code, 0, out)
+        self.assertIn("RESULTADO A15-7: PASS", out)
+
+    def test_verificar_a15_depois_sem_antes_falha(self):
+        code, out, _ = self.a15("depois")
+        self.assertEqual(code, 1)
+        self.assertIn("rode a fase 'antes' primeiro", out)
+
+    def test_verificar_a15_reprova_quando_a_tarefa_falha(self):
+        self.assertEqual(self.a15("antes")[0], 0)
+        (self.ryx_home / "config" / "amostra.txt").unlink()
+        code, out, _ = self.a15("depois")
+        self.assertEqual(code, 1, out)
+        self.assertIn("RESULTADO A15-7: FAIL", out)
+
     def test_verify_install_antes_e_depois(self):
         code, out, _ = self.sh("scripts/verify-install.sh")
         self.assertEqual(code, 1)
