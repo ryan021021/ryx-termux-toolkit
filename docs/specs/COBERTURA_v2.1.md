@@ -50,3 +50,6 @@ continua com limites próprios por tipo de tarefa.
 §21 depois: o instalador grava manifesto com SHA-256 e o `--purge` remove só pelo manifesto e só o que não mudou
 (conservador no conflito), com 6 testes novos e 4 mutantes mortos. Ainda fora do contrato: aprovação antes de
 mudança grande (o `install.sh` instala sem perguntar; `--dry-run` mostra o plano) e transação/rollback da cópia.
+
+§24 e §19 depois: o modelo de PR (`.github/PULL_REQUEST_TEMPLATE.md`) tem as seções de testes bloqueados, limites
+conhecidos, segurança e próximo passo, e os itens condicionais da §19 (estado persistido, instalador, IA).

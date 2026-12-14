@@ -5,6 +5,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 ## [Unreleased]
 
 ### Adicionado
+- Modelo de PR com as seções do relatório da v2.1 §24 (testes falhados, bloqueados ou não rodados; limites
+  conhecidos; segurança; próximo passo) e os itens condicionais do "pronto quando" da §19.
 - Manifesto de instalação (v2.1 §21): `install.sh` grava `.ryx-manifest` com o SHA-256 do que copia, e
   `uninstall.sh --purge` apaga só o que ainda bate com ele; arquivo mudado depois ou trocado por link
   simbólico fica e é listado. Sem manifesto, o `--purge` não apaga nada. O `install.sh` passa a dizer
