@@ -44,8 +44,8 @@ Regras desta matriz:
 | W1 | W | Suíte no Windows | **NOT VERIFIED** | — | `docs/specs/COBERTURA_v2.1.md` cita "295 OK no Windows", sem transcrição | o mesmo documento cita 320 no A15, então os números não batem; não usar como prova |
 | CI1 | CI | Suíte e instalação isolada em `ubuntu-latest` com Python 3.11, 3.12 e 3.13 | **PASS** | `c28a9e0` | job `unittest` de cada versão com sucesso | — |
 | CI2 | CI | Suíte e instalação isolada em `macos-latest` com Python 3.12 e 3.13 | **PASS** | `c28a9e0` | job `unittest` de cada versão com sucesso | no `4507f16` o 3.13 falhava: `bootstrap.sh` ignorava `$TMPDIR` no macOS (corrigido em `c28a9e0`) |
-| CI3 | CI | Suíte e instalação isolada em `macos-latest` com Python 3.11 | **NOT RUN** | `c28a9e0` | job ainda na fila do GitHub quando esta matriz foi escrita | atualizar com o resultado do job |
-| PY1 | CI | Python 3.11 e 3.12 (mínimo declarado 3.11) | **PASS** | `c28a9e0` | CI1 e CI2 (Ubuntu 3.11 e 3.12, macOS 3.12) | 3.14 só no A15 (`5597d76`); no Termux só 3.14.8 foi medido |
+| CI3 | CI | Suíte e instalação isolada em `macos-latest` com Python 3.11 | **PASS** | `ba7e04e` | job `unittest (macos-latest, 3.11)` 151704348145: `Ran 429 tests`, `OK` | `ba7e04e` só muda documentação em relação a `c28a9e0`; o job do 3.11 no `c28a9e0` ficou na fila e não rodou |
+| PY1 | CI | Python 3.11 e 3.12 (mínimo declarado 3.11) | **PASS** | `c28a9e0` | CI1, CI2 e CI3 (Ubuntu 3.11 e 3.12, macOS 3.11 e 3.12) | 3.14 só no A15 (`5597d76`); no Termux só 3.14.8 foi medido |
 | MESH1 | — | Dois aparelhos trocando tarefa (v2.1 §26, passos 5 a 12) | **BLOCKED** | — | só há um aparelho suportado (o A13 morreu em 19/10, segundo a COBERTURA) | precisa de segundo aparelho ou do PC como nó de desenvolvimento, sem contar como aparelho real |
 | AI1 | — | Provedores de IA (`ryx ai check`) | **NOT VERIFIED** | — | `ai check` só olha `PATH` e a variável de chave; nenhum provedor foi chamado | nenhuma integração testada de ponta a ponta; nada foi pago nem chamado |
 
