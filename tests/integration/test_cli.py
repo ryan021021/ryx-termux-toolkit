@@ -14,7 +14,6 @@ from pathlib import Path
 from unittest import mock
 
 from ryx import cli
-
 from tests.helpers import FIXTURES, REPO, write
 
 SRC = REPO / "src"
@@ -182,7 +181,9 @@ class BackupFlowTest(CliTestCase):
         dest = self.root / "restaurado"
         self.assertEqual(self.ryx("backup", "restore", str(archive), "--to", str(dest))[0], 0)
         self.assertFalse(dest.exists(), "sem --apply é só simulação")
-        self.assertEqual(self.ryx("backup", "restore", str(archive), "--to", str(dest), "--apply")[0], 0)
+        self.assertEqual(
+            self.ryx("backup", "restore", str(archive), "--to", str(dest), "--apply")[0], 0
+        )
         restored = list(dest.rglob("config.toml"))
         self.assertEqual(len(restored), 1)
         self.assertEqual(restored[0].read_bytes(), cfg.read_bytes())
@@ -219,7 +220,9 @@ class BackupFlowTest(CliTestCase):
         code, _, err = self.ryx("backup", "restore", str(archive), "--to", str(dest), "--apply")
         self.assertEqual(code, 1)
         self.assertIn("já existe", err)
-        code, out, _ = self.ryx("backup", "restore", str(archive), "--to", str(dest), "--overwrite", "--apply")
+        code, out, _ = self.ryx(
+            "backup", "restore", str(archive), "--to", str(dest), "--overwrite", "--apply"
+        )
         self.assertIn("[simulação]", out)
         code, _, _ = self.ryx(
             "backup", "restore", str(archive), "--to", str(dest), "--overwrite", "--apply", "--yes"

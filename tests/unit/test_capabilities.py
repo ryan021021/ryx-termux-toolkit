@@ -4,7 +4,7 @@ import json
 import tempfile
 import unittest
 from argparse import Namespace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -12,7 +12,7 @@ from ryx import capabilities as caps
 from ryx.modules import diagnostics
 from tests.helpers import make_ctx
 
-T0 = datetime(2026, 10, 21, 12, 0, tzinfo=timezone.utc)
+T0 = datetime(2026, 10, 21, 12, 0, tzinfo=UTC)
 
 
 def clock():
@@ -32,7 +32,13 @@ class EstadosTest(unittest.TestCase):
     def test_os_cinco_estados_da_adr(self):
         self.assertEqual(
             caps.STATES,
-            ("SUPPORTED", "UNSUPPORTED", "UNKNOWN", "TEMPORARILY_UNAVAILABLE", "NEEDS_CONFIGURATION"),
+            (
+                "SUPPORTED",
+                "UNSUPPORTED",
+                "UNKNOWN",
+                "TEMPORARILY_UNAVAILABLE",
+                "NEEDS_CONFIGURATION",
+            ),
         )
 
     def test_estado_invalido_e_recusado(self):
@@ -83,7 +89,9 @@ class LeituraTest(unittest.TestCase):
         self.assertEqual(cap.state, caps.UNKNOWN)
 
     def test_leitura_ok_e_supported(self):
-        cap = caps.probe_readable("proc.loadavg", Path("/x"), reader=lambda _p: "0.1 0.2", now=clock)
+        cap = caps.probe_readable(
+            "proc.loadavg", Path("/x"), reader=lambda _p: "0.1 0.2", now=clock
+        )
         self.assertEqual(cap.state, caps.SUPPORTED)
 
 
@@ -111,7 +119,10 @@ class ComandoTest(unittest.TestCase):
 
 
 class PythonTest(unittest.TestCase):
-    """Python vem do próprio interpretador: no Windows, `python3 --version` pode baixar e instalar Python."""
+    """Python vem do próprio interpretador.
+
+    No Windows, `python3 --version` pode baixar e instalar Python.
+    """
 
     def test_versao_suportada_e_supported(self):
         cap = caps.probe_python(version_info=(3, 14, 8), now=clock)
@@ -129,7 +140,9 @@ class PythonTest(unittest.TestCase):
             rodados.append(command[0])
             return (0, "x")
 
-        caps.collect(is_termux=True, which=lambda c: f"/bin/{c}", status=status, reader=negado, now=clock)
+        caps.collect(
+            is_termux=True, which=lambda c: f"/bin/{c}", status=status, reader=negado, now=clock
+        )
         self.assertFalse([c for c in rodados if c.startswith("python")])
 
 
@@ -154,19 +167,26 @@ class BateriaTest(unittest.TestCase):
         self.assertEqual(cap.state, caps.UNKNOWN)
 
     def test_saida_que_nao_e_json_e_unknown(self):
-        cap = self.probe(True, lambda c: f"/bin/{c}", {"termux-battery-status": (0, "app não instalado")})
+        cap = self.probe(
+            True, lambda c: f"/bin/{c}", {"termux-battery-status": (0, "app não instalado")}
+        )
         self.assertEqual(cap.state, caps.UNKNOWN)
 
 
 class PerfilA15Test(unittest.TestCase):
-    """Simulação do A15 medido na Fase 0 (não é prova no aparelho): sem /proc/loadavg, com termux-api."""
+    """Simulação do A15 medido na Fase 0 (não é prova no aparelho).
+
+    Sem /proc/loadavg, com termux-api.
+    """
 
     def test_detector_nao_chama_de_supported_o_que_o_aparelho_nega(self):
         found = {"git": "/x/git", "termux-battery-status": "/x/tb"}
         lista = caps.collect(
             is_termux=True,
             which=found.get,
-            status=status_de({"git": (0, "git version 2.51"), "termux-battery-status": (0, '{"percentage": 75}')}),
+            status=status_de(
+                {"git": (0, "git version 2.51"), "termux-battery-status": (0, '{"percentage": 75}')}
+            ),
             reader=negado,
             now=clock,
         )
@@ -178,7 +198,9 @@ class PerfilA15Test(unittest.TestCase):
         self.assertEqual(por_id["battery.read"].state, caps.SUPPORTED)
 
 
-FIXA = [caps.Capability("proc.loadavg", caps.UNSUPPORTED, "leitura negada em /proc/loadavg", T0, 60)]
+FIXA = [
+    caps.Capability("proc.loadavg", caps.UNSUPPORTED, "leitura negada em /proc/loadavg", T0, 60)
+]
 
 
 class DoctorTest(unittest.TestCase):

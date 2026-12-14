@@ -60,16 +60,16 @@ TRANSITIONS: dict[str, frozenset[str]] = {
 class TaskError(RuntimeError):
     """Erro que o usuário resolve.
 
-Tipo desconhecido, argumento inválido, transição recusada ou fila ocupada.
-"""
+    Tipo desconhecido, argumento inválido, transição recusada ou fila ocupada.
+    """
 
 
 @dataclass(frozen=True)
 class Kind:
     """Tarefa embutida e fechada.
 
-`check_args` valida a entrada; `execute` roda com a raiz permitida.
-"""
+    `check_args` valida a entrada; `execute` roda com a raiz permitida.
+    """
 
     name: str
     max_attempts: int
@@ -148,8 +148,8 @@ def _find(data: dict[str, Any], task_id: str) -> dict[str, Any]:
 class TaskQueue:
     """Fila em `path` (JSON, escrita atômica).
 
-`root` é a única pasta que tarefas de arquivo podem ler.
-"""
+    `root` é a única pasta que tarefas de arquivo podem ler.
+    """
 
     def __init__(
         self,
@@ -219,8 +219,8 @@ class TaskQueue:
     def submit(self, kind_name: str, raw_args: Mapping[str, Any]) -> dict[str, Any]:
         """Registra a tarefa.
 
-Argumento inválido fica registrado como FAILED (trilha de auditoria).
-"""
+        Argumento inválido fica registrado como FAILED (trilha de auditoria).
+        """
         kind = KINDS.get(kind_name)
         if kind is None:
             raise TaskError(
@@ -275,8 +275,8 @@ Argumento inválido fica registrado como FAILED (trilha de auditoria).
     def recover(self) -> list[str]:
         """Devolve à fila (ou marca FAILED) as tarefas RUNNING com lease vencido.
 
-Lease vivo não é tocado.
-"""
+        Lease vivo não é tocado.
+        """
 
         def change(data: dict[str, Any], now: datetime) -> list[str]:
             recovered: list[str] = []
@@ -298,8 +298,8 @@ Lease vivo não é tocado.
     def run_one(self, task_id: str) -> dict[str, Any]:
         """Roda uma tarefa.
 
-Já SUCCEEDED devolve o registro: entrega duplicada não repete a execução.
-"""
+        Já SUCCEEDED devolve o registro: entrega duplicada não repete a execução.
+        """
         claim = self._claim(task_id)
         if claim["already_done"]:
             return claim["task"]

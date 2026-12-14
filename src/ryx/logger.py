@@ -6,7 +6,7 @@ import json
 import logging
 import os
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 REDACTED = "[REDACTED]"
@@ -14,20 +14,27 @@ PRIVATE_FILE = 0o600
 NOTICE_LEVEL = 25
 if not hasattr(logging, "NOTICE"):
     logging.addLevelName(NOTICE_LEVEL, "NOTICE")
-    setattr(logging, "NOTICE", NOTICE_LEVEL)
+    logging.NOTICE = NOTICE_LEVEL
 
-_NAMES = r"(?:token|secret|password|passwd|senha|api[_-]?key|access[_-]?key|private[_-]?key|authorization)"
+_NAMES = (
+    r"(?:token|secret|password|passwd|senha|api[_-]?key|access[_-]?key"
+    r"|private[_-]?key|authorization)"
+)
 # Valor: entre aspas (aceita espaço) ou, se não houver aspas fechando, até o próximo espaço.
 _VALUE = r"""(?P<q>["'])(?:(?!(?P=q)).)*(?P=q)|\S+"""
 _PATTERNS = [
     # chave=valor, "chave": "valor", GITHUB_TOKEN=..., AWS_SECRET_ACCESS_KEY=..., --token=...
     re.compile(
-        r"(?i)(?P<head>[\w.-]{0,64}" + _NAMES + r"[\w.-]{0,64}[\"']?\s*[=:]\s*(?:(?:bearer|basic)\s+)?)(?:"
+        r"(?i)(?P<head>[\w.-]{0,64}"
+        + _NAMES
+        + r"[\w.-]{0,64}[\"']?\s*[=:]\s*(?:(?:bearer|basic)\s+)?)(?:"
         + _VALUE
         + ")"
     ),
     # opção de linha de comando com o valor separado por espaço: --token abc
-    re.compile(r"(?i)(?P<head>(?<!\S)--[\w-]{0,64}" + _NAMES + r"[\w-]{0,64}\s+)(?!-)(?:" + _VALUE + ")"),
+    re.compile(
+        r"(?i)(?P<head>(?<!\S)--[\w-]{0,64}" + _NAMES + r"[\w-]{0,64}\s+)(?!-)(?:" + _VALUE + ")"
+    ),
     # usuário:senha@host dentro de URL
     re.compile(r"(?P<head>\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@]+:)[^\s@/]+(?=@)"),
     re.compile(r"(?i)(?P<head>\bbearer\s+)[A-Za-z0-9._~+/=-]{8,}"),
@@ -69,7 +76,7 @@ class JsonRedactingFormatter(logging.Formatter):
             record_msg = f"{record_msg}\n{self.formatStack(record.stack_info)}"
 
         msg = redact(record_msg)
-        time_iso = datetime.fromtimestamp(record.created, tz=timezone.utc).isoformat()
+        time_iso = datetime.fromtimestamp(record.created, tz=UTC).isoformat()
 
         payload = {
             "timestamp": time_iso,
@@ -79,7 +86,6 @@ class JsonRedactingFormatter(logging.Formatter):
             "message": msg,
         }
         return json.dumps(payload, ensure_ascii=False)
-
 
 
 def _open_private_log(log_file: Path) -> logging.FileHandler:
@@ -122,4 +128,3 @@ def get_logger(
             handler.setFormatter(formatter)
             logger.addHandler(handler)
     return logger
-

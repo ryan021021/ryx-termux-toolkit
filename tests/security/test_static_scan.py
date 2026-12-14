@@ -1,4 +1,7 @@
-"""Varredura do código e do repositório: chamadas perigosas, dependências, segredos, dados pessoais."""
+"""Varredura do código e do repositório.
+
+Chamadas perigosas, dependências, segredos e dados pessoais.
+"""
 
 import ast
 import getpass
@@ -25,11 +28,25 @@ PERSONAL = [
     re.compile(r"[A-Za-z]:\\Users\\", re.I),
     re.compile(r"/home/[a-z0-9_]+/", re.I),
 ]
-# o login de quem roda os testes também não pode aparecer (lido na hora, para não gravar o nome aqui)
+# o login de quem roda os testes também não pode aparecer
+# (lido na hora, para não gravar o nome aqui)
 _LOGIN = getpass.getuser()
 if len(_LOGIN) >= 4 and _LOGIN.lower() not in {"runner", "root", "user", "admin"}:
     PERSONAL.append(re.compile(rf"\b{re.escape(_LOGIN)}\b"))
-TEXT_SUFFIXES = {".py", ".md", ".toml", ".sh", ".yml", ".yaml", ".txt", ".svg", ".json", ".zsh", ".bash", ""}
+TEXT_SUFFIXES = {
+    ".py",
+    ".md",
+    ".toml",
+    ".sh",
+    ".yml",
+    ".yaml",
+    ".txt",
+    ".svg",
+    ".json",
+    ".zsh",
+    ".bash",
+    "",
+}
 THIS_FILE = Path(__file__).resolve()
 
 
@@ -63,8 +80,12 @@ class DangerousCallsTest(unittest.TestCase):
                 if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
                     if (func.value.id, func.attr) in BANNED_ATTRS:
                         offenders.append(f"{file.name}:{node.lineno} {func.value.id}.{func.attr}()")
-                spawns = (isinstance(func, ast.Attribute) and getattr(func.value, "id", "") == "subprocess") or (
-                    isinstance(func, ast.Name) and func.id in {"run", "Popen", "call", "check_call", "check_output"}
+                spawns = (
+                    isinstance(func, ast.Attribute)
+                    and getattr(func.value, "id", "") == "subprocess"
+                ) or (
+                    isinstance(func, ast.Name)
+                    and func.id in {"run", "Popen", "call", "check_call", "check_output"}
                 )
                 for kw in node.keywords:
                     safe = isinstance(kw.value, ast.Constant) and kw.value.value is False
@@ -126,7 +147,10 @@ def waiting_subprocess_calls(tree):
 class SubprocessTimeoutTest(unittest.TestCase):
     def test_todo_subprocess_que_espera_tem_timeout(self):
         offenders, seen = [], 0
-        for file, tree in [*parsed(), *((f, ast.parse(f.read_text(encoding="utf-8"))) for f in SCRIPTS)]:
+        for file, tree in [
+            *parsed(),
+            *((f, ast.parse(f.read_text(encoding="utf-8"))) for f in SCRIPTS),
+        ]:
             for node in waiting_subprocess_calls(tree):
                 seen += 1
                 if not any(kw.arg == "timeout" for kw in node.keywords):
@@ -135,7 +159,9 @@ class SubprocessTimeoutTest(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_o_detector_pega_chamada_sem_timeout(self):
-        tree = ast.parse("import subprocess\nsubprocess.run(['x'], check=False)\nsubprocess.check_output(['y'])")
+        tree = ast.parse(
+            "import subprocess\nsubprocess.run(['x'], check=False)\nsubprocess.check_output(['y'])"
+        )
         found = list(waiting_subprocess_calls(tree))
         self.assertEqual(len(found), 2)
         self.assertFalse(any(kw.arg == "timeout" for node in found for kw in node.keywords))
@@ -148,7 +174,9 @@ class RepositoryHygieneTest(unittest.TestCase):
             if path.resolve() == THIS_FILE or "tests" in path.relative_to(REPO).parts:
                 continue  # os testes citam chaves falsas de propósito
             text = path.read_text(encoding="utf-8", errors="ignore")
-            hits += [f"{path.relative_to(REPO)}: {p.pattern}" for p in SECRET_PATTERNS if p.search(text)]
+            hits += [
+                f"{path.relative_to(REPO)}: {p.pattern}" for p in SECRET_PATTERNS if p.search(text)
+            ]
         self.assertEqual(hits, [])
 
     def test_sem_caminhos_pessoais_nem_nome_do_dono(self):

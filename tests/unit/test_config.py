@@ -118,7 +118,10 @@ class ModulesFlagsTest(unittest.TestCase):
 
     def test_modules_que_nao_e_tabela_e_recusado(self):
         for text in ("modules = 3", 'modules = ["a"]', 'modules = "sim"'):
-            with self.subTest(text=text), self.assertRaisesRegex(ConfigError, "modules precisa ser uma tabela"):
+            with (
+                self.subTest(text=text),
+                self.assertRaisesRegex(ConfigError, "modules precisa ser uma tabela"),
+            ):
                 load_modules_flags(write(self.root / "z.toml", text + "\n"), ["a"])
 
     def test_modules_toml_ilegivel_vira_config_error(self):

@@ -6,8 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 from ryx.backup import create_backup, list_backups
-from ryx.modules import OK, Check, UserError
-from ryx.modules import automation
+from ryx.modules import OK, Check, UserError, automation
 from ryx.permissions import Risk
 from tests.helpers import make_ctx, write
 

@@ -8,7 +8,6 @@ from pathlib import Path
 from unittest import mock
 
 from ryx import backup as backup_module
-
 from ryx.backup import (
     BackupError,
     create_backup,
@@ -173,7 +172,11 @@ class BackupTest(unittest.TestCase):
         archives = [create_backup(self.paths, [self.a], NOW).archive for _ in range(3)]
         self.assertEqual(
             [a.name for a in archives],
-            ["ryx-20261020-120000.tar.gz", "ryx-20261020-120000-2.tar.gz", "ryx-20261020-120000-3.tar.gz"],
+            [
+                "ryx-20261020-120000.tar.gz",
+                "ryx-20261020-120000-2.tar.gz",
+                "ryx-20261020-120000-3.tar.gz",
+            ],
         )
         removed = prune_backups(self.paths, keep=1)
         self.assertEqual(removed, archives[:2])
@@ -193,7 +196,9 @@ class BackupTest(unittest.TestCase):
         self.assertEqual(taken.read_text(), "de outro processo")
 
     def test_origens_repetidas_entram_uma_vez_so(self):
-        result = create_backup(self.paths, [self.home / "dir", self.a, self.a, self.home / "dir" / "."], NOW)
+        result = create_backup(
+            self.paths, [self.home / "dir", self.a, self.a, self.home / "dir" / "."], NOW
+        )
         self.assertEqual(result.files, 2)
         with tarfile.open(result.archive) as tar:
             manifest = json.loads(tar.extractfile("manifest.json").read())
@@ -231,14 +236,20 @@ class BackupTest(unittest.TestCase):
 
     def test_arquivo_final_que_nao_confere_vira_erro_e_nao_deixa_resto(self):
         with (
-            mock.patch.object(backup_module, "verify_backup", return_value=["files/0: conteúdo difere do manifesto"]),
+            mock.patch.object(
+                backup_module,
+                "verify_backup",
+                return_value=["files/0: conteúdo difere do manifesto"],
+            ),
             self.assertRaisesRegex(BackupError, "verificação final"),
         ):
             create_backup(self.paths, [self.a], NOW)
         self.assertEqual(list(self.paths.backup_dir.iterdir()), [])
 
     def test_falha_no_meio_nao_deixa_temporario_nem_nome_reservado(self):
-        with mock.patch.object(backup_module.tarfile.TarFile, "addfile", side_effect=OSError("disco cheio")):
+        with mock.patch.object(
+            backup_module.tarfile.TarFile, "addfile", side_effect=OSError("disco cheio")
+        ):
             with self.assertRaises(OSError):
                 create_backup(self.paths, [self.a], NOW)
         self.assertEqual(list(self.paths.backup_dir.iterdir()), [])
@@ -297,7 +308,9 @@ class BackupTest(unittest.TestCase):
                 restore_backup(archive, dest)
         if dest.exists():
             restores = list(dest.rglob(".restore-*"))
-            self.assertEqual(restores, [], f"temporários de restauração não foram limpos: {restores}")
+            self.assertEqual(
+                restores, [], f"temporários de restauração não foram limpos: {restores}"
+            )
 
     def test_prune_com_keep_zero_remove_todos_os_backups(self):
         create_backup(self.paths, [self.a], datetime(2026, 1, 1))

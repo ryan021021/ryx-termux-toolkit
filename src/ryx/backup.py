@@ -59,7 +59,10 @@ def _sha256_file(path: Path) -> str:
 
 
 def _logical_name(path: Path, home: Path) -> str:
-    """Caminho relativo e portátil para guardar no manifesto (nunca absoluto, nunca `..`, nunca `:`)."""
+    """Caminho relativo e portátil para guardar no manifesto.
+
+    Nunca absoluto, nunca `..`, nunca `:`.
+    """
     resolved = path.resolve()
     try:
         prefix, parts = "home", resolved.relative_to(home.resolve()).parts
@@ -154,9 +157,7 @@ def _write_archive(fd: int, files: list[Path], home: Path) -> None:
         tar.addfile(info, io.BytesIO(manifest))
 
 
-def create_backup(
-    paths: Paths, sources: list[Path], now: datetime | None = None
-) -> BackupResult:
+def create_backup(paths: Paths, sources: list[Path], now: datetime | None = None) -> BackupResult:
     files, skipped = _collect(sources)
     if not files:
         raise BackupError("nada para salvar: nenhuma das origens tem arquivo")
@@ -238,7 +239,15 @@ def verify_backup(archive: Path) -> list[str]:
                     problems.append(f"{member}: ausente ou nome inválido")
                 elif actual != entry.get("sha256"):
                     problems.append(f"{member}: conteúdo difere do manifesto")
-    except (tarfile.TarError, OSError, EOFError, zlib.error, ValueError, RecursionError, BackupError) as exc:
+    except (
+        tarfile.TarError,
+        OSError,
+        EOFError,
+        zlib.error,
+        ValueError,
+        RecursionError,
+        BackupError,
+    ) as exc:
         problems.append(f"arquivo ilegível: {exc}")
     return problems
 
@@ -260,7 +269,9 @@ def _check_overlaps(rels: list[PurePosixPath]) -> None:
     for rel in rels:
         for parent in rel.parents:
             if parent in exact:
-                raise BackupError(f"destino aninhado em outro item do backup: {rel} dentro de {parent}")
+                raise BackupError(
+                    f"destino aninhado em outro item do backup: {rel} dentro de {parent}"
+                )
 
 
 def _plan_restore(tar: tarfile.TarFile, dest: Path) -> list[tuple[dict, Path]]:
@@ -301,7 +312,8 @@ def restore_backup(archive: Path, dest: Path, overwrite: bool = False) -> list[P
             fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".restore-")
             try:
                 with os.fdopen(fd, "wb") as out:
-                    for chunk in iter(lambda: handle.read(CHUNK), b""):
+                    # O lambda é consumido nesta mesma iteração; o padrão fixa `handle` (B023).
+                    for chunk in iter(lambda h=handle: h.read(CHUNK), b""):
                         out.write(chunk)
                 os.chmod(tmp, _entry_mode(entry))
                 os.replace(tmp, target)
