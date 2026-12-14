@@ -79,6 +79,96 @@ class AutomationTest(unittest.TestCase):
         self.assertTrue(any("backup-config --apply" in line for line in self.lines))
         self.assertTrue(any("prune-backups --apply --yes" in line for line in self.lines))
 
+    def test_crontab_nao_sugere_rotina_desligada(self):
+        desligada = automation.Routine(
+            "backup-config",
+            "x",
+            automation.Risk.REVERSIBLE,
+            lambda c: 0,
+            automation.Budget(enabled=False),
+        )
+        with mock.patch.dict(automation.ROUTINES, {"backup-config": desligada}):
+            automation.run(args("crontab"), self.ctx)
+        self.assertFalse(any("backup-config" in line for line in self.lines))
+        self.assertTrue(any("prune-backups --apply --yes" in line for line in self.lines))
+
+    def test_rotina_desligada_nao_roda_nem_com_yes(self):
+        rodou = mock.Mock(return_value=0)
+        desligada = automation.Routine(
+            "doctor", "x", automation.Risk.READ, rodou, automation.Budget(enabled=False)
+        )
+        with mock.patch.dict(automation.ROUTINES, {"doctor": desligada}):
+            with self.assertRaisesRegex(UserError, "desligada no orçamento"):
+                automation.run(args(name="doctor", apply=True, yes=True), self.ctx)
+        rodou.assert_not_called()
+
+    def test_confirmacao_no_orcamento_exige_yes_em_rotina_reversivel(self):
+        rodou = mock.Mock(return_value=0)
+        exigente = automation.Routine(
+            "backup-config", "x", automation.Risk.REVERSIBLE, rodou, automation.Budget(enabled=True)
+        )
+        with mock.patch.dict(automation.ROUTINES, {"backup-config": exigente}):
+            automation.run(args(name="backup-config", apply=True), self.ctx)
+            rodou.assert_not_called()
+            self.assertIn("ação sensível", self.lines[-1])
+            automation.run(args(name="backup-config", apply=True, yes=True), self.ctx)
+        rodou.assert_called_once()
+
+    def test_orcamento_embutido_e_valido_e_seguro_por_padrao(self):
+        padrao = automation.Budget()
+        self.assertFalse(padrao.enabled)
+        self.assertFalse(padrao.allow_cellular_data)
+        self.assertTrue(padrao.require_confirmation)
+        for name, routine in automation.ROUTINES.items():
+            self.assertTrue(routine.budget.enabled, name)
+            self.assertFalse(routine.budget.allow_cellular_data, name)
+
+    def test_validate_aceita_orcamento_completo_valido(self):
+        b = automation.validate_budget(
+            {
+                "enabled": True,
+                "max_attempts": 3,
+                "cooldown_seconds": 600,
+                "max_runtime_seconds": 120,
+                "allow_cellular_data": False,
+                "require_charging": True,
+                "require_confirmation": True,
+            },
+            "x",
+        )
+        self.assertEqual((b.max_attempts, b.cooldown_seconds, b.require_charging), (3, 600, True))
+
+    def test_validate_recusa_campo_desconhecido(self):
+        with self.assertRaisesRegex(UserError, "campo desconhecido.*comando"):
+            automation.validate_budget({"enabled": True, "comando": "rm -rf"}, "x")
+
+    def test_validate_recusa_bool_onde_vai_numero(self):
+        with self.assertRaisesRegex(UserError, "max_attempts: precisa ser inteiro"):
+            automation.validate_budget({"max_attempts": True}, "x")
+
+    def test_validate_recusa_numero_onde_vai_bool(self):
+        with self.assertRaisesRegex(UserError, "enabled: precisa ser true ou false"):
+            automation.validate_budget({"enabled": 1}, "x")
+        with self.assertRaisesRegex(UserError, "allow_cellular_data: precisa ser true ou false"):
+            automation.validate_budget({"allow_cellular_data": "sim"}, "x")
+
+    def test_validate_recusa_fora_dos_limites(self):
+        casos = {
+            "max_attempts": (0, 6),
+            "cooldown_seconds": (-1, 86_401),
+            "max_runtime_seconds": (0, 3_601),
+        }
+        for campo, valores in casos.items():
+            for valor in valores:
+                with self.subTest(campo=campo, valor=valor):
+                    with self.assertRaisesRegex(UserError, f"{campo}: use de"):
+                        automation.validate_budget({campo: valor}, "x")
+
+    def test_validate_aceita_os_limites_inclusivos(self):
+        limites = {"max_attempts": 5, "cooldown_seconds": 0, "max_runtime_seconds": 1}
+        b = automation.validate_budget(limites, "x")
+        self.assertEqual((b.max_attempts, b.cooldown_seconds, b.max_runtime_seconds), (5, 0, 1))
+
 
 if __name__ == "__main__":
     unittest.main()
