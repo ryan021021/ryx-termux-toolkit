@@ -1,4 +1,7 @@
-"""install.sh, uninstall.sh, bootstrap.sh e scripts/: processo real com `sh`, tudo numa pasta temporária."""
+"""install.sh, uninstall.sh, bootstrap.sh e scripts/.
+
+Processo real com `sh`, tudo numa pasta temporária.
+"""
 
 import hashlib
 import os
@@ -136,7 +139,9 @@ class InstallTest(ScriptTestCase):
         code, out, _ = self.sh("install.sh", "--no-pip", "--strict")
         self.assertEqual(code, 1)
         self.assertIn("doctor reportou FALHA", out.strip().splitlines()[-1])
-        self.assertTrue((self.data / "config" / "default.toml").is_file(), "instalou antes de reprovar")
+        self.assertTrue(
+            (self.data / "config" / "default.toml").is_file(), "instalou antes de reprovar"
+        )
 
     def test_strict_com_doctor_saudavel_sai_com_0(self):
         code, out, _ = self.sh("install.sh", "--no-pip", "--strict")
@@ -265,7 +270,9 @@ class UninstallTest(ScriptTestCase):
         (self.home / "data").mkdir()
         for bad in ("/", self.home.as_posix()):
             with self.subTest(ryx_home=bad):
-                code, _, err = self.sh("uninstall.sh", "--no-pip", "--purge", "--yes", env={"RYX_HOME": bad})
+                code, _, err = self.sh(
+                    "uninstall.sh", "--no-pip", "--purge", "--yes", env={"RYX_HOME": bad}
+                )
                 self.assertEqual(code, 1)
                 self.assertIn("suspeito", err)
                 self.assertTrue((self.home / "data").exists())
@@ -286,19 +293,25 @@ class ScriptsDirTest(ScriptTestCase):
         code, out, _ = self.sh("scripts/check-environment.sh")
         self.assertEqual(code, 0, out)
         self.assertIn("[ok]    python", out)
-        code, out, _ = self.sh("scripts/check-environment.sh", env={"PYTHON": "python-que-nao-existe"})
+        code, out, _ = self.sh(
+            "scripts/check-environment.sh", env={"PYTHON": "python-que-nao-existe"}
+        )
         self.assertEqual(code, 1)
         self.assertIn("[FALHA]", out)
 
     def test_ryx_plantado_na_pasta_atual_nao_engana_o_verify_install(self):
         self.sh("install.sh", "--no-pip", "--skip-doctor")
-        code, out, _ = self.sh((REPO / "scripts" / "verify-install.sh").as_posix(), cwd=self.planted())
+        code, out, _ = self.sh(
+            (REPO / "scripts" / "verify-install.sh").as_posix(), cwd=self.planted()
+        )
         self.assertEqual(code, 0, out)
         self.assertNotIn("PLANTADO", out)
         self.assertIn("[ok]    ryx 0.1.0", out)
 
     def test_pip_plantado_na_pasta_atual_nao_engana_o_check_environment(self):
-        code, out, _ = self.sh((REPO / "scripts" / "check-environment.sh").as_posix(), cwd=self.planted())
+        code, out, _ = self.sh(
+            (REPO / "scripts" / "check-environment.sh").as_posix(), cwd=self.planted()
+        )
         self.assertEqual(code, 0, out)
         self.assertNotIn("PLANTADO", out)
 
@@ -399,7 +412,11 @@ class BootstrapTest(ScriptTestCase):
         tmpdir.mkdir()
         for commit in (sha, "0" * 40):
             with self.subTest(commit=commit):
-                env = {"RYX_REPO_URL": remote.as_posix(), "RYX_COMMIT": commit, "TMPDIR": tmpdir.as_posix()}
+                env = {
+                    "RYX_REPO_URL": remote.as_posix(),
+                    "RYX_COMMIT": commit,
+                    "TMPDIR": tmpdir.as_posix(),
+                }
                 self.sh("bootstrap.sh", env=env)
                 self.assertEqual(list(tmpdir.iterdir()), [])
 
@@ -415,7 +432,12 @@ class BootstrapTest(ScriptTestCase):
         ).stdout.strip()
         tmpdir = self.root / "tmp"
         tmpdir.mkdir()
-        env = {**self.env, "RYX_REPO_URL": remote.as_posix(), "RYX_COMMIT": sha, "TMPDIR": tmpdir.as_posix()}
+        env = {
+            **self.env,
+            "RYX_REPO_URL": remote.as_posix(),
+            "RYX_COMMIT": sha,
+            "TMPDIR": tmpdir.as_posix(),
+        }
         proc = subprocess.Popen(  # noqa: S603
             [SH, "bootstrap.sh"],
             cwd=REPO,
@@ -429,6 +451,11 @@ class BootstrapTest(ScriptTestCase):
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline and not any(tmpdir.glob("*/ryx/install.sh")):
                 time.sleep(0.1)
+            # Sem isto, no macOS o bootstrap terminava sozinho e o killpg falhava com EPERM.
+            self.assertTrue(
+                any(tmpdir.glob("*/ryx/install.sh")),
+                "bootstrap.sh não criou a pasta de trabalho dentro de $TMPDIR em 60 s",
+            )
             time.sleep(0.5)
             os.killpg(proc.pid, signal.SIGTERM)
             out, _ = proc.communicate(timeout=30)
