@@ -25,9 +25,9 @@ class Budget:
     """Orçamento de uma automação (v2.1 §23). Todo campo é validado por `validate_budget`.
 
     Aplicados já: `enabled` (rotina desligada não roda) e `require_confirmation` (rotina reversível
-    passa a exigir --yes). Declarados e validados, mas aplicados só quando existir a fila (T108):
-    `max_attempts`, `cooldown_seconds`, `max_runtime_seconds`, `allow_cellular_data`,
-    `require_charging`.
+    passa a exigir --yes). Declarados e validados, mas ainda não ligados ao runtime: `max_attempts`,
+    `cooldown_seconds`, `max_runtime_seconds`, `allow_cellular_data`, `require_charging`. A fila
+    (T108) usa limites próprios de cada tipo de tarefa e não lê este orçamento.
     """
 
     enabled: bool = False

@@ -24,7 +24,7 @@ Códigos de saída: `0` ok · `1` falha ou erro do usuário (`erro: ...` no stde
 
 | Comando | O que faz |
 |---|---|
-| `ryx doctor [--json]` | Python, ambiente, comandos (`git`, `ssh`, `curl`), disco, memória, config e estado. Sai com 1 se alguma checagem for FALHA |
+| `ryx doctor [--json]` | Python, ambiente, comandos (`git`, `ssh`, `curl`), disco, memória, config e estado; depois `nó: <estado> (severidade: …)`, com capacidades medidas. Sai com 1 se alguma checagem for FALHA. Com `--json`, acrescenta `node_state` e `severity` |
 | `ryx info` | versão, plataforma e as pastas em uso |
 
 Limites: disco livre < 100 MB = FALHA, < 500 MB = aviso; memória disponível < 200 MB = aviso.

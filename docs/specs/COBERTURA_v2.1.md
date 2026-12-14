@@ -27,3 +27,17 @@ Cada seção da [v2.1](KRAKEN_MESH_v2.1.md) contra o que existe. Fonte: `grep` e
 - T109 (GEM-IDE-2): matriz de compatibilidade (`docs/COMPATIBILITY.md`) com cada linha PASS/BLOCKED/NOT VERIFIED.
 - T110 (ORQ): orçamento de automação (§23) com validação de todos os campos.
 - T111 (FRONT): estados de nó e severidades (§22) no `doctor`.
+
+## Atualização em 14/12/2026 (base `2e2f8b5`)
+
+| Tarefa | Estado | Commit | Evidência |
+|---|---|---|---|
+| T111 estados de nó e severidades no `doctor` | feita; regressão de testes corrigida | `a705237`, `0ad79f2` | suíte 429 OK em Linux |
+| T110 orçamento de automação (§23) | feita para validação e para `enabled` e `require_confirmation` | `3be0872` | `tests/unit/test_automation.py` |
+| T108 fila persistente, máquina de estados e `checksum` (F1) | feita para Linux; falta rodar no aparelho | `2e2f8b5` | `tests/unit/test_taskqueue.py`, `tests/integration/test_cli.py` |
+| T109 matriz de compatibilidade | feita | esta atualização | `docs/COMPATIBILITY.md` |
+
+Ainda aberto, pela própria matriz: rodar a fila, o orçamento e o estado do nó no A15 (linhas A15-6 e A15-7);
+ligar `max_attempts`, `cooldown_seconds`, `max_runtime_seconds`, `allow_cellular_data` e `require_charging`
+ao runtime (hoje o `Budget` de `automation` não é lido pela fila, e `cooldown_seconds` não é aplicado em
+lugar nenhum); e o segundo aparelho para os passos 5 a 12 do MVP (BLOCKED).

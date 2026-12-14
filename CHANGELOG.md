@@ -4,7 +4,19 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 
 ## [Unreleased]
 
+### Adicionado
+- `ryx tasks`: fila persistente de tarefas com máquina de estados (`CREATED` a `CANCELLED`), lease,
+  recuperação após reinício e tarefa `checksum` (SHA-256 de arquivo relativo à pasta de config).
+  Caminho com `..`, absoluto, barra invertida ou `:` é recusado no envio e de novo na execução.
+- Orçamento de automação (`Budget`) com os sete campos da v2.1 §23, validados. `enabled` e
+  `require_confirmation` já são aplicados; `max_attempts`, `cooldown_seconds`, `max_runtime_seconds`,
+  `allow_cellular_data` e `require_charging` são validados e declarados, mas ainda não ligados ao runtime.
+  A fila usa limites próprios de cada tipo de tarefa.
+- `ryx doctor` mostra `nó: <estado> (severidade: …)`; `--json` acrescenta `node_state` e `severity`.
+- `docs/COMPATIBILITY.md`: matriz de compatibilidade com PASS, FAIL, BLOCKED, NOT RUN e NOT VERIFIED.
+
 ### Corrigido
+- Testes do `doctor` alinhados ao contrato do T111 (campos aditivos; estado do nó medido também no texto).
 - `uninstall.sh --purge` apaga só `templates/` e `config/` da pasta de dados; `backups/` fica.
 - `bootstrap.sh` exige `RYX_COMMIT` (ou `RYX_INSECURE=1`); limpa a pasta temporária e sai com 130 em Ctrl-C.
 - Backup: ordem por (carimbo, contador), nome reservado com `O_EXCL`, hash e conteúdo da mesma leitura,
