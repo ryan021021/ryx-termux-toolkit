@@ -5,6 +5,10 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 ## [Unreleased]
 
 ### Adicionado
+- Manifesto de instalação (v2.1 §21): `install.sh` grava `.ryx-manifest` com o SHA-256 do que copia, e
+  `uninstall.sh --purge` apaga só o que ainda bate com ele; arquivo mudado depois ou trocado por link
+  simbólico fica e é listado. Sem manifesto, o `--purge` não apaga nada. O `install.sh` passa a dizer
+  como desfazer.
 - `scripts/verificar-a15.sh antes|depois`: roda no Termux as checagens A15-6 e A15-7 da matriz de
   compatibilidade (suíte, `doctor`, orçamento e fila com reinício real) numa pasta isolada e grava
   um relatório com `RESULTADO …: PASS/FAIL`.

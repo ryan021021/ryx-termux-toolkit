@@ -249,11 +249,77 @@ class UninstallTest(ScriptTestCase):
         code, out, _ = self.sh("uninstall.sh", "--dry-run", "--no-pip", "--purge", env=env)
         self.assertEqual(code, 0)
         self.assertIn("[simulação]", out)
-        rm_lines = [line for line in out.splitlines() if line.startswith("[simulação] rm -rf")]
-        self.assertEqual(len(rm_lines), 1, out)
-        targets = rm_lines[0].split()[4:]
-        self.assertEqual([Path(t).name for t in targets], ["templates", "config"], rm_lines[0])
+        self.assertRegex(out, r"\[simulação\] apagados \d+ arquivo\(s\) de templates/ e config/")
         self.assertEqual(tree_hashes(self.home), before)
+
+    def test_install_grava_manifesto_que_bate_com_os_arquivos_copiados(self):
+        self.sh("install.sh", "--no-pip", "--skip-doctor")
+        lines = (self.data / ".ryx-manifest").read_text(encoding="utf-8").splitlines()
+        entries = [line.split("  ", 1) for line in lines if not line.startswith("#")]
+        copied = sorted(
+            p.relative_to(self.data).as_posix()
+            for p in self.data.rglob("*")
+            if p.is_file() and p.name != ".ryx-manifest"
+        )
+        self.assertEqual(sorted(rel for _, rel in entries), copied)
+        for digest, rel in entries:
+            self.assertEqual(digest, hashlib.sha256((self.data / rel).read_bytes()).hexdigest())
+
+    def test_dry_run_do_install_nao_grava_manifesto(self):
+        code, out, _ = self.sh("install.sh", "--dry-run", "--no-pip")
+        self.assertEqual(code, 0)
+        self.assertIn("[simulação] gravar o manifesto", out)
+        self.assertFalse((self.data / ".ryx-manifest").exists())
+
+    def test_purge_mantem_arquivo_mudado_depois_da_instalacao(self):
+        self.installed()
+        mudado = self.data / "templates" / "themes" / "minimal.bash"
+        mudado.write_text(mudado.read_text() + "# meu ajuste\n")
+        code, out, _ = self.sh("uninstall.sh", "--no-pip", "--purge", "--yes")
+        self.assertEqual(code, 0, out)
+        self.assertIn("mantido (mudou depois da instalação): templates/themes/minimal.bash", out)
+        self.assertIn("# meu ajuste", mudado.read_text())
+        self.assertTrue((self.data / ".ryx-manifest").is_file())
+        self.assertFalse((self.data / "config").exists())
+        restantes = sorted(
+            p.relative_to(self.data).as_posix() for p in self.data.rglob("*") if p.is_file()
+        )
+        self.assertEqual(restantes, [".ryx-manifest", "templates/themes/minimal.bash"])
+
+    def test_purge_sem_manifesto_nao_apaga_nada(self):
+        self.installed()
+        (self.data / ".ryx-manifest").unlink()
+        before = tree_hashes(self.data)
+        code, out, _ = self.sh("uninstall.sh", "--no-pip", "--purge", "--yes")
+        self.assertEqual(code, 0, out)
+        self.assertIn("sem manifesto", out)
+        self.assertEqual(tree_hashes(self.data), before)
+
+    def test_purge_ignora_linha_do_manifesto_que_sai_da_pasta(self):
+        self.installed()
+        alvo = self.root / "fora.txt"
+        alvo.write_text("não é do ryx")
+        digest = hashlib.sha256(alvo.read_bytes()).hexdigest()
+        manifest = self.data / ".ryx-manifest"
+        extra = [f"{digest}  config/../../../fora.txt", f"{digest}  /etc/passwd"]
+        manifest.write_text(manifest.read_text() + "\n".join(extra) + "\n")
+        code, out, _ = self.sh("uninstall.sh", "--no-pip", "--purge", "--yes")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.count("linha estranha no manifesto"), 2, out)
+        self.assertEqual(alvo.read_text(), "não é do ryx")
+
+    @unittest.skipIf(os.name == "nt", "symlink exige privilégio no Windows")
+    def test_purge_nao_segue_symlink_no_lugar_do_arquivo(self):
+        self.installed()
+        alvo = self.root / "precioso.txt"
+        alvo.write_text("meu")
+        trocado = self.data / "templates" / "themes" / "minimal.bash"
+        trocado.unlink()
+        trocado.symlink_to(alvo)
+        code, out, _ = self.sh("uninstall.sh", "--no-pip", "--purge", "--yes")
+        self.assertEqual(code, 0, out)
+        self.assertIn("mantido (mudou depois da instalação): templates/themes/minimal.bash", out)
+        self.assertEqual(alvo.read_text(), "meu")
 
     def test_ryx_plantado_na_pasta_atual_nao_atrapalha_o_uninstall(self):
         rc = self.home / ".bashrc"

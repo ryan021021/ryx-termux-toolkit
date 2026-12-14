@@ -17,7 +17,8 @@ usage() {
 Uso: sh uninstall.sh [opções]
   --dry-run   só mostra o que faria
   --no-pip    não desinstala o pacote Python
-  --purge     apaga templates/ e config/ que o install.sh copiou para a pasta de dados (exige --yes)
+  --purge     apaga o que o install.sh copiou para a pasta de dados e não mudou depois,
+              pelo manifesto (exige --yes)
   --yes       confirma o --purge
   -h, --help  esta ajuda
 Sempre: remove o bloco do ryx do ~/.bashrc e ~/.zshrc (com backup, via 'ryx shell uninstall').
@@ -93,8 +94,71 @@ if [ "$PURGE" = 1 ]; then
       *) die "caminho de dados suspeito, não vou apagar: $DATA" ;;
     esac
   fi
-  # Fora do RYX_HOME a pasta de dados também guarda backups/: apaga só o que o install.sh copiou.
-  run rm -rf -- "$DATA/templates" "$DATA/config"
+  # Fora do RYX_HOME a pasta de dados também guarda backups/: apaga só o que o install.sh copiou,
+  # pelo manifesto, e só o arquivo que ainda bate com o SHA-256 gravado (v2.1 §21: conservador).
+  command -v "$PYTHON" >/dev/null 2>&1 || die "--purge precisa do $PYTHON para ler o manifesto"
+  "$PYTHON" -P - "$DATA" "$DRY_RUN" <<'EOF' || die "não deu para aplicar o manifesto em $DATA"
+import hashlib
+import os
+import stat
+import sys
+
+data, dry = sys.argv[1], sys.argv[2] == "1"
+tag = "[simulação] " if dry else ""
+manifest = os.path.join(data, ".ryx-manifest")
+if not os.path.isfile(manifest):
+    print(f"sem manifesto em {manifest}: nada apagado em templates/ e config/")
+    print("(instalação antiga: rode install.sh de novo para gerar o manifesto, ou apague à mão)")
+    sys.exit(0)
+real_data = os.path.realpath(data)
+removed, kept = [], []
+with open(manifest, encoding="utf-8") as handle:
+    entries = [line.rstrip("\n") for line in handle]
+for line in entries:
+    if not line or line.startswith("#"):
+        continue
+    digest, sep, rel = line.partition("  ")
+    parts = rel.split("/")
+    if (
+        not sep
+        or len(digest) != 64
+        or parts[0] not in ("templates", "config")
+        or any(part in ("", ".", "..") for part in parts)
+    ):
+        print(f"linha estranha no manifesto, ignorada: {line!r}")
+        continue
+    path = os.path.join(data, *parts)
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        continue
+    inside = os.path.realpath(os.path.dirname(path)).startswith(real_data + os.sep)
+    if not stat.S_ISREG(info.st_mode) or not inside:
+        kept.append(rel)
+        continue
+    with open(path, "rb") as handle:
+        if hashlib.sha256(handle.read()).hexdigest() != digest:
+            kept.append(rel)
+            continue
+    removed.append(rel)
+    if not dry:
+        os.unlink(path)
+if not dry:
+    for top in ("templates", "config"):
+        base = os.path.join(data, top)
+        if os.path.islink(base) or not os.path.isdir(base):
+            continue
+        for root, _dirs, _files in os.walk(base, topdown=False):
+            if not os.listdir(root):
+                os.rmdir(root)
+print(f"{tag}apagados {len(removed)} arquivo(s) de templates/ e config/, pelo manifesto")
+for rel in kept:
+    print(f"mantido (mudou depois da instalação): {rel}")
+if not kept:
+    print(f"{tag}apagado o manifesto {manifest}")
+    if not dry:
+        os.unlink(manifest)
+EOF
   if [ "$DRY_RUN" = 1 ]; then
     say "[simulação] rmdir $DATA (só se ficar vazia)"
   else

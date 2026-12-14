@@ -46,3 +46,7 @@ tentativas e limite de tempo), com 14 testes novos e 6 mutantes mortos. Limites 
 não é medido, então `allow_cellular_data=false` só bloqueia rotina que declara usar rede (nenhuma embutida
 usa); a tomada só é medida no Termux com termux-api; o limite de tempo não vale no Windows. A fila (T108)
 continua com limites próprios por tipo de tarefa.
+
+§21 depois: o instalador grava manifesto com SHA-256 e o `--purge` remove só pelo manifesto e só o que não mudou
+(conservador no conflito), com 6 testes novos e 4 mutantes mortos. Ainda fora do contrato: aprovação antes de
+mudança grande (o `install.sh` instala sem perguntar; `--dry-run` mostra o plano) e transação/rollback da cópia.

@@ -23,7 +23,8 @@ O que o `install.sh` faz, nesta ordem:
 
 1. confere o Python;
 2. `python -m pip install --user --upgrade .` (no Termux, sem `--user`);
-3. copia `templates/` e `config/` para a pasta de dados (`~/.local/share/ryx`);
+3. copia `templates/` e `config/` para a pasta de dados (`~/.local/share/ryx`) e grava o manifesto
+   `.ryx-manifest` ali, com o SHA-256 de cada arquivo copiado;
 4. roda `python -m ryx doctor` e mostra o resultado; se o doctor reportar FALHA, a última linha diz
    `doctor reportou FALHA` (e com `--strict` o script sai com 1).
 
@@ -61,7 +62,13 @@ sh scripts/verify-install.sh
 ```sh
 sh uninstall.sh --dry-run
 sh uninstall.sh                    # remove o bloco do shell e o pacote; mantém config, estado e backups
-sh uninstall.sh --purge --yes      # também apaga templates/ e config/ copiados (só eles; backups/ fica)
+sh uninstall.sh --purge --yes      # também apaga o que o install.sh copiou (backups/ fica)
 ```
 
 Config, estado e backups **nunca** são apagados pelo desinstalador.
+
+O `--purge` segue o manifesto `.ryx-manifest` e é conservador (v2.1 §21): apaga só o arquivo que ainda tem o
+SHA-256 gravado na instalação. Arquivo que você mudou depois, ou que virou link simbólico, fica, e a saída diz qual
+(`mantido (mudou depois da instalação): …`); nesse caso o manifesto também fica. Linha do manifesto que aponte para
+fora de `templates/` ou `config/` é ignorada. Sem manifesto (instalação anterior a esta versão), nada é apagado:
+rode o `install.sh` de novo para gerar o manifesto, ou apague à mão.
