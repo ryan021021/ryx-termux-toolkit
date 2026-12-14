@@ -9,7 +9,9 @@ TERMUX_PREFIX = "/data/data/com.termux/files/usr"
 class DetectTest(unittest.TestCase):
     def test_termux_por_variavel(self):
         calls = []
-        info = detect({"TERMUX_VERSION": "0.118"}, "Linux", "aarch64", lambda c: calls.append(c) or "14")
+        info = detect(
+            {"TERMUX_VERSION": "0.118"}, "Linux", "aarch64", lambda c: calls.append(c) or "14"
+        )
         self.assertTrue(info.is_termux)
         self.assertEqual(info.android_release, "14")
         self.assertEqual(calls, [["getprop", "ro.build.version.release"]])
@@ -65,7 +67,9 @@ class RunStatusTest(unittest.TestCase):
 
     def test_comando_inexistente_e_estouro_de_tempo_devolvem_none(self):
         self.assertIsNone(run_status(["comando-que-nao-existe-ryx"]))
-        self.assertIsNone(run_status([sys.executable, "-c", "import time; time.sleep(5)"], timeout=0.3))
+        self.assertIsNone(
+            run_status([sys.executable, "-c", "import time; time.sleep(5)"], timeout=0.3)
+        )
 
 
 if __name__ == "__main__":

@@ -71,6 +71,8 @@ class StateTest(unittest.TestCase):
             {"backups": {}},
             {"backups": "x"},
             {"backups": None},
+            {"automation": []},
+            {"automation": {"doctor": 5}},
         ]
         for variant in variants:
             with self.subTest(variant=variant):
@@ -82,6 +84,7 @@ class StateTest(unittest.TestCase):
         self.file.parent.mkdir(parents=True)
         self.file.write_text(json.dumps({"version": 1}))
         self.assertEqual(load_state(self.file)["backups"], [])
+        self.assertEqual(load_state(self.file)["automation"], {})
 
     def test_update_state_aplica_a_mudanca(self):
         update_state(self.file, lambda s: s["backups"].append("a"))

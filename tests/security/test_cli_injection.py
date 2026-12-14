@@ -6,7 +6,8 @@ import unittest
 from tests.helpers import FIXTURES, write
 from tests.integration.test_cli import CliTestCase
 
-SECRET = "sk-ant-SEGREDO-que-jamais-deve-aparecer-0123456789"
+# Segredo falso de propósito: o teste confere que ele nunca aparece na saída.
+SECRET = "sk-ant-SEGREDO-que-jamais-deve-aparecer-0123456789"  # noqa: S105
 EVIL = ("x;rm -rf /", "$(id)", "`id`", "a|b", "../../etc/passwd", "a b", "-rf")
 
 
@@ -40,7 +41,9 @@ class InjectionTest(CliTestCase):
                 self.assertNotIn("Traceback", err)
 
     def test_config_nao_consegue_trocar_comando(self):
-        write(self.ryx_home / "config" / "config.toml", '[packages]\nrecommended = ["git;reboot"]\n')
+        write(
+            self.ryx_home / "config" / "config.toml", '[packages]\nrecommended = ["git;reboot"]\n'
+        )
         code, _, err = self.ryx("packages", "check")
         self.assertEqual(code, 1)
         self.assertNotIn("Traceback", err)
@@ -50,7 +53,9 @@ class InjectionTest(CliTestCase):
         self.ryx("backup", "create", "--apply")
         (archive,) = (self.ryx_home / "backups").glob("*.tar.gz")
         dest = self.root / "so-aqui"
-        self.assertEqual(self.ryx("backup", "restore", str(archive), "--to", str(dest), "--apply")[0], 0)
+        self.assertEqual(
+            self.ryx("backup", "restore", str(archive), "--to", str(dest), "--apply")[0], 0
+        )
         stray = [
             p
             for p in self.root.rglob("config.toml")
@@ -61,7 +66,9 @@ class InjectionTest(CliTestCase):
 
 class KeyLeakTest(CliTestCase):
     def test_chave_do_ambiente_nunca_aparece_na_saida_nem_no_log(self):
-        self.env.update({"ANTHROPIC_API_KEY": SECRET, "OPENAI_API_KEY": SECRET, "RYX_LOG_FILE": "1"})
+        self.env.update(
+            {"ANTHROPIC_API_KEY": SECRET, "OPENAI_API_KEY": SECRET, "RYX_LOG_FILE": "1"}
+        )
         outputs = []
         for argv in (("ai", "check"), ("doctor",), ("doctor", "--json"), ("info",), ("modules",)):
             code, out, err = self.ryx(*argv)

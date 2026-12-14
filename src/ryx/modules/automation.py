@@ -3,16 +3,90 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable
-from dataclasses import dataclass
+import math
+import signal
+import threading
+import time
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass, fields
+from typing import Any
 
+from ryx import capabilities
 from ryx.backup import BackupError, create_backup, prune_backups
 from ryx.modules import UserError, add_apply_flags, report
 from ryx.modules.diagnostics import run_checks as doctor_checks
 from ryx.permissions import Risk, decide
 from ryx.registry import Context, ModuleSpec
+from ryx.state import StateError, load_state, update_state
 
 SPEC = ModuleSpec("automation", "Rotinas embutidas (doctor, backup-config, prune-backups)")
+
+
+class BudgetError(UserError):
+    """Orçamento de automação inválido: a mensagem diz o campo e o motivo."""
+
+
+@dataclass(frozen=True)
+class Budget:
+    """Orçamento de uma automação (v2.1 §23). Todo campo é validado por `validate_budget`.
+
+    Todos valem em `ryx automation run`:
+    - `enabled`: rotina desligada não roda;
+    - `require_confirmation`: rotina reversível passa a exigir --yes;
+    - `cooldown_seconds`: pausa depois de cada execução, com sucesso ou falha (impede laço de falhas
+      vindo do cron); só vale para rotina que grava, porque leitura não guarda histórico;
+    - `require_charging`: só roda com o aparelho medido na tomada; carga não medida conta como não;
+    - `allow_cellular_data`: rotina que usa rede não roda com false, porque o tipo de rede não é
+      medido (nenhuma rotina embutida usa rede hoje);
+    - `max_attempts`: tentativas na mesma execução, sem espera entre elas;
+    - `max_runtime_seconds`: limite por tentativa via SIGALRM; onde não existe (Windows) ou fora
+      da thread principal, o limite não é aplicado e a saída avisa.
+    A fila (T108) usa limites próprios de cada tipo de tarefa e não lê este orçamento.
+    """
+
+    enabled: bool = False
+    max_attempts: int = 1
+    cooldown_seconds: int = 0
+    max_runtime_seconds: int = 300
+    allow_cellular_data: bool = False
+    require_charging: bool = False
+    require_confirmation: bool = True
+
+
+# Limites inclusivos para cada campo numérico. Fora deles, o orçamento é recusado.
+_INT_LIMITS: dict[str, tuple[int, int]] = {
+    "max_attempts": (1, 5),
+    "cooldown_seconds": (0, 86_400),
+    "max_runtime_seconds": (1, 3_600),
+}
+_BOOL_FIELDS = tuple(f.name for f in fields(Budget) if f.type in (bool, "bool"))
+
+
+def validate_budget(raw: Mapping[str, Any], routine: str = "?") -> Budget:
+    """Valida um orçamento vindo de declaração.
+
+    Chave desconhecida, tipo errado ou fora do limite é erro.
+    """
+    known = {f.name for f in fields(Budget)}
+    unknown = sorted(set(raw) - known)
+    if unknown:
+        raise BudgetError(f"{routine}: campo desconhecido no orçamento: {', '.join(unknown)}")
+    values: dict[str, Any] = {}
+    for name, value in raw.items():
+        where = f"{routine}.{name}"
+        if name in _BOOL_FIELDS:
+            if not isinstance(value, bool):
+                raise BudgetError(f"{where}: precisa ser true ou false")
+        else:
+            # bool é subclasse de int em Python; true/false não podem passar como número.
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise BudgetError(f"{where}: precisa ser inteiro")
+            low, high = _INT_LIMITS[name]
+            if not low <= value <= high:
+                raise BudgetError(f"{where}: use de {low} a {high}")
+        values[name] = value
+    return Budget(**values)
 
 
 @dataclass(frozen=True)
@@ -21,6 +95,17 @@ class Routine:
     summary: str
     risk: Risk
     run: Callable[[Context], int]
+    budget: Budget = Budget()
+    uses_network: bool = False
+
+
+class RoutineTimeout(Exception):
+    """A tentativa passou de `max_runtime_seconds`."""
+
+
+def _now() -> float:
+    """Relógio de parede para o cooldown (trocável nos testes)."""
+    return time.time()
 
 
 def _doctor(ctx: Context) -> int:
@@ -45,34 +130,181 @@ def _prune(ctx: Context) -> int:
 ROUTINES = {
     r.name: r
     for r in (
-        Routine("doctor", "diagnóstico do ambiente", Risk.READ, _doctor),
-        Routine("backup-config", "backup da config e do estado do ryx", Risk.REVERSIBLE, _backup_config),
-        Routine("prune-backups", "apaga backups além de backup.keep", Risk.SENSITIVE, _prune),
+        Routine(
+            "doctor",
+            "diagnóstico do ambiente",
+            Risk.READ,
+            _doctor,
+            validate_budget(
+                {"enabled": True, "max_runtime_seconds": 60, "require_confirmation": False},
+                "doctor",
+            ),
+        ),
+        Routine(
+            "backup-config",
+            "backup da config e do estado do ryx",
+            Risk.REVERSIBLE,
+            _backup_config,
+            validate_budget(
+                {"enabled": True, "max_runtime_seconds": 120, "require_confirmation": False},
+                "backup-config",
+            ),
+        ),
+        Routine(
+            "prune-backups",
+            "apaga backups além de backup.keep",
+            Risk.SENSITIVE,
+            _prune,
+            validate_budget({"enabled": True, "max_runtime_seconds": 60}, "prune-backups"),
+        ),
     )
 }
+
+# Linhas sugeridas ao `crontab`, só para rotinas com enabled=true no orçamento.
+CRON_SUGGESTIONS = {
+    "backup-config": "0 3 * * * ryx automation run backup-config --apply",
+    "prune-backups": "30 3 * * 0 ryx automation run prune-backups --apply --yes",
+}
+
+
+def _effective_risk(routine: Routine) -> Risk:
+    """Confirmação exigida pelo orçamento sobe rotina reversível para o caminho sensível (--yes)."""
+    if routine.budget.require_confirmation and routine.risk is Risk.REVERSIBLE:
+        return Risk.SENSITIVE
+    return routine.risk
+
+
+def _describe_budget(budget: Budget) -> str:
+    state = "ligada" if budget.enabled else "desligada"
+    confirm = "confirmação exigida" if budget.require_confirmation else "sem confirmação extra"
+    tries = budget.max_attempts
+    text = f"orçamento: {state}, {confirm}, tentativas {tries}, até {budget.max_runtime_seconds}s"
+    if budget.cooldown_seconds:
+        text += f", pausa de {budget.cooldown_seconds}s"
+    if budget.require_charging:
+        text += ", só na tomada"
+    return text
 
 
 def _list(ctx: Context) -> int:
     for routine in ROUTINES.values():
-        ctx.out(f"{routine.name} [{routine.risk.value}]: {routine.summary}")
+        budget = _describe_budget(routine.budget)
+        ctx.out(f"{routine.name} [{routine.risk.value}]: {routine.summary} ({budget})")
     return 0
+
+
+def _history(ctx: Context) -> dict[str, Any]:
+    try:
+        return load_state(ctx.paths.state_file)["automation"]
+    except StateError as exc:
+        raise UserError(str(exc)) from exc
+
+
+def _guard(ctx: Context, routine: Routine) -> None:
+    """Recusa, explicando o motivo, o que o orçamento não deixa rodar agora."""
+    budget = routine.budget
+    if not budget.enabled:
+        raise UserError(f"rotina desligada no orçamento: {routine.name} (enabled=false)")
+    if budget.cooldown_seconds:
+        last = _history(ctx).get(routine.name, {}).get("last_run_at")
+        if isinstance(last, (int, float)) and not isinstance(last, bool):
+            # Relógio que voltou no tempo não estica a pausa além do próprio cooldown.
+            wait = min(last + budget.cooldown_seconds - _now(), budget.cooldown_seconds)
+            if wait > 0:
+                raise UserError(
+                    f"rotina em pausa: {routine.name} rodou há pouco; espere {math.ceil(wait)}s "
+                    f"(cooldown_seconds={budget.cooldown_seconds})"
+                )
+    if budget.require_charging:
+        charging, evidence = capabilities.read_charging(ctx.platform.is_termux)
+        if charging is not True:
+            why = "fora da tomada" if charging is False else "carga não medida"
+            raise UserError(
+                f"rotina exige carregador: {routine.name} "
+                f"({why}: {evidence}; require_charging=true)"
+            )
+    if routine.uses_network and not budget.allow_cellular_data:
+        raise UserError(
+            f"rotina usa rede e o tipo de rede não é medido: {routine.name} "
+            "(allow_cellular_data=false)"
+        )
+
+
+@contextmanager
+def _time_limit(seconds: int) -> Iterator[bool]:
+    """Interrompe a tentativa depois de `seconds`. Devolve se o limite está sendo aplicado."""
+    if not hasattr(signal, "SIGALRM") or threading.current_thread() is not threading.main_thread():
+        yield False
+        return
+
+    def expire(_signum: int, _frame: object) -> None:
+        raise RoutineTimeout(f"tempo esgotado ({seconds}s)")
+
+    previous = signal.signal(signal.SIGALRM, expire)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield True
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def _execute(ctx: Context, routine: Routine) -> int:
+    """Roda com tentativas e limite de tempo; grava o resultado quando a rotina grava algo."""
+    budget = routine.budget
+    code, outcome, error = 1, "não rodou", None
+    attempt = 0
+    for attempt in range(1, budget.max_attempts + 1):
+        error = None
+        try:
+            with _time_limit(budget.max_runtime_seconds) as enforced:
+                if not enforced:
+                    ctx.out("aviso: limite de tempo não aplicado nesta plataforma")
+                code = routine.run(ctx)
+            outcome = "ok" if code == 0 else f"código {code}"
+        except RoutineTimeout as exc:
+            code, outcome, error = 1, str(exc), UserError(f"{routine.name}: {exc}")
+        except (UserError, OSError) as exc:
+            code, outcome, error = 1, str(exc), exc
+        if code == 0:
+            break
+        if attempt < budget.max_attempts:
+            ctx.out(f"tentativa {attempt}/{budget.max_attempts} falhou: {outcome}; de novo")
+    if routine.risk is not Risk.READ:
+
+        def record(data: dict[str, Any]) -> None:
+            data["automation"][routine.name] = {
+                "last_run_at": _now(),
+                "last_result": outcome,
+                "attempts": attempt,
+            }
+
+        try:
+            update_state(ctx.paths.state_file, record)
+        except (StateError, OSError) as exc:
+            ctx.out(f"aviso: não deu para gravar o histórico da rotina: {exc}")
+    if error is not None:
+        raise error
+    return code
 
 
 def _run(ctx: Context, args: argparse.Namespace) -> int:
     routine = ROUTINES.get(args.name)
     if routine is None:
         raise UserError(f"rotina desconhecida: {args.name} (veja: ryx automation list)")
-    decision = decide(routine.risk, args.apply, args.yes)
+    _guard(ctx, routine)
+    decision = decide(_effective_risk(routine), args.apply, args.yes)
     if not decision.execute:
         ctx.out(f"[simulação] {routine.name}: {routine.summary} ({decision.reason})")
         return 0
-    return routine.run(ctx)
+    return _execute(ctx, routine)
 
 
 def _crontab(ctx: Context) -> int:
     ctx.out("# Sugestão (o ryx não instala cron sozinho). Cole com: crontab -e")
-    ctx.out("0 3 * * * ryx automation run backup-config --apply")
-    ctx.out("30 3 * * 0 ryx automation run prune-backups --apply --yes")
+    for name, line in CRON_SUGGESTIONS.items():
+        if ROUTINES[name].budget.enabled:
+            ctx.out(line)
     return 0
 
 

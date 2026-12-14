@@ -4,7 +4,7 @@ import json
 import tempfile
 import unittest
 from argparse import Namespace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -12,7 +12,7 @@ from ryx import capabilities as caps
 from ryx.modules import diagnostics
 from tests.helpers import make_ctx
 
-T0 = datetime(2026, 10, 21, 12, 0, tzinfo=timezone.utc)
+T0 = datetime(2026, 10, 21, 12, 0, tzinfo=UTC)
 
 
 def clock():
@@ -32,7 +32,13 @@ class EstadosTest(unittest.TestCase):
     def test_os_cinco_estados_da_adr(self):
         self.assertEqual(
             caps.STATES,
-            ("SUPPORTED", "UNSUPPORTED", "UNKNOWN", "TEMPORARILY_UNAVAILABLE", "NEEDS_CONFIGURATION"),
+            (
+                "SUPPORTED",
+                "UNSUPPORTED",
+                "UNKNOWN",
+                "TEMPORARILY_UNAVAILABLE",
+                "NEEDS_CONFIGURATION",
+            ),
         )
 
     def test_estado_invalido_e_recusado(self):
@@ -83,7 +89,9 @@ class LeituraTest(unittest.TestCase):
         self.assertEqual(cap.state, caps.UNKNOWN)
 
     def test_leitura_ok_e_supported(self):
-        cap = caps.probe_readable("proc.loadavg", Path("/x"), reader=lambda _p: "0.1 0.2", now=clock)
+        cap = caps.probe_readable(
+            "proc.loadavg", Path("/x"), reader=lambda _p: "0.1 0.2", now=clock
+        )
         self.assertEqual(cap.state, caps.SUPPORTED)
 
 
@@ -111,7 +119,10 @@ class ComandoTest(unittest.TestCase):
 
 
 class PythonTest(unittest.TestCase):
-    """Python vem do próprio interpretador: no Windows, `python3 --version` pode baixar e instalar Python."""
+    """Python vem do próprio interpretador.
+
+    No Windows, `python3 --version` pode baixar e instalar Python.
+    """
 
     def test_versao_suportada_e_supported(self):
         cap = caps.probe_python(version_info=(3, 14, 8), now=clock)
@@ -129,7 +140,9 @@ class PythonTest(unittest.TestCase):
             rodados.append(command[0])
             return (0, "x")
 
-        caps.collect(is_termux=True, which=lambda c: f"/bin/{c}", status=status, reader=negado, now=clock)
+        caps.collect(
+            is_termux=True, which=lambda c: f"/bin/{c}", status=status, reader=negado, now=clock
+        )
         self.assertFalse([c for c in rodados if c.startswith("python")])
 
 
@@ -154,19 +167,59 @@ class BateriaTest(unittest.TestCase):
         self.assertEqual(cap.state, caps.UNKNOWN)
 
     def test_saida_que_nao_e_json_e_unknown(self):
-        cap = self.probe(True, lambda c: f"/bin/{c}", {"termux-battery-status": (0, "app não instalado")})
+        cap = self.probe(
+            True, lambda c: f"/bin/{c}", {"termux-battery-status": (0, "app não instalado")}
+        )
         self.assertEqual(cap.state, caps.UNKNOWN)
 
 
+class CargaTest(unittest.TestCase):
+    def read(self, termux, which, tabela):
+        return caps.read_charging(termux, which=which, status=status_de(tabela))
+
+    def bateria(self, saida, code=0):
+        return self.read(True, lambda c: f"/bin/{c}", {"termux-battery-status": (code, saida)})
+
+    def test_fora_do_termux_nao_mede(self):
+        self.assertIsNone(self.read(False, lambda c: f"/bin/{c}", {})[0])
+
+    def test_sem_termux_api_nao_mede(self):
+        charging, evidence = self.read(True, lambda _c: None, {})
+        self.assertIsNone(charging)
+        self.assertIn("termux-api", evidence)
+
+    def test_comando_que_nao_respondeu_nao_mede(self):
+        self.assertIsNone(self.read(True, lambda c: f"/bin/{c}", {})[0])
+
+    def test_na_tomada_e_fora_dela(self):
+        casos = (("PLUGGED_AC", True), ("PLUGGED_USB", True), ("UNPLUGGED", False))
+        for plugged, esperado in casos:
+            with self.subTest(plugged=plugged):
+                charging, evidence = self.bateria(json.dumps({"plugged": plugged}))
+                self.assertIs(charging, esperado)
+                self.assertEqual(evidence, f"plugged={plugged}")
+
+    def test_resposta_sem_plugged_ou_invalida_nao_mede(self):
+        casos = (("{}", 0), ('{"plugged": 1}', 0), ("lixo", 0), ('{"plugged": "AC"}', 1))
+        for saida, code in casos:
+            with self.subTest(saida=saida, code=code):
+                self.assertIsNone(self.bateria(saida, code)[0])
+
+
 class PerfilA15Test(unittest.TestCase):
-    """Simulação do A15 medido na Fase 0 (não é prova no aparelho): sem /proc/loadavg, com termux-api."""
+    """Simulação do A15 medido na Fase 0 (não é prova no aparelho).
+
+    Sem /proc/loadavg, com termux-api.
+    """
 
     def test_detector_nao_chama_de_supported_o_que_o_aparelho_nega(self):
         found = {"git": "/x/git", "termux-battery-status": "/x/tb"}
         lista = caps.collect(
             is_termux=True,
             which=found.get,
-            status=status_de({"git": (0, "git version 2.51"), "termux-battery-status": (0, '{"percentage": 75}')}),
+            status=status_de(
+                {"git": (0, "git version 2.51"), "termux-battery-status": (0, '{"percentage": 75}')}
+            ),
             reader=negado,
             now=clock,
         )
@@ -178,7 +231,9 @@ class PerfilA15Test(unittest.TestCase):
         self.assertEqual(por_id["battery.read"].state, caps.SUPPORTED)
 
 
-FIXA = [caps.Capability("proc.loadavg", caps.UNSUPPORTED, "leitura negada em /proc/loadavg", T0, 60)]
+FIXA = [
+    caps.Capability("proc.loadavg", caps.UNSUPPORTED, "leitura negada em /proc/loadavg", T0, 60)
+]
 
 
 class DoctorTest(unittest.TestCase):
@@ -194,7 +249,10 @@ class DoctorTest(unittest.TestCase):
     def test_json_mantem_status_e_checks_e_acrescenta_capacidades(self):
         code, lines, collect = self.doctor(True)
         payload = json.loads("\n".join(lines))
-        self.assertEqual(set(payload), {"status", "checks", "capabilities"})
+        # T104 criou status/checks/capabilities; T111 acrescentou node_state e severity (§22).
+        base = {"status", "checks", "capabilities"}
+        self.assertTrue(base <= set(payload))
+        self.assertEqual(set(payload) - base, {"node_state", "severity"})
         self.assertEqual(code, 1 if payload["status"] == "fail" else 0)
         collect.assert_called_once_with(False)
         [cap] = payload["capabilities"]
@@ -202,10 +260,12 @@ class DoctorTest(unittest.TestCase):
         self.assertEqual((cap["id"], cap["state"]), ("proc.loadavg", caps.UNSUPPORTED))
         self.assertTrue(cap["stale"])  # medida de T0 com ttl 60 s, lida agora
 
-    def test_saida_em_texto_nao_mede_capacidades(self):
+    def test_saida_em_texto_mede_capacidades_para_dar_estado_do_no(self):
+        # T111: estado do nó (§22) só é honesto com medida; o texto também mede (sonda só leitura).
         _code, lines, collect = self.doctor(False)
-        collect.assert_not_called()
+        collect.assert_called_once_with(False)
         self.assertFalse([line for line in lines if "proc.loadavg" in line])
+        self.assertTrue(any(line.startswith("nó: ") for line in lines))
         self.assertTrue(lines[-1].startswith("resultado: "))
 
 

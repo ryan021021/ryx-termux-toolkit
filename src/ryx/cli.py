@@ -130,7 +130,9 @@ def build_parser(registry: Registry) -> argparse.ArgumentParser:
     restore = actions.add_parser("restore")
     restore.add_argument("archive")
     restore.add_argument("--to", required=True, help="pasta de destino (nunca grava fora dela)")
-    restore.add_argument("--overwrite", action="store_true", help="sobrescreve (exige --apply --yes)")
+    restore.add_argument(
+        "--overwrite", action="store_true", help="sobrescreve (exige --apply --yes)"
+    )
     add_apply_flags(restore)
     add_apply_flags(actions.add_parser("prune"))
     for module in registry.enabled_modules():

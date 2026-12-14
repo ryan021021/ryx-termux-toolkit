@@ -32,12 +32,18 @@ def check_provider(
         raise UserError(f"nome de provider inválido: {name!r}")
     path = which(name)
     if path is None:
-        return Check(name, WARN, "não instalado", "instale o CLI do provider (veja docs/MODULES.md)")
+        return Check(
+            name, WARN, "não instalado", "instale o CLI do provider (veja docs/MODULES.md)"
+        )
     version = (runner([path, "--version"]) or "versão desconhecida").splitlines()[0][:VERSION_MAX]
     names = KEY_VARS.get(name, ())
     has_key = any(env.get(var) for var in names)
     key_note = (
-        "chave no ambiente: sim" if has_key else "chave no ambiente: não" if names else "sem chave conhecida"
+        "chave no ambiente: sim"
+        if has_key
+        else "chave no ambiente: não"
+        if names
+        else "sem chave conhecida"
     )
     return Check(name, OK, f"{version}; {key_note}")
 

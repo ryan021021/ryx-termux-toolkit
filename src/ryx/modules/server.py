@@ -50,7 +50,12 @@ def service_check(
     if out is None:
         known = prefix is not None and (prefix / "var" / "service" / name).exists()
         if known:
-            return Check(label, WARN, "sv não respondeu", "confira com: export SVDIR=$PREFIX/var/service; sv status " + name)
+            return Check(
+                label,
+                WARN,
+                "sv não respondeu",
+                "confira com: export SVDIR=$PREFIX/var/service; sv status " + name,
+            )
         return Check(label, WARN, "serviço não cadastrado", f"sv-enable {name}")
     if out.startswith("run:"):
         return Check(label, OK, out)
@@ -58,7 +63,10 @@ def service_check(
 
 
 def _first_wins(lines: list[str], settings: dict[str, str]) -> bool:
-    """A primeira ocorrência vale, menos ListenAddress (junta todas). Para no `Match`: devolve False."""
+    """A primeira ocorrência vale, menos ListenAddress (junta todas).
+
+    Para no `Match`: devolve False.
+    """
     for raw in lines:
         parts = raw.split(None, 1)
         if len(parts) != 2 or parts[0].startswith("#"):
@@ -67,7 +75,9 @@ def _first_wins(lines: list[str], settings: dict[str, str]) -> bool:
         if key == "match":
             return False
         if key == "listenaddress":
-            settings["listenaddress"] = f"{settings.get('listenaddress', '')} {parts[1].strip()}".strip()
+            settings["listenaddress"] = (
+                f"{settings.get('listenaddress', '')} {parts[1].strip()}".strip()
+            )
         else:
             settings.setdefault(key, parts[1].strip())
     return True
@@ -76,7 +86,7 @@ def _first_wins(lines: list[str], settings: dict[str, str]) -> bool:
 def _include_files(main: Path, patterns: str) -> list[Path]:
     found: list[Path] = []
     for pattern in patterns.split():
-        pattern = pattern.strip("\"")
+        pattern = pattern.strip('"')
         base = Path(pattern) if Path(pattern).is_absolute() else main.parent / pattern
         try:
             found.extend(sorted(Path(m) for m in glob.glob(str(base))))
@@ -88,7 +98,10 @@ def _include_files(main: Path, patterns: str) -> list[Path]:
 def read_sshd_settings(
     prefix: Path | None, runner: Callable[[list[str]], str | None] = run_text
 ) -> dict[str, str] | None:
-    """Config efetiva do sshd: `sshd -T` e, se não der, os arquivos (a primeira ocorrência vale, `Match` ignorado). Só leitura."""
+    """Config efetiva do sshd: `sshd -T` e, se não der, os arquivos.
+
+    Nos arquivos, a primeira ocorrência vale e `Match` é ignorado. Só leitura.
+    """
     settings: dict[str, str] = {}
     _first_wins((runner(["sshd", "-T"]) or "").splitlines(), settings)
     if "passwordauthentication" in settings:
@@ -120,8 +133,15 @@ def _listens_everywhere(addresses: str | None) -> bool:
     if not addresses:
         return True
     for address in addresses.split():
-        host = address.split("]")[0] + "]" if address.startswith("[") else address.rsplit(":", 1)[0] if address.count(":") == 1 else address
-        if host in ("0.0.0.0", "[::]", "::", "*", ""):
+        host = (
+            address.split("]")[0] + "]"
+            if address.startswith("[")
+            else address.rsplit(":", 1)[0]
+            if address.count(":") == 1
+            else address
+        )
+        # Só compara texto da config do sshd para avisar; nada aqui abre socket.
+        if host in ("0.0.0.0", "[::]", "::", "*", ""):  # noqa: S104
             return True
     return False
 
@@ -129,25 +149,57 @@ def _listens_everywhere(addresses: str | None) -> bool:
 def sshd_config_checks(settings: dict[str, str] | None, home: Path) -> list[Check]:
     """Avisa (nunca muda) sobre senha, interfaces e chaves do sshd (ameaça M8, achado F7)."""
     if settings is None:
-        return [Check("sshd config", WARN, "NÃO VERIFICADO: não consegui ler a config do sshd", "rode: sshd -T")]
+        return [
+            Check(
+                "sshd config",
+                WARN,
+                "NÃO VERIFICADO: não consegui ler a config do sshd",
+                "rode: sshd -T",
+            )
+        ]
     keys_file = home / ".ssh" / "authorized_keys"
     try:
-        keys = [ln for ln in keys_file.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+        keys = [
+            ln
+            for ln in keys_file.read_text(encoding="utf-8").splitlines()
+            if ln.strip() and not ln.lstrip().startswith("#")
+        ]
     except OSError:
         keys = []
     checks = []
     if settings.get("passwordauthentication", "yes").lower() == "yes":
-        checks.append(Check("sshd senha", WARN, "login por senha ligado", "depois de testar a chave, ponha PasswordAuthentication no na config do sshd"))
+        checks.append(
+            Check(
+                "sshd senha",
+                WARN,
+                "login por senha ligado",
+                "depois de testar a chave, ponha PasswordAuthentication no na config do sshd",
+            )
+        )
     else:
         checks.append(Check("sshd senha", OK, "login por senha desligado"))
     if _listens_everywhere(settings.get("listenaddress")):
-        checks.append(Check("sshd escuta", WARN, "escuta em todas as interfaces", "em rede de terceiros, prefira um túnel; ListenAddress limita"))
+        checks.append(
+            Check(
+                "sshd escuta",
+                WARN,
+                "escuta em todas as interfaces",
+                "em rede de terceiros, prefira um túnel; ListenAddress limita",
+            )
+        )
     else:
         checks.append(Check("sshd escuta", OK, f"escuta em {settings['listenaddress']}"))
     if keys:
         checks.append(Check("sshd chaves", OK, f"{len(keys)} chave(s) autorizada(s)"))
     else:
-        checks.append(Check("sshd chaves", WARN, "nenhuma chave em ~/.ssh/authorized_keys", "copie a chave pública antes de desligar a senha"))
+        checks.append(
+            Check(
+                "sshd chaves",
+                WARN,
+                "nenhuma chave em ~/.ssh/authorized_keys",
+                "copie a chave pública antes de desligar a senha",
+            )
+        )
     return checks
 
 

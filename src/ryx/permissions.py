@@ -1,4 +1,7 @@
-"""Quanto cuidado cada ação pede. Leitura passa; escrita reversível pede --apply; sensível, --apply --yes."""
+"""Quanto cuidado cada ação pede.
+
+Leitura passa; escrita reversível pede --apply; sensível, --apply --yes.
+"""
 
 from __future__ import annotations
 
@@ -64,7 +67,11 @@ class Plan:
     version: str
 
     def digest(self) -> str:
-        blob = json.dumps([self.operation, list(self.args), self.target, self.version], ensure_ascii=True, separators=(",", ":"))
+        blob = json.dumps(
+            [self.operation, list(self.args), self.target, self.version],
+            ensure_ascii=True,
+            separators=(",", ":"),
+        )
         return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
@@ -83,7 +90,10 @@ def decide_plan(
     yes: bool = False,
     approval: Approval | None = None,
 ) -> Decision:
-    """Nega por padrão: sem classe vira L3, L1 não existe e L2/L3 só rodam com aprovação do mesmo plano."""
+    """Nega por padrão.
+
+    Sem classe vira L3, L1 não existe e L2/L3 só rodam com aprovação do mesmo plano.
+    """
     if not isinstance(level, (Level, Risk)):
         return Decision(False, "operação sem classe de risco: negada")
     lvl = level_of(level)
@@ -106,11 +116,19 @@ def decide_plan(
 
 
 def safe_relative(raw: str) -> PurePosixPath:
-    """Caminho relativo sem `..`, sem raiz e sem `:` (unidade ou fluxo); levanta ValueError se não for."""
+    """Caminho relativo sem `..`, sem raiz e sem `:` (unidade ou fluxo).
+
+    Levanta ValueError se não for.
+    """
     if not raw or "\\" in raw or "\x00" in raw:
         raise ValueError(f"caminho recusado: {raw!r}")
     rel = PurePosixPath(raw)
-    if rel.is_absolute() or not rel.parts or ".." in rel.parts or any(":" in part for part in rel.parts):
+    if (
+        rel.is_absolute()
+        or not rel.parts
+        or ".." in rel.parts
+        or any(":" in part for part in rel.parts)
+    ):
         raise ValueError(f"caminho recusado: {raw!r}")
     return rel
 

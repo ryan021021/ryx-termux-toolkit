@@ -4,7 +4,31 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 
 ## [Unreleased]
 
+### Adicionado
+- Modelo de PR com as seções do relatório da v2.1 §24 (testes falhados, bloqueados ou não rodados; limites
+  conhecidos; segurança; próximo passo) e os itens condicionais do "pronto quando" da §19.
+- Manifesto de instalação (v2.1 §21): `install.sh` grava `.ryx-manifest` com o SHA-256 do que copia, e
+  `uninstall.sh --purge` apaga só o que ainda bate com ele; arquivo mudado depois ou trocado por link
+  simbólico fica e é listado. Sem manifesto, o `--purge` não apaga nada. O `install.sh` passa a dizer
+  como desfazer.
+- `scripts/verificar-a15.sh antes|depois`: roda no Termux as checagens A15-6 e A15-7 da matriz de
+  compatibilidade (suíte, `doctor`, orçamento e fila com reinício real) numa pasta isolada e grava
+  um relatório com `RESULTADO …: PASS/FAIL`.
+- `ryx tasks`: fila persistente de tarefas com máquina de estados (`CREATED` a `CANCELLED`), lease,
+  recuperação após reinício e tarefa `checksum` (SHA-256 de arquivo relativo à pasta de config).
+  Caminho com `..`, absoluto, barra invertida ou `:` é recusado no envio e de novo na execução.
+- Orçamento de automação (`Budget`) com os sete campos da v2.1 §23, validados e aplicados em
+  `ryx automation run`: `enabled`, `require_confirmation`, `cooldown_seconds` (pausa depois de cada
+  execução, também depois de falha, guardada em `state.json`), `require_charging` (carga não medida
+  conta como fora da tomada), `allow_cellular_data` (rotina com rede não roda sem ele, porque o tipo
+  de rede não é medido), `max_attempts` e `max_runtime_seconds` (SIGALRM; no Windows o limite não é
+  aplicado e a saída avisa). As rotinas embutidas não mudaram de orçamento. A fila usa limites próprios
+  de cada tipo de tarefa.
+- `ryx doctor` mostra `nó: <estado> (severidade: …)`; `--json` acrescenta `node_state` e `severity`.
+- `docs/COMPATIBILITY.md`: matriz de compatibilidade com PASS, FAIL, BLOCKED, NOT RUN e NOT VERIFIED.
+
 ### Corrigido
+- Testes do `doctor` alinhados ao contrato do T111 (campos aditivos; estado do nó medido também no texto).
 - `uninstall.sh --purge` apaga só `templates/` e `config/` da pasta de dados; `backups/` fica.
 - `bootstrap.sh` exige `RYX_COMMIT` (ou `RYX_INSECURE=1`); limpa a pasta temporária e sai com 130 em Ctrl-C.
 - Backup: ordem por (carimbo, contador), nome reservado com `O_EXCL`, hash e conteúdo da mesma leitura,

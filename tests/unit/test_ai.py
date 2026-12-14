@@ -3,11 +3,11 @@ import unittest
 from argparse import Namespace
 from pathlib import Path
 
-from ryx.modules import OK, WARN, UserError
-from ryx.modules import ai
+from ryx.modules import OK, WARN, UserError, ai
 from tests.helpers import make_ctx
 
-SECRET = "sk-ant-SEGREDO-que-nao-pode-vazar-123456"
+# Segredo falso de propósito: o teste confere que ele nunca vaza.
+SECRET = "sk-ant-SEGREDO-que-nao-pode-vazar-123456"  # noqa: S105
 
 
 def found(path="/bin/claude"):
@@ -22,7 +22,10 @@ class CheckProviderTest(unittest.TestCase):
 
     def test_instalado_com_chave_nunca_imprime_o_valor(self):
         check = ai.check_provider(
-            "claude", {"ANTHROPIC_API_KEY": SECRET}, which=found(), runner=lambda _c: "1.2.3 (Claude)"
+            "claude",
+            {"ANTHROPIC_API_KEY": SECRET},
+            which=found(),
+            runner=lambda _c: "1.2.3 (Claude)",
         )
         self.assertEqual(check.status, OK)
         self.assertIn("chave no ambiente: sim", check.detail)
@@ -33,11 +36,15 @@ class CheckProviderTest(unittest.TestCase):
         self.assertIn("chave no ambiente: não", check.detail)
 
     def test_chave_vazia_nao_conta(self):
-        check = ai.check_provider("codex", {"OPENAI_API_KEY": ""}, which=found(), runner=lambda _c: "1")
+        check = ai.check_provider(
+            "codex", {"OPENAI_API_KEY": ""}, which=found(), runner=lambda _c: "1"
+        )
         self.assertIn("chave no ambiente: não", check.detail)
 
     def test_qualquer_das_variaveis_do_gemini_serve(self):
-        check = ai.check_provider("gemini", {"GOOGLE_API_KEY": "x"}, which=found(), runner=lambda _c: "1")
+        check = ai.check_provider(
+            "gemini", {"GOOGLE_API_KEY": "x"}, which=found(), runner=lambda _c: "1"
+        )
         self.assertIn("chave no ambiente: sim", check.detail)
 
     def test_provider_desconhecido_e_sem_chave_conhecida(self):
@@ -61,14 +68,18 @@ class CheckProviderTest(unittest.TestCase):
 
     def test_runner_recebe_lista_com_o_caminho_achado(self):
         seen = []
-        ai.check_provider("claude", {}, which=found("/x/claude"), runner=lambda cmd: seen.append(cmd))
+        ai.check_provider(
+            "claude", {}, which=found("/x/claude"), runner=lambda cmd: seen.append(cmd)
+        )
         self.assertEqual(seen, [["/x/claude", "--version"]])
 
 
 class RunTest(unittest.TestCase):
     def test_run_lista_os_providers_da_config_e_nao_vaza_a_chave(self):
         with tempfile.TemporaryDirectory() as tmp:
-            ctx, lines = make_ctx(Path(tmp), overrides={"ai": {"providers": ["ryx-inexistente-xyz"]}})
+            ctx, lines = make_ctx(
+                Path(tmp), overrides={"ai": {"providers": ["ryx-inexistente-xyz"]}}
+            )
             code = ai.run(Namespace(action="check"), ctx, env={"ANTHROPIC_API_KEY": SECRET})
         self.assertEqual(code, 0)
         self.assertTrue(any("ryx-inexistente-xyz" in line for line in lines))

@@ -1,4 +1,7 @@
+import signal
 import tempfile
+import threading
+import time
 import unittest
 from argparse import Namespace
 from datetime import datetime
@@ -6,9 +9,9 @@ from pathlib import Path
 from unittest import mock
 
 from ryx.backup import create_backup, list_backups
-from ryx.modules import OK, Check, UserError
-from ryx.modules import automation
+from ryx.modules import OK, Check, UserError, automation
 from ryx.permissions import Risk
+from ryx.state import load_state
 from tests.helpers import make_ctx, write
 
 
@@ -78,6 +81,252 @@ class AutomationTest(unittest.TestCase):
         automation.run(args("crontab"), self.ctx)
         self.assertTrue(any("backup-config --apply" in line for line in self.lines))
         self.assertTrue(any("prune-backups --apply --yes" in line for line in self.lines))
+
+    def test_crontab_nao_sugere_rotina_desligada(self):
+        desligada = automation.Routine(
+            "backup-config",
+            "x",
+            automation.Risk.REVERSIBLE,
+            lambda c: 0,
+            automation.Budget(enabled=False),
+        )
+        with mock.patch.dict(automation.ROUTINES, {"backup-config": desligada}):
+            automation.run(args("crontab"), self.ctx)
+        self.assertFalse(any("backup-config" in line for line in self.lines))
+        self.assertTrue(any("prune-backups --apply --yes" in line for line in self.lines))
+
+    def test_rotina_desligada_nao_roda_nem_com_yes(self):
+        rodou = mock.Mock(return_value=0)
+        desligada = automation.Routine(
+            "doctor", "x", automation.Risk.READ, rodou, automation.Budget(enabled=False)
+        )
+        with mock.patch.dict(automation.ROUTINES, {"doctor": desligada}):
+            with self.assertRaisesRegex(UserError, "desligada no orçamento"):
+                automation.run(args(name="doctor", apply=True, yes=True), self.ctx)
+        rodou.assert_not_called()
+
+    def test_confirmacao_no_orcamento_exige_yes_em_rotina_reversivel(self):
+        rodou = mock.Mock(return_value=0)
+        exigente = automation.Routine(
+            "backup-config", "x", automation.Risk.REVERSIBLE, rodou, automation.Budget(enabled=True)
+        )
+        with mock.patch.dict(automation.ROUTINES, {"backup-config": exigente}):
+            automation.run(args(name="backup-config", apply=True), self.ctx)
+            rodou.assert_not_called()
+            self.assertIn("ação sensível", self.lines[-1])
+            automation.run(args(name="backup-config", apply=True, yes=True), self.ctx)
+        rodou.assert_called_once()
+
+    def test_orcamento_embutido_e_valido_e_seguro_por_padrao(self):
+        padrao = automation.Budget()
+        self.assertFalse(padrao.enabled)
+        self.assertFalse(padrao.allow_cellular_data)
+        self.assertTrue(padrao.require_confirmation)
+        for name, routine in automation.ROUTINES.items():
+            self.assertTrue(routine.budget.enabled, name)
+            self.assertFalse(routine.budget.allow_cellular_data, name)
+
+    def test_validate_aceita_orcamento_completo_valido(self):
+        b = automation.validate_budget(
+            {
+                "enabled": True,
+                "max_attempts": 3,
+                "cooldown_seconds": 600,
+                "max_runtime_seconds": 120,
+                "allow_cellular_data": False,
+                "require_charging": True,
+                "require_confirmation": True,
+            },
+            "x",
+        )
+        self.assertEqual((b.max_attempts, b.cooldown_seconds, b.require_charging), (3, 600, True))
+
+    def test_validate_recusa_campo_desconhecido(self):
+        with self.assertRaisesRegex(UserError, "campo desconhecido.*comando"):
+            automation.validate_budget({"enabled": True, "comando": "rm -rf"}, "x")
+
+    def test_validate_recusa_bool_onde_vai_numero(self):
+        with self.assertRaisesRegex(UserError, "max_attempts: precisa ser inteiro"):
+            automation.validate_budget({"max_attempts": True}, "x")
+
+    def test_validate_recusa_numero_onde_vai_bool(self):
+        with self.assertRaisesRegex(UserError, "enabled: precisa ser true ou false"):
+            automation.validate_budget({"enabled": 1}, "x")
+        with self.assertRaisesRegex(UserError, "allow_cellular_data: precisa ser true ou false"):
+            automation.validate_budget({"allow_cellular_data": "sim"}, "x")
+
+    def test_validate_recusa_fora_dos_limites(self):
+        casos = {
+            "max_attempts": (0, 6),
+            "cooldown_seconds": (-1, 86_401),
+            "max_runtime_seconds": (0, 3_601),
+        }
+        for campo, valores in casos.items():
+            for valor in valores:
+                with self.subTest(campo=campo, valor=valor):
+                    with self.assertRaisesRegex(UserError, f"{campo}: use de"):
+                        automation.validate_budget({campo: valor}, "x")
+
+    def test_validate_aceita_os_limites_inclusivos(self):
+        limites = {"max_attempts": 5, "cooldown_seconds": 0, "max_runtime_seconds": 1}
+        b = automation.validate_budget(limites, "x")
+        self.assertEqual((b.max_attempts, b.cooldown_seconds, b.max_runtime_seconds), (5, 0, 1))
+
+
+class BudgetRuntimeTest(unittest.TestCase):
+    """Os campos do orçamento valendo em `ryx automation run` (v2.1 §23)."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.ctx, self.lines = make_ctx(Path(self._tmp.name))
+        self.clock = 1_000_000.0
+        patcher = mock.patch.object(automation, "_now", lambda: self.clock)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def routine(self, fn, risk=Risk.REVERSIBLE, uses_network=False, **budget):
+        budget = {"enabled": True, "require_confirmation": False, **budget}
+        r = automation.Routine(
+            "teste", "x", risk, fn, automation.validate_budget(budget, "teste"), uses_network
+        )
+        patcher = mock.patch.dict(automation.ROUTINES, {"teste": r})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return r
+
+    def go(self):
+        return automation.run(args(name="teste", apply=True), self.ctx)
+
+    def history(self):
+        return load_state(self.ctx.paths.state_file)["automation"]["teste"]
+
+    def test_cooldown_pausa_e_libera_depois_do_prazo(self):
+        rodou = mock.Mock(return_value=0)
+        self.routine(rodou, cooldown_seconds=60)
+        self.assertEqual(self.go(), 0)
+        self.clock += 30
+        with self.assertRaisesRegex(UserError, "em pausa.*espere 30s.*cooldown_seconds=60"):
+            self.go()
+        self.clock += 31
+        self.assertEqual(self.go(), 0)
+        self.assertEqual(rodou.call_count, 2)
+
+    def test_cooldown_vale_tambem_depois_de_falha(self):
+        falha = mock.Mock(side_effect=OSError("disco cheio"))
+        self.routine(falha, cooldown_seconds=60)
+        with self.assertRaisesRegex(OSError, "disco cheio"):
+            self.go()
+        self.assertEqual(self.history()["last_result"], "disco cheio")
+        with self.assertRaisesRegex(UserError, "em pausa"):
+            self.go()
+        falha.assert_called_once()
+
+    def test_relogio_que_voltou_nao_estica_a_pausa(self):
+        self.routine(mock.Mock(return_value=0), cooldown_seconds=60)
+        self.go()
+        self.clock -= 10_000
+        with self.assertRaisesRegex(UserError, "espere 60s"):
+            self.go()
+
+    def test_simulacao_respeita_a_pausa_e_nao_grava_historico(self):
+        rodou = mock.Mock(return_value=0)
+        self.routine(rodou, cooldown_seconds=60)
+        automation.run(args(name="teste"), self.ctx)
+        rodou.assert_not_called()
+        self.assertFalse(self.ctx.paths.state_file.exists())
+
+    def test_rotina_de_leitura_nao_grava_historico(self):
+        self.routine(mock.Mock(return_value=0), risk=Risk.READ, cooldown_seconds=60)
+        self.go()
+        self.go()
+        self.assertFalse(self.ctx.paths.state_file.exists())
+
+    def test_require_charging_recusa_fora_da_tomada_e_sem_medida(self):
+        rodou = mock.Mock(return_value=0)
+        self.routine(rodou, require_charging=True)
+        casos = {
+            (False, "plugged=UNPLUGGED"): "fora da tomada: plugged=UNPLUGGED",
+            (None, "termux-api não instalado"): "carga não medida",
+        }
+        for leitura, motivo in casos.items():
+            with self.subTest(leitura=leitura):
+                with mock.patch.object(
+                    automation.capabilities, "read_charging", return_value=leitura
+                ):
+                    with self.assertRaisesRegex(UserError, f"exige carregador.*{motivo}"):
+                        self.go()
+        rodou.assert_not_called()
+        with mock.patch.object(
+            automation.capabilities, "read_charging", return_value=(True, "plugged=PLUGGED_AC")
+        ):
+            self.assertEqual(self.go(), 0)
+        rodou.assert_called_once()
+
+    def test_rotina_com_rede_nao_roda_sem_allow_cellular_data(self):
+        rodou = mock.Mock(return_value=0)
+        self.routine(rodou, uses_network=True)
+        with self.assertRaisesRegex(UserError, "tipo de rede não é medido"):
+            self.go()
+        rodou.assert_not_called()
+        self.routine(rodou, uses_network=True, allow_cellular_data=True)
+        self.assertEqual(self.go(), 0)
+
+    def test_max_attempts_tenta_de_novo_e_para_no_sucesso(self):
+        fn = mock.Mock(side_effect=[1, OSError("rede"), 0])
+        self.routine(fn, max_attempts=3)
+        self.assertEqual(self.go(), 0)
+        self.assertEqual(fn.call_count, 3)
+        self.assertIn("tentativa 1/3 falhou: código 1; de novo", self.lines)
+        self.assertIn("tentativa 2/3 falhou: rede; de novo", self.lines)
+        self.assertEqual(self.history()["attempts"], 3)
+        self.assertEqual(self.history()["last_result"], "ok")
+
+    def test_tentativas_esgotadas_devolvem_o_ultimo_erro(self):
+        fn = mock.Mock(side_effect=UserError("nada para salvar"))
+        self.routine(fn, max_attempts=2)
+        with self.assertRaisesRegex(UserError, "nada para salvar"):
+            self.go()
+        self.assertEqual(fn.call_count, 2)
+        self.assertEqual(self.history()["attempts"], 2)
+
+    def test_codigo_diferente_de_zero_sem_excecao_e_devolvido(self):
+        self.routine(mock.Mock(return_value=3), max_attempts=2)
+        self.assertEqual(self.go(), 3)
+        self.assertEqual(self.history()["last_result"], "código 3")
+
+    @unittest.skipUnless(hasattr(signal, "SIGALRM"), "sem SIGALRM nesta plataforma")
+    def test_max_runtime_interrompe_a_tentativa(self):
+        self.routine(lambda _ctx: time.sleep(5) or 0, max_runtime_seconds=1)
+        start = time.monotonic()
+        with self.assertRaisesRegex(UserError, "teste: tempo esgotado \\(1s\\)"):
+            self.go()
+        self.assertLess(time.monotonic() - start, 3)
+        self.assertEqual(self.history()["last_result"], "tempo esgotado (1s)")
+        self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0.0, 0.0))
+
+    def test_fora_da_thread_principal_avisa_que_o_limite_nao_vale(self):
+        self.routine(mock.Mock(return_value=0))
+        result = {}
+        worker = threading.Thread(target=lambda: result.update(code=self.go()))
+        worker.start()
+        worker.join(10)
+        self.assertEqual(result, {"code": 0})
+        self.assertIn("aviso: limite de tempo não aplicado nesta plataforma", self.lines)
+
+    def test_estado_corrompido_vira_erro_de_usuario(self):
+        self.routine(mock.Mock(return_value=0), cooldown_seconds=60)
+        write(self.ctx.paths.state_file, "{nao e json")
+        with self.assertRaisesRegex(UserError, "ilegível"):
+            self.go()
+
+    def test_list_mostra_pausa_e_tomada(self):
+        self.routine(mock.Mock(), cooldown_seconds=60, require_charging=True)
+        automation.run(args("list"), self.ctx)
+        linha = next(line for line in self.lines if line.startswith("teste "))
+        self.assertIn("pausa de 60s, só na tomada", linha)
 
 
 if __name__ == "__main__":

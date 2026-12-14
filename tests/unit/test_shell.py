@@ -3,6 +3,7 @@ import unittest
 from argparse import Namespace
 from pathlib import Path
 
+from ryx.backup import list_backups, restore_backup
 from ryx.modules import UserError
 from ryx.modules.shell import (
     END,
@@ -14,7 +15,6 @@ from ryx.modules.shell import (
     run,
     write_atomic,
 )
-from ryx.backup import list_backups, restore_backup
 from ryx.state import StateError, load_state
 from tests.helpers import FIXTURES, IS_WINDOWS, make_ctx, write
 
@@ -39,7 +39,12 @@ class BlockTest(unittest.TestCase):
         self.assertGreater(len(self.block.splitlines()), 4)
 
     def test_shell_e_tema_invalidos_sao_recusados(self):
-        for shell, theme in (("fish", "default"), ("bash", "../x"), ("bash", "A;b"), ("bash", "nao-existe")):
+        for shell, theme in (
+            ("fish", "default"),
+            ("bash", "../x"),
+            ("bash", "A;b"),
+            ("bash", "nao-existe"),
+        ):
             with self.subTest(shell=shell, theme=theme), self.assertRaises(UserError):
                 render_block(shell, theme, self.ctx.paths)
 
@@ -203,11 +208,22 @@ class SafetyTest(unittest.TestCase):
 
     def test_rc_fora_do_home_e_recusado(self):
         outside = (self.root / "fora" / "bashrc").as_posix()
-        bad = ["/etc/profile", outside, "~/../fora/bashrc", "~/a/../../fora/x", "../x", ".bashrc", "~"]
+        bad = [
+            "/etc/profile",
+            outside,
+            "~/../fora/bashrc",
+            "~/a/../../fora/x",
+            "../x",
+            ".bashrc",
+            "~",
+        ]
         for raw in bad:
             ctx, _ = make_ctx(self.root, overrides={"shell": {"rc_files": [raw]}})
             for action in ("status", "install"):
-                with self.subTest(raw=raw, action=action), self.assertRaisesRegex(UserError, "rc_files"):
+                with (
+                    self.subTest(raw=raw, action=action),
+                    self.assertRaisesRegex(UserError, "rc_files"),
+                ):
                     run(args(action, apply=True), ctx)
         self.assertFalse((self.root / "fora").exists())
 

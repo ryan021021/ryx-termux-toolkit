@@ -15,7 +15,8 @@ fi
 RYX_REF=${RYX_REF:-main}
 command -v git >/dev/null 2>&1 || die "git não encontrado (no Termux: pkg install git)"
 
-WORK=$(mktemp -d)
+# Modelo explícito: no macOS, `mktemp -d` sem modelo ignora $TMPDIR (usa a pasta do usuário).
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/ryx.XXXXXX")
 # Ctrl-C/kill: sai com 130 (e o trap de EXIT limpa); só o trap de EXIT apaga a pasta.
 trap 'rm -rf -- "$WORK"' EXIT
 trap 'exit 130' INT TERM

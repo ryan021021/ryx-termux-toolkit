@@ -31,7 +31,10 @@ def package_status(
     which: Callable[[str], str | None] = shutil.which,
     runner: StatusRunner = run_status,
 ) -> dict[str, bool | None]:
-    """True instalado, False ausente, None se não consegui consultar (sem dpkg-query, erro ou tempo)."""
+    """True instalado, False ausente, None se não consegui consultar.
+
+    None cobre: sem dpkg-query, erro ou tempo esgotado.
+    """
     if which("dpkg-query") is None:
         return dict.fromkeys(names)
     return {name: _query(name, runner) for name in names}
@@ -67,7 +70,8 @@ def _install(ctx: Context, args: argparse.Namespace) -> int:
     unknown = [n for n, s in status.items() if s is None]
     if unknown:
         raise UserError(
-            "não consegui consultar o dpkg-query para: " + ", ".join(unknown)
+            "não consegui consultar o dpkg-query para: "
+            + ", ".join(unknown)
             + " (fora do Termux ou dpkg-query sem resposta); nada foi instalado"
         )
     missing = [n for n, s in status.items() if s is False]
@@ -94,7 +98,9 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     actions = parser.add_subparsers(dest="action", required=True)
     for name in ("check", "install"):
         sub = actions.add_parser(name)
-        sub.add_argument("--add", action="append", default=[], metavar="PACOTE", help="pacote extra")
+        sub.add_argument(
+            "--add", action="append", default=[], metavar="PACOTE", help="pacote extra"
+        )
         if name == "install":
             add_apply_flags(sub)
 

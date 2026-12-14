@@ -27,3 +27,29 @@ Cada seção da [v2.1](KRAKEN_MESH_v2.1.md) contra o que existe. Fonte: `grep` e
 - T109 (GEM-IDE-2): matriz de compatibilidade (`docs/COMPATIBILITY.md`) com cada linha PASS/BLOCKED/NOT VERIFIED.
 - T110 (ORQ): orçamento de automação (§23) com validação de todos os campos.
 - T111 (FRONT): estados de nó e severidades (§22) no `doctor`.
+
+## Atualização em 14/12/2026 (base `2e2f8b5`)
+
+| Tarefa | Estado | Commit | Evidência |
+|---|---|---|---|
+| T111 estados de nó e severidades no `doctor` | feita; regressão de testes corrigida | `a705237`, `0ad79f2` | suíte 429 OK em Linux |
+| T110 orçamento de automação (§23) | feita para validação e para `enabled` e `require_confirmation` | `3be0872` | `tests/unit/test_automation.py` |
+| T108 fila persistente, máquina de estados e `checksum` (F1) | feita para Linux; falta rodar no aparelho | `2e2f8b5` | `tests/unit/test_taskqueue.py`, `tests/integration/test_cli.py` |
+| T109 matriz de compatibilidade | feita | esta atualização | `docs/COMPATIBILITY.md` |
+| CI (§20) | rodou pela primeira vez no PR #1; verde em `c28a9e0` (Ubuntu 3.11–3.13, macOS 3.12–3.13, lint e segurança) | `1bc5be3`, `c28a9e0` | `docs/COMPATIBILITY.md`, linhas CI1 a CI3 e L4 |
+
+Ainda aberto, pela própria matriz: rodar a fila, o orçamento e o estado do nó no A15 (linhas A15-6 e A15-7,
+com `scripts/verificar-a15.sh`); e o segundo aparelho para os passos 5 a 12 do MVP (BLOCKED).
+
+T110 completada depois: os sete campos do orçamento valem em `ryx automation run` (pausa, tomada, rede,
+tentativas e limite de tempo), com 14 testes novos e 6 mutantes mortos. Limites conhecidos: o tipo de rede
+não é medido, então `allow_cellular_data=false` só bloqueia rotina que declara usar rede (nenhuma embutida
+usa); a tomada só é medida no Termux com termux-api; o limite de tempo não vale no Windows. A fila (T108)
+continua com limites próprios por tipo de tarefa.
+
+§21 depois: o instalador grava manifesto com SHA-256 e o `--purge` remove só pelo manifesto e só o que não mudou
+(conservador no conflito), com 6 testes novos e 4 mutantes mortos. Ainda fora do contrato: aprovação antes de
+mudança grande (o `install.sh` instala sem perguntar; `--dry-run` mostra o plano) e transação/rollback da cópia.
+
+§24 e §19 depois: o modelo de PR (`.github/PULL_REQUEST_TEMPLATE.md`) tem as seções de testes bloqueados, limites
+conhecidos, segurança e próximo passo, e os itens condicionais da §19 (estado persistido, instalador, IA).

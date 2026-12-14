@@ -63,7 +63,13 @@ class RedactTest(unittest.TestCase):
         self.assertEqual(redact("cmd --token --verbose"), "cmd --token --verbose")
 
     def test_mascara_chaves_com_prefixo_e_sublinhado(self):
-        for name in ("AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN", "MY_API_KEY", "db_password", "X-Auth-Token"):
+        for name in (
+            "AWS_SECRET_ACCESS_KEY",
+            "GITHUB_TOKEN",
+            "MY_API_KEY",
+            "db_password",
+            "X-Auth-Token",
+        ):
             with self.subTest(name=name):
                 out = redact(f"{name}=valor-secreto-123")
                 self.assertNotIn("valor-secreto-123", out)
@@ -80,7 +86,11 @@ class RedactTest(unittest.TestCase):
         self.assertEqual(redact(text), text)
 
     def test_mascara_chaves_de_provedores_conhecidos(self):
-        for secret in ("AKIAABCDEFGHIJKLMNOP", "gho_" + "b" * 25, "xoxb-" + "1" * 12 + "-abcdefghij"):
+        for secret in (
+            "AKIAABCDEFGHIJKLMNOP",
+            "gho_" + "b" * 25,
+            "xoxb-" + "1" * 12 + "-abcdefghij",
+        ):
             with self.subTest(secret=secret):
                 self.assertNotIn(secret, redact(f"usei {secret} aqui"))
 
@@ -145,7 +155,9 @@ class LoggerTest(unittest.TestCase):
 class JsonLoggerTest(unittest.TestCase):
     def test_json_formatter_produz_json_valido_por_linha(self):
         formatter = JsonRedactingFormatter()
-        record = logging.LogRecord("ryx", logging.INFO, "test.py", 10, "mensagem de teste", (), None)
+        record = logging.LogRecord(
+            "ryx", logging.INFO, "test.py", 10, "mensagem de teste", (), None
+        )
         output = formatter.format(record)
         self.assertNotIn("\n", output)
         data = json.loads(output)
@@ -153,7 +165,9 @@ class JsonLoggerTest(unittest.TestCase):
 
     def test_json_formatter_contem_campos_obrigatorios(self):
         formatter = JsonRedactingFormatter()
-        record = logging.LogRecord("ryx.backup", logging.WARNING, "backup.py", 42, "falha de backup", (), None)
+        record = logging.LogRecord(
+            "ryx.backup", logging.WARNING, "backup.py", 42, "falha de backup", (), None
+        )
         data = json.loads(formatter.format(record))
         for field in ("time", "level", "module", "message"):
             self.assertIn(field, data, f"Campo {field} ausente no JSON")
@@ -164,7 +178,9 @@ class JsonLoggerTest(unittest.TestCase):
 
     def test_json_formatter_mascara_segredos_no_json(self):
         formatter = JsonRedactingFormatter()
-        record = logging.LogRecord("ryx", logging.INFO, "x.py", 1, "login com password=senha123 e token=xyz999", (), None)
+        record = logging.LogRecord(
+            "ryx", logging.INFO, "x.py", 1, "login com password=senha123 e token=xyz999", (), None
+        )
         raw = formatter.format(record)
         self.assertNotIn("senha123", raw)
         self.assertNotIn("xyz999", raw)
@@ -178,6 +194,7 @@ class JsonLoggerTest(unittest.TestCase):
             raise ValueError("erro com password=vazou")
         except ValueError:
             import sys
+
             exc_info = sys.exc_info()
         record = logging.LogRecord("ryx", logging.ERROR, "x.py", 1, "falhou operacao", (), exc_info)
         raw = formatter.format(record)
@@ -206,7 +223,6 @@ class JsonLoggerTest(unittest.TestCase):
                 for h in list(logger.handlers):
                     h.close()
                     logger.removeHandler(h)
-
 
     def test_get_logger_com_env_ryx_log_format_json(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -255,4 +271,3 @@ class JsonLoggerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

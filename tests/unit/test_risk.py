@@ -71,7 +71,9 @@ class DecidePlanTest(unittest.TestCase):
 
     def test_l2_aprovado_executa(self):
         p = plan()
-        self.assertTrue(decide_plan(p, Level.L2, apply=True, approval=Approval(p.digest(), "human")).execute)
+        self.assertTrue(
+            decide_plan(p, Level.L2, apply=True, approval=Approval(p.digest(), "human")).execute
+        )
 
     def test_plano_mudou_depois_da_aprovacao_nega(self):
         aprovado = plan()
@@ -82,11 +84,19 @@ class DecidePlanTest(unittest.TestCase):
         self.assertIn("plano mudou", d.reason)
 
     def test_l3_com_hash_errado_nega_mesmo_com_yes(self):
-        d = decide_plan(plan(), Level.L3, apply=True, yes=True, approval=Approval(plan(args=("x",)).digest(), "human"))
+        d = decide_plan(
+            plan(),
+            Level.L3,
+            apply=True,
+            yes=True,
+            approval=Approval(plan(args=("x",)).digest(), "human"),
+        )
         self.assertFalse(d.execute)
 
     def test_hash_de_tipo_errado_nega(self):
-        self.assertFalse(decide_plan(plan(), Level.L2, apply=True, approval=Approval(None, "human")).execute)
+        self.assertFalse(
+            decide_plan(plan(), Level.L2, apply=True, approval=Approval(None, "human")).execute
+        )
 
     def test_l3_exige_yes(self):
         p = plan()
@@ -101,7 +111,9 @@ class DecidePlanTest(unittest.TestCase):
 
     def test_aprovacao_de_origem_desconhecida_nega_em_l2(self):
         p = plan()
-        self.assertFalse(decide_plan(p, Level.L2, apply=True, approval=Approval(p.digest(), "")).execute)
+        self.assertFalse(
+            decide_plan(p, Level.L2, apply=True, approval=Approval(p.digest(), "")).execute
+        )
 
 
 class CompatibilidadeTest(unittest.TestCase):
