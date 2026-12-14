@@ -194,7 +194,9 @@ class DoctorTest(unittest.TestCase):
     def test_json_mantem_status_e_checks_e_acrescenta_capacidades(self):
         code, lines, collect = self.doctor(True)
         payload = json.loads("\n".join(lines))
-        self.assertEqual(set(payload), {"status", "checks", "capabilities"})
+        # T104 criou status/checks/capabilities; T111 acrescentou node_state e severity (aditivo, §22).
+        self.assertTrue({"status", "checks", "capabilities"} <= set(payload))
+        self.assertEqual(set(payload) - {"status", "checks", "capabilities"}, {"node_state", "severity"})
         self.assertEqual(code, 1 if payload["status"] == "fail" else 0)
         collect.assert_called_once_with(False)
         [cap] = payload["capabilities"]
@@ -202,10 +204,12 @@ class DoctorTest(unittest.TestCase):
         self.assertEqual((cap["id"], cap["state"]), ("proc.loadavg", caps.UNSUPPORTED))
         self.assertTrue(cap["stale"])  # medida de T0 com ttl 60 s, lida agora
 
-    def test_saida_em_texto_nao_mede_capacidades(self):
+    def test_saida_em_texto_mede_capacidades_para_dar_estado_do_no(self):
+        # T111: o estado do nó (§22) só é honesto com medida; o texto também mede (sonda só leitura).
         _code, lines, collect = self.doctor(False)
-        collect.assert_not_called()
+        collect.assert_called_once_with(False)
         self.assertFalse([line for line in lines if "proc.loadavg" in line])
+        self.assertTrue(any(line.startswith("nó: ") for line in lines))
         self.assertTrue(lines[-1].startswith("resultado: "))
 
 
