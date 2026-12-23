@@ -53,3 +53,12 @@ mudança grande (o `install.sh` instala sem perguntar; `--dry-run` mostra o plan
 
 §24 e §19 depois: o modelo de PR (`.github/PULL_REQUEST_TEMPLATE.md`) tem as seções de testes bloqueados, limites
 conhecidos, segurança e próximo passo, e os itens condicionais da §19 (estado persistido, instalador, IA).
+
+## Atualização em 23/12/2026 (mesh v1, PR #2)
+
+| Tarefa | Estado | Commit | Evidência |
+|---|---|---|---|
+| ADR-0004 mesh pelo OpenSSH (F2) | ACEITA pelo mantenedor; v1 feita para Linux | `7884de7` e seguintes | `docs/COMPATIBILITY.md`, linha L5; `THREAT_MODEL.md`, M1 a M5 |
+
+Ainda aberto: revisão de segurança independente do mesh, checagem do sshd no `doctor` (M8), mensagens com
+efeito ligadas à política da ADR-0002, e o mesh entre dois aparelhos (MESH1, BLOCKED).

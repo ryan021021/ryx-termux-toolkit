@@ -1,7 +1,8 @@
 # ADR-0004 — Transporte e identidade do mesh pelo OpenSSH
 
-Estado: PROPOSTA. Exige revisão de segurança independente antes de virar código, e nada de mesh roda em
-aparelho real antes do [modelo de ameaças](../THREAT_MODEL.md) estar aceito.
+Estado: ACEITA pelo mantenedor em 14/12/2026, para o mesh v1 no Linux (dois nós na mesma máquina). A revisão
+de segurança independente continua pendente, e nada de mesh roda em aparelho real antes dela e do
+[modelo de ameaças](../THREAT_MODEL.md) estar aceito.
 
 ## Contexto
 
@@ -18,7 +19,7 @@ sem root e é um protocolo revisado.
 | B. TLS mútuo com `ssl` + `openssl` para gerar certificados | conexão persistente | depende de binário ausente; gestão de CA própria |
 | C. TLS mútuo com o pacote `cryptography` | API completa | dependência nativa pesada no Termux; contraria ADR-0001 no núcleo |
 
-## Decisão proposta
+## Decisão
 
 Opção A para o mesh v1: identidade = par ed25519 do ryx (separado da chave pessoal do usuário); pareamento =
 mostrar e confirmar a impressão digital nos dois aparelhos; autorização = linha em `authorized_keys` com
@@ -30,3 +31,14 @@ mostrar e confirmar a impressão digital nos dois aparelhos; autorização = lin
 - O sshd do nó passa a ser parte da superfície de ataque do ryx; escuta, senha e chaves precisam de checagem
   no `doctor` (relaciona-se ao achado F7).
 - Reavaliar B ou C se a latência por chamada inviabilizar o agendador.
+
+## Implementação (mesh v1)
+
+`src/ryx/mesh.py` e o módulo `node` (`ryx node init|identity|pair|revoke|list|call|rpc`). O que a v1 faz e
+não faz:
+
+- RPC só com `ping` e `status`; ainda não há tarefa remota, então a ligação com a ADR-0002 (política por
+  mensagem) fica para quando houver mensagem com efeito.
+- O comando forçado grava caminhos absolutos do Python e, se definidos, de `RYX_HOME` e `PYTHONPATH`;
+  mudou de lugar, pareie de novo.
+- O `doctor` ainda não confere a configuração do sshd (M8, achado F7).

@@ -5,6 +5,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 ## [Unreleased]
 
 ### Adicionado
+- Mesh v1 pelo OpenSSH (ADR-0004, agora ACEITA para o Linux): `ryx node init`, `identity`, `pair`,
+  `revoke`, `list`, `call` e `rpc`. Chave ed25519 própria do nó; pareamento só com a impressão digital
+  conferida; uma linha `restrict,command="… node rpc --peer ID"` por par num bloco gerenciado do
+  `authorized_keys`; RPC com esquema fechado, 64 KiB, nonce de uso único e janela de ±120 s; host key
+  fixada no pareamento. Testado com um sshd real e dois nós na mesma máquina; não em aparelho.
 - Modelo de PR com as seções do relatório da v2.1 §24 (testes falhados, bloqueados ou não rodados; limites
   conhecidos; segurança; próximo passo) e os itens condicionais do "pronto quando" da §19.
 - Manifesto de instalação (v2.1 §21): `install.sh` grava `.ryx-manifest` com o SHA-256 do que copia, e

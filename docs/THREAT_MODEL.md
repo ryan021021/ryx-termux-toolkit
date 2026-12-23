@@ -37,15 +37,15 @@ do celular pessoal.
 | T8 | Manifesto de backup gigante esgota memória | B2 | — | — (achado aberto, T102) |
 | T9 | Ferramenta externa trava | B3 | `timeout=` obrigatório (checado por AST) | `tests/security/test_static_scan.py::SubprocessTimeoutTest` (desde 90ba62e); mutante que tira o `timeout` do `run_text` reprova (21/10) |
 
-## Ameaças do mesh (antes de qualquer código)
+## Ameaças do mesh
 
 | # | Ameaça | Fronteira | Controle exigido | Teste |
 |---|---|---|---|---|
-| M1 | Aparelho estranho se pareia sozinho | B5 | pareamento só com confirmação nos dois lados e impressão digital (ADR-0004) | — |
-| M2 | Par revogado volta | B5 | revogação tira a chave; teste de reconexão negada | — |
-| M3 | Replay de mensagem ou de aprovação | B5 | id de tarefa único, lease, aprovação presa ao hash do plano (ADR-0002) | — |
-| M4 | Par pede shell livre | B5 | `command=` forçado, só RPC tipado | — |
-| M5 | Mensagem malformada derruba o nó | B5 | validação de esquema e tamanho máximo | — |
+| M1 | Aparelho estranho se pareia sozinho | B5 | pareamento só com confirmação nos dois lados e impressão digital (ADR-0004); `ryx node pair` recusa impressão digital que não bate e o próprio nó | `tests/unit/test_mesh.py::PareamentoTest`; mutantes M1 e M11 mortos |
+| M2 | Par revogado volta | B5 | revogação tira a chave; o RPC recusa par `REVOKED` mesmo com a linha devolvida à mão | `tests/integration/test_mesh_ssh.py` (sshd real) e `RpcTest`; mutante M2 morto |
+| M3 | Replay de mensagem ou de aprovação | B5 | id de tarefa único, lease, aprovação presa ao hash do plano (ADR-0002); no RPC, nonce de uso único por par e janela de ±120 s | `RpcTest`, `test_mesh_ssh.py`; mutantes M3 e M4 mortos. Aprovação de plano pelo mesh: ainda não existe |
+| M4 | Par pede shell livre | B5 | `restrict,command=` forçado, só RPC tipado; o comando pedido é ignorado | `test_mesh_ssh.py::test_comando_pedido_pelo_par_e_ignorado`; mutantes M7 e M10 mortos |
+| M5 | Mensagem malformada derruba o nó | B5 | esquema fechado (`v`, `id`, `ts`, `type`), 64 KiB, erro vira resposta e não exceção | `RpcTest::test_mensagens_invalidas`; mutantes M5 e M12 mortos |
 | M6 | Tarefa com efeito roda duas vezes depois de queda | B5 | idempotência, `NEEDS_RECONCILIATION` | — |
 | M7 | Celular pessoal usado como worker pesado | B5 | perfil `personal` nega carga pesada por padrão | — |
 | M8 | sshd do nó com senha ou escutando em todas as interfaces | B5 | `doctor` confere a config efetiva e avisa (F7) | — |
