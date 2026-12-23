@@ -7,3 +7,4 @@ server = true
 automation = true
 ai = true
 tasks = true
+node = true

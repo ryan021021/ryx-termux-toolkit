@@ -87,6 +87,27 @@ Resultado que chega depois do lease ou depois de uma recuperação é descartado
 Se `tasks.lock` ficar para trás (processo morto no meio de uma alteração), a fila recusa escrever até você apagá-lo
 com a certeza de que nenhum `ryx` está rodando.
 
+## `node`
+
+Mesh v1 pelo OpenSSH (ADR-0004). Estado em `state/mesh/` (pasta 0700): chave ed25519 do nó (0600), `node.json`,
+`peers.json`, `nonces.json`, `known_hosts` e cópias do `authorized_keys`. Precisa de `ssh-keygen`; receber precisa de
+um `sshd` rodando; chamar precisa de `ssh`.
+
+| Comando | Risco | O que faz |
+|---|---|---|
+| `ryx node init [--apply]` | reversível | gera a identidade do nó (chave ed25519 própria do ryx, separada da sua) |
+| `ryx node identity` | leitura | mostra `node_id`, chave, impressão digital e, se achar, a chave de host do `sshd` |
+| `ryx node pair ID NOME --pubkey LINHA --fingerprint SHA256:... [--host H --user U --host-key LINHA] [--apply --yes]` | sensível | autoriza um par só se a impressão digital digitada bater com a da chave; escreve uma linha `restrict,command="... node rpc --peer ID"` num bloco gerenciado do `~/.ssh/authorized_keys` |
+| `ryx node revoke ID [--apply]` | reversível | marca o par como `REVOKED` e tira a linha dele |
+| `ryx node list` | leitura | lista pares, estado, impressão digital e endereço |
+| `ryx node call ID ping\|status [--json]` | leitura | manda uma mensagem tipada ao par pelo `ssh`, com a chave de host fixada no pareamento |
+| `ryx node rpc --peer ID` | leitura | uso interno: é o comando forçado que o `sshd` roda; lê uma mensagem JSON da entrada |
+
+Limites do RPC: uma mensagem por conexão, até 64 KiB, exatamente os campos `v`, `id`, `ts`, `type`; `type` só
+`ping` ou `status`; `ts` a até 120 s do relógio local; `id` de uso único por par (repetido é recusado como replay).
+O comando que o par pede no `ssh` é ignorado. Par revogado é recusado mesmo que a linha volte ao `authorized_keys`.
+Testado com dois nós na mesma máquina (Linux); em aparelho real ainda não foi testado.
+
 ## `ai`
 
 `ryx ai check` — para cada provedor em `ai.providers` (`claude`, `gemini`, `codex`): instalado?, versão e se a
