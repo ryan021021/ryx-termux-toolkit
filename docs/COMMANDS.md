@@ -75,6 +75,7 @@ Máquina de estados: `CREATED → VALIDATED → QUEUED → RUNNING → SUCCEEDED
 | Comando | Risco | O que faz |
 |---|---|---|
 | `ryx tasks submit checksum ARQUIVO [--apply]` | reversível | enfileira o SHA-256 de `ARQUIVO`, caminho relativo à pasta de config |
+| `ryx tasks submit validate-config ARQUIVO [--apply]` | reversível | enfileira a conferência de `ARQUIVO` (até 8 KiB) como config do ryx; o conteúdo fica guardado na fila |
 | `ryx tasks list` | leitura | lista as tarefas, estado, tentativas e erro |
 | `ryx tasks show ID` | leitura | mostra a tarefa, o resultado e o histórico de estados |
 | `ryx tasks run [--apply]` | reversível | recupera tarefas com lease vencido e roda a fila em ordem de criação |
@@ -82,7 +83,7 @@ Máquina de estados: `CREATED → VALIDATED → QUEUED → RUNNING → SUCCEEDED
 
 Limites: caminho com `..`, absoluto, com barra invertida ou `:` é recusado no envio e de novo na execução (symlink criado
 depois não escapa da pasta de config). Arquivo maior que 16 MiB é recusado. Uma tarefa `RUNNING` cujo lease
-(60 s para `checksum`) venceu volta à fila com nova tentativa, até 2 tentativas no total; depois vira `FAILED`.
+(60 s para `checksum`, 30 s para `validate-config`) venceu volta à fila com nova tentativa, até 2 tentativas no total; depois vira `FAILED`.
 Resultado que chega depois do lease ou depois de uma recuperação é descartado.
 Se `tasks.lock` ficar para trás (processo morto no meio de uma alteração), a fila recusa escrever até você apagá-lo
 com a certeza de que nenhum `ryx` está rodando.
@@ -102,10 +103,11 @@ um `sshd` rodando; chamar precisa de `ssh`.
 | `ryx node list` | leitura | lista pares, estado, impressão digital, endereço, tarefas liberadas e presença |
 | `ryx node call ID ping\|status\|capabilities [--json]` | leitura | manda uma mensagem tipada ao par pelo `ssh`, com a chave de host fixada no pareamento |
 | `ryx node check [ID]` | leitura | ping em um par, ou em todos os que têm endereço; sai com 1 se algum não responder |
-| `ryx node grant ID checksum [--apply --yes]` | sensível | deixa o par rodar esse tipo de tarefa neste nó, em arquivos da pasta de config |
-| `ryx node deny ID checksum [--apply]` | reversível | tira a liberação |
+| `ryx node grant ID TIPO [--apply --yes]` | sensível | deixa o par rodar `checksum` (lê arquivos da pasta de config) ou `validate-config` (só o texto que ele mandar) neste nó |
+| `ryx node deny ID TIPO [--apply]` | reversível | tira a liberação |
 | `ryx node submit ID checksum ARQUIVO [--apply]` | reversível | pede a tarefa ao par; `ARQUIVO` é relativo à pasta de config **do par**. Sem resposta, fica pendente |
-| `ryx node sync [--apply]` | reversível | reenvia os pedidos pendentes |
+| `ryx node submit ID validate-config ARQUIVO [--apply]` | reversível | manda ao par o conteúdo de `ARQUIVO`, da pasta de config **deste** nó, para ele conferir |
+| `ryx node sync [--apply]` | reversível | reenvia os pedidos pendentes, os de prioridade maior primeiro |
 | `ryx node outbox` | leitura | lista pedidos pendentes, resultados e falhas |
 | `ryx node rpc --peer ID` | leitura | uso interno: é o comando forçado que o `sshd` roda; lê uma mensagem JSON da entrada |
 
@@ -116,13 +118,31 @@ O comando que o par pede no `ssh` é ignorado. Par revogado é recusado mesmo qu
 Tarefa remota: nada roda sem `ryx node grant` no nó que recebe, e parear de novo ou revogar apaga a liberação. Só
 tipo de leitura pode ser liberado. A entrega é pelo menos uma vez: o pedido leva uma chave, e a mesma chave devolve o
 registro que já existe em vez de rodar de novo (enquanto estiver entre as últimas 50 terminadas do par). Cada par tem
-até 10 tarefas abertas no nó; a fila de saída guarda até 50 pendentes, por 24 h. Pedido que vence depois de algum envio
+até 10 tarefas abertas no nó; a fila de saída guarda até 50 pendentes, por 24 h e até 20 envios. Antes de rodar, o nó que recebe confere se aguenta (perfil, memória,
+disco, bateria, temperatura e fila, ver `scheduler`) e recusa dizendo o motivo. Pedido que vence depois de algum envio
 sai como `EXPIRED` com o aviso de que pode ter rodado. Não há processo em segundo plano: quem reenvia é o `sync`.
 
 Presença: `ONLINE` ou `OFFLINE` só valem por 120 s desde a última tentativa; depois disso, ou sem nenhuma, é `UNKNOWN`.
 `ONLINE` quer dizer que o par respondeu, não que está saudável.
 
 Testado com dois nós na mesma máquina (Linux); em aparelho real ainda não foi testado.
+
+## `scheduler`
+
+Escolhe em que nó rodar uma tarefa e diz por quê (ADR-0008). Primeiro elimina quem não pode, depois ordena o resto.
+
+| Comando | Risco | O que faz |
+|---|---|---|
+| `ryx scheduler facts` | leitura | mostra o que este nó mede e anuncia aos pares; o que não deu para medir sai como `não medido` |
+| `ryx scheduler explain validate-config [--share] [--json]` | leitura | lista os nós na ordem de escolha e o motivo de cada exclusão; sai com 1 se nenhum servir |
+| `ryx scheduler run validate-config ARQUIVO [--share] [--priority low\|normal\|high] [--apply]` | reversível | confere `ARQUIVO`, da pasta de config deste nó, no melhor nó; se ele não responder, passa ao próximo (até 3) |
+
+Sem `--share`, o conteúdo não sai deste nó e nenhum par é consultado. Com `--share`, entram os pares autorizados que
+liberaram o tipo com `ryx node grant`. Se ninguém responder, o pedido fica na fila de saída e o `ryx node sync` reenvia.
+`--priority` só muda a ordem desse reenvio.
+
+O perfil em `[worker] profile` diz quanto este aparelho aceita: `personal` (padrão: só tarefa leve, com bateria a partir
+de 50% ou na tomada), `worker` ou `dedicated`. Os limites estão na ADR-0008 e ainda não foram calibrados em aparelho.
 
 ## `ai`
 
@@ -140,6 +160,7 @@ Arquivo `~/.config/ryx/config.toml` (ou `$RYX_HOME/config/config.toml`). Chaves 
 [packages]  recommended = ["git", "openssh", "curl", "python", "jq", "nano"]
 [server]    ssh_port = 8022                          # e services = ["sshd"]
 [ai]        providers = ["claude", "gemini", "codex"]
+[worker]    profile = "personal"                     # personal|worker|dedicated
 ```
 
 `modules.toml` na mesma pasta liga/desliga módulos: `[modules]` com `ai = false`, por exemplo.

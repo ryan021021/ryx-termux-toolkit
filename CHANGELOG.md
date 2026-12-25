@@ -5,6 +5,10 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 ## [Unreleased]
 
 ### Adicionado
+- Agendador (ADR-0008, v2.1 fase 3, no Linux): `ryx scheduler facts`, `explain` e `run` eliminam os nós que não podem
+  (permissão, rede, perfil, memória, disco, bateria, temperatura, fila), ordenam os outros e dizem o motivo. O conteúdo só
+  sai do nó com `--share`. Quem recebe a tarefa confere de novo com as próprias medidas. Perfil em `[worker] profile`,
+  `personal` por padrão. Tarefa nova `validate-config`. Limite de 20 envios e prioridade na fila de saída.
 - Tarefa remota no mesh: `ryx node grant` e `deny` (o dono libera um tipo de tarefa por par, com o hash do
   plano da ADR-0002), `submit`, `sync` e `outbox` (fila de saída com chave de repetição, limite e prazo de
   24 h), `check` (ping sob demanda) e presença `ONLINE`/`OFFLINE`/`UNKNOWN` em `ryx node list`. RPC novo:

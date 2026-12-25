@@ -10,9 +10,9 @@ import argparse
 from ryx.modules import UserError, add_apply_flags
 from ryx.permissions import Risk, decide
 from ryx.registry import Context, ModuleSpec
-from ryx.taskqueue import FAILED, KINDS, TaskError, open_queue
+from ryx.taskqueue import FAILED, KINDS, TaskError, describe_args, open_queue
 
-SPEC = ModuleSpec("tasks", "fila persistente de tarefas limitadas (checksum)")
+SPEC = ModuleSpec("tasks", "fila persistente de tarefas limitadas (checksum, validate-config)")
 
 
 def _submit(args: argparse.Namespace, ctx: Context) -> int:
@@ -21,18 +21,19 @@ def _submit(args: argparse.Namespace, ctx: Context) -> int:
     if not decision.execute:
         # Valida sem gravar: argumento ruim aparece já na simulação.
         try:
-            KINDS[args.kind].check_args({"path": args.path})
+            kind = KINDS[args.kind]
+            kind.check_args(kind.from_path(queue.root, args.path))
         except TaskError as exc:
             raise UserError(str(exc)) from exc
         ctx.out(f"[simulação] enfileirar {args.kind} de {args.path} ({decision.reason})")
         return 0
     try:
-        task = queue.submit(args.kind, {"path": args.path})
+        task = queue.submit(args.kind, KINDS[args.kind].from_path(queue.root, args.path))
     except TaskError as exc:
         raise UserError(str(exc)) from exc
     if task["state"] == FAILED:
         raise UserError(f"tarefa recusada: {task['error']}")
-    ctx.out(f"tarefa {task['id']} enfileirada ({task['kind']}, {task['args']['path']})")
+    ctx.out(f"tarefa {task['id']} enfileirada ({task['kind']}, {describe_args(task['args'])})")
     return 0
 
 
@@ -56,7 +57,7 @@ def _show(args: argparse.Namespace, ctx: Context) -> int:
         raise UserError(str(exc)) from exc
     ctx.out(f"id: {task['id']}")
     ctx.out(f"estado: {task['state']}")
-    ctx.out(f"tipo: {task['kind']} {task['args']}")
+    ctx.out(f"tipo: {task['kind']} ({describe_args(task['args'])})")
     ctx.out(f"tentativas: {task['attempts']}/{task['max_attempts']}")
     if task.get("origin"):
         ctx.out(f"origem: par {task['origin']['peer']}")

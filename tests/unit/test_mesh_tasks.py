@@ -9,18 +9,21 @@ import secrets
 import subprocess
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
 from ryx import mesh, mesh_tasks, taskqueue
 from ryx.modules import UserError, node
+from ryx.scheduler import HEAVY, Facts, Requirements
 from tests.helpers import make_ctx, write
 from tests.unit.test_mesh import NOW, fake_identity, key_line
 
 CONTENT = "[core]\nx = 1\n"
 SHA = hashlib.sha256(CONTENT.encode()).hexdigest()
 ARGS = {"path": "config.toml"}
+GOOD = Facts("worker", False, 4000, 9000)
 
 
 class Base(unittest.TestCase):
@@ -44,6 +47,7 @@ class Base(unittest.TestCase):
         mesh.apply_pair(self.a, self.a.home, plan, "cmd")
         write(self.b.config_dir / "config.toml", CONTENT)
         self.now = NOW
+        self.facts = GOOD
         self.cut: str | None = None
         self.delivered = 0
         self.executions = 0
@@ -53,7 +57,7 @@ class Base(unittest.TestCase):
             self.executions += 1
             return real.execute(base, args)
 
-        self.kind = taskqueue.Kind("checksum", 2, 60, real.check_args, execute, read_only=True)
+        self.kind = replace(real, execute=execute)
         patcher = mock.patch.dict(taskqueue.KINDS, {"checksum": self.kind})
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -75,8 +79,11 @@ class Base(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 255, "", "Connection reset")
         return subprocess.CompletedProcess(argv, 0, json.dumps(reply), "")
 
+    def measure(self, open_tasks):
+        return replace(self.facts, open_tasks=open_tasks)
+
     def receive(self, raw: bytes):
-        handlers = mesh_tasks.handlers(self.b, "0.1.0", False)
+        handlers = mesh_tasks.handlers(self.b, "0.1.0", False, measure=self.measure)
         return mesh.handle_rpc(self.b, self.id_a.node_id, raw, "0.1.0", self.clock, handlers)
 
     def caller(self, paths, peer_id, kind, now, body=None):
@@ -166,7 +173,7 @@ class RecebeTest(Base):
             "chave": {"key": "abc"},
             "tipo": {"kind": 3},
             "args lista": {"args": []},
-            "args grande": {"args": {"path": "a" * 5000}},
+            "args grande": {"args": {"path": "a" * 11000}},
             "campo a mais": {"extra": 1},
             "caminho fora": {"args": {"path": "../state/mesh/id_ed25519"}},
             "absoluto": {"args": {"path": "/etc/passwd"}},
@@ -210,6 +217,14 @@ class RecebeTest(Base):
         self.assertEqual((reply["ok"], reply["retry"]), (False, True))
         lock.unlink()
         self.assertNotIn("retry", self.submit_raw(kind="outro"))
+
+    def test_limite_por_par_vale_na_fila_mesmo_sem_o_do_perfil(self):
+        queue = self.queue_b()
+        for _ in range(taskqueue.REMOTE_ACTIVE):
+            queue.submit_remote("p" * 16, secrets.token_hex(16), "checksum", ARGS)
+        with self.assertRaisesRegex(taskqueue.TaskBusy, "para este par"):
+            queue.submit_remote("p" * 16, secrets.token_hex(16), "checksum", ARGS)
+        queue.submit_remote("q" * 16, secrets.token_hex(16), "checksum", ARGS)
 
     def test_limite_de_abertas_por_par(self):
         queue = self.queue_b()
@@ -259,7 +274,45 @@ class RecebeTest(Base):
         result = self.receive(message)["result"]
         self.assertEqual(result["task_kinds"], ["checksum"])
         self.assertEqual(result["capabilities"]["runtime.python"], "SUPPORTED")
-        self.assertEqual(set(result), {"version", "protocol", "capabilities", "task_kinds"})
+        self.assertEqual(
+            set(result), {"version", "protocol", "capabilities", "task_kinds", "facts"}
+        )
+
+    def test_aparelho_sem_folga_recusa_e_diz_se_adianta_repetir(self):
+        phone = Facts("personal", True, 900, 9000, 20, False, 30.0)
+        self.facts = phone
+        reply = self.submit_raw()
+        self.assertEqual((reply["ok"], reply["retry"]), (False, True))
+        self.assertIn("bateria em 20%", reply["error"])
+        self.assertEqual(self.queue_b().list_tasks(), [])
+        self.facts = replace(phone, charging=True)
+        self.assertTrue(self.submit_raw()["ok"])
+        # Perfil pessoal nega tarefa pesada (M7): repetir não adianta.
+        heavy = replace(self.kind, needs=Requirements(HEAVY))
+        with mock.patch.dict(taskqueue.KINDS, {"checksum": heavy}):
+            reply = self.submit_raw()
+        self.assertIn("não aceita tarefa pesada", reply["error"])
+        self.assertNotIn("retry", reply)
+        self.assertEqual(self.executions, 1)
+
+    def test_tarefa_gravada_no_formato_antigo_ainda_reconhece_a_chave(self):
+        key = secrets.token_hex(16)
+        self.submit_raw(key=key)
+        path = self.b.state_dir / taskqueue.QUEUE_FILE
+        data = json.loads(path.read_text(encoding="utf-8"))
+        del data["tasks"][0]["origin"]["digest"]
+        data["tasks"][0]["origin"]["args"] = ARGS
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertTrue(self.submit_raw(key=key)["ok"])
+        self.assertFalse(self.submit_raw(key=key, args={"path": "outro"})["ok"])
+        self.assertEqual(self.executions, 1)
+
+    def test_resultado_pronto_sai_mesmo_com_o_aparelho_sem_folga(self):
+        key = secrets.token_hex(16)
+        self.submit_raw(key=key)
+        self.facts = Facts("personal", True, 1, 1, 1, False, 90.0)
+        self.assertEqual(self.submit_raw(key=key)["result"]["state"], "SUCCEEDED")
+        self.assertFalse(self.submit_raw()["ok"])
 
     def test_no_sem_atendentes_recusa_submit(self):
         body = {"key": "0" * 32, "kind": "checksum", "args": ARGS}
@@ -318,6 +371,23 @@ class FilaDeSaidaTest(Base):
         self.assertIn("sem nenhum envio", states[never]["error"])
         self.assertIn("pode ter rodado", states[maybe]["error"])
         self.assertEqual(self.delivered, before)
+
+    def test_limite_de_envios(self):
+        self.cut = "ida"
+        key = self.enqueue()
+        for _ in range(mesh_tasks.OUTBOX_MAX_ATTEMPTS):
+            self.assertEqual(self.deliver(key)[0]["state"], "PENDING")
+        item, _ = self.deliver(key)
+        self.assertEqual((item["state"], item["attempts"]), ("EXPIRED", 20))
+        self.assertIn("pode ter rodado", item["error"])
+
+    def test_sync_segue_a_prioridade_e_depois_a_ordem_de_chegada(self):
+        peer, keys = self.id_b.node_id, {}
+        for name in ("low", "normal", "high", "normal2"):
+            level = name.rstrip("2")
+            keys[name] = mesh_tasks.enqueue(self.a, peer, "checksum", ARGS, self.clock, level)
+        order = [item["key"] for item in self.sync()]
+        self.assertEqual(order, [keys[n] for n in ("high", "normal", "normal2", "low")])
 
     def test_ocupado_fica_pendente_e_recusa_vira_falha(self):
         lock = write(self.b.state_dir / taskqueue.LOCK_NAME, "1")
@@ -434,7 +504,7 @@ class CliTest(Base):
         base = {"apply": False, "yes": False, "peer_id": self.id_b.node_id, "kind": "checksum"}
         args = argparse.Namespace(action=action, path="config.toml", **{**base, **values})
         with (
-            mock.patch.object(mesh_tasks.enqueue, "__defaults__", (self.clock,)),
+            mock.patch.object(mesh_tasks.enqueue, "__defaults__", (self.clock, "normal")),
             mock.patch.object(mesh_tasks.deliver, "__defaults__", (self.clock, self.caller)),
             mock.patch.object(mesh_tasks.sync, "__defaults__", (self.clock, self.caller)),
             mock.patch.object(mesh_tasks.contact, "__defaults__", (None, self.clock, self.caller)),

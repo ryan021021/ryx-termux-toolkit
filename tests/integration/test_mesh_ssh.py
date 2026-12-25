@@ -15,6 +15,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -227,6 +228,35 @@ class MeshSshTest(unittest.TestCase):
         self.assertEqual(len(open_queue(self.paths_a).list_tasks()), 1)
         found = mesh.call(self.paths_b, peer, "capabilities")
         self.assertEqual(found["result"]["task_kinds"], ["checksum"])
+
+    def _scheduler(self, *args: str) -> subprocess.CompletedProcess[str]:
+        env = {**os.environ, **self.env_b, "PYTHONPATH": str(REPO / "src")}
+        return subprocess.run(  # noqa: S603
+            [sys.executable, "-m", "ryx", "scheduler", *args],
+            env=env, capture_output=True, text=True, timeout=60, check=False,
+        )  # fmt: skip
+
+    def test_agendador_escolhe_o_worker_pelo_ssh(self):
+        # A é worker e B é pessoal: a tarefa sai de B e roda em A, só com --share e liberação.
+        for paths, text in ((self.paths_a, '[worker]\nprofile = "worker"\n'), (self.paths_b, "")):
+            paths.config_dir.mkdir(parents=True, exist_ok=True)
+            (paths.config_dir / "config.toml").write_text(text, encoding="utf-8")
+        (self.paths_b.config_dir / "nova.toml").write_text("[core]\nnada = 1\n", encoding="utf-8")
+        node_a = self.node_a.node_id
+        refused = self._scheduler("explain", "validate-config", "--share")
+        self.assertIn("não liberou", refused.stdout, refused.stderr)
+        mesh_tasks.grant(self.paths_a, self.node_b.node_id, "validate-config")
+        order = json.loads(
+            self._scheduler("explain", "validate-config", "--share", "--json").stdout
+        )
+        self.assertEqual(order["chosen"], node_a, order)
+        done = self._scheduler("run", "validate-config", "nova.toml", "--share", "--apply")
+        self.assertEqual(done.returncode, 0, (done.stdout, done.stderr, self._sshd_log()))
+        self.assertIn(f"SUCCEEDED em a ({node_a})", done.stdout)
+        self.assertIn("chave desconhecida: core.nada", done.stdout)
+        self.assertEqual(len(open_queue(self.paths_a).list_tasks()), 1)
+        local = self._scheduler("run", "validate-config", "nova.toml", "--apply")
+        self.assertIn("SUCCEEDED em este nó", local.stdout)
 
     def test_sshd_fora_do_ar_guarda_o_pedido_e_entrega_depois(self):
         self.paths_a.config_dir.mkdir(parents=True, exist_ok=True)

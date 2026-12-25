@@ -12,3 +12,4 @@ Mudar uma decisão aceita exige ADR nova que aponte a antiga.
 | [0005](0005-nome-provisorio.md) | Nome provisório, pacote continua `ryx` | ACEITA |
 | [0006](0006-nome-de-trabalho-cephalomesh.md) | Nome de trabalho: cephalomesh | ACEITA |
 | [0007](0007-catalogo-de-apps.md) | Catálogo de apps: manifesto por app, recusa por padrão | PROPOSTA |
+| [0008](0008-agendador.md) | Agendador: elimina antes de escolher | ACEITA para o Linux |

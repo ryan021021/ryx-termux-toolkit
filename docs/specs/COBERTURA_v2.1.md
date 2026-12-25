@@ -73,3 +73,20 @@ conhecidos, segurança e próximo passo, e os itens condicionais da §19 (estado
 
 Ainda aberto na F2: revisão de segurança independente do mesh; tarefa com efeito (exige M6 completo); e o mesh
 entre dois aparelhos (MESH1, BLOCKED).
+
+## Atualização em 25/12/2026 (F3 no Linux)
+
+**Exceção à ordem das fases:** o mantenedor autorizou em 25/12/2026 abrir a F3 no Linux antes de a F2 cumprir a saída
+(dois aparelhos reais). A F2 segue **não concluída**. Registro na ADR-0008.
+
+| Item da F3 | Estado | Evidência |
+|---|---|---|
+| Elegibilidade por recurso, bateria e temperatura | feito no Linux; números não calibrados em aparelho | `test_scheduler.py::ExclusaoTest`; `test_dispatch.py::test_quem_recebe_confere_de_novo` |
+| Permissão e privacidade | feito | `test_no_sem_liberacao_revogado_ou_sem_endereco_sai`; `test_sem_share_nenhum_par_e_consultado` |
+| Medida desconhecida continua desconhecida | feito | `test_medida_ausente_passa_na_leve_com_aviso_e_exclui_a_pesada`; `LeituraTest` |
+| Escolha pela política e explicação | feito | `OrdemTest`; `ryx scheduler explain` |
+| Prioridade | feito na ordem do reenvio | `test_sync_segue_a_prioridade_e_depois_a_ordem_de_chegada` |
+| Retry limitado e lease | feito: 3 nós, 20 envios; o lease é o da fila (T108) | `EntregaTest`; `test_limite_de_envios` |
+
+Fora da F3 por enquanto: custo de transferência, prazo por tarefa, tipo de rede, reuso de modelo, orçamento e
+confiabilidade recente. Nenhum tipo de tarefa pesado existe; a recusa é provada com um tipo de teste.

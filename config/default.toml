@@ -20,3 +20,8 @@ services = ["sshd"]
 
 [ai]
 providers = ["claude", "gemini", "codex"]
+
+# Quanto este aparelho aceita de tarefa vinda de outro nó: personal (só leve, bateria acima de 50%
+# ou na tomada), worker ou dedicated. Ver docs/adr/0008-agendador.md.
+[worker]
+profile = "personal"
