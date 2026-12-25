@@ -60,5 +60,7 @@ conhecidos, segurança e próximo passo, e os itens condicionais da §19 (estado
 |---|---|---|---|
 | ADR-0004 mesh pelo OpenSSH (F2) | ACEITA pelo mantenedor; v1 feita para Linux | `7884de7` e seguintes | `docs/COMPATIBILITY.md`, linha L5; `THREAT_MODEL.md`, M1 a M5 |
 
-Ainda aberto: revisão de segurança independente do mesh, checagem do sshd no `doctor` (M8), mensagens com
-efeito ligadas à política da ADR-0002, e o mesh entre dois aparelhos (MESH1, BLOCKED).
+Ainda aberto na F2: revisão de segurança independente do mesh; troca de capacidades, envio de tarefa e resultado,
+heartbeat e fila offline; mensagens com efeito ligadas à política da ADR-0002; e o mesh entre dois aparelhos
+(MESH1, BLOCKED). A checagem do sshd (M8) existe em `ryx server status`
+(T106); falta levá-la ao `doctor` e rodá-la no aparelho (A15-9).

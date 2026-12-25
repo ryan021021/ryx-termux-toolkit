@@ -41,4 +41,6 @@ não faz:
   mensagem) fica para quando houver mensagem com efeito.
 - O comando forçado grava caminhos absolutos do Python e, se definidos, de `RYX_HOME` e `PYTHONPATH`;
   mudou de lugar, pareie de novo.
-- O `doctor` ainda não confere a configuração do sshd (M8, achado F7).
+- A checagem do sshd (senha, escuta e chaves; M8, achado F7) existe em `ryx server status` (T106), não no
+  `ryx doctor`, e só avisa: o pareamento não é bloqueado por um sshd mal configurado. Falta rodá-la no
+  aparelho (A15-9).

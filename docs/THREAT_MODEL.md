@@ -48,7 +48,7 @@ do celular pessoal.
 | M5 | Mensagem malformada derruba o nó | B5 | esquema fechado (`v`, `id`, `ts`, `type`), 64 KiB, erro vira resposta e não exceção | `RpcTest::test_mensagens_invalidas`; mutantes M5 e M12 mortos |
 | M6 | Tarefa com efeito roda duas vezes depois de queda | B5 | idempotência, `NEEDS_RECONCILIATION` | — |
 | M7 | Celular pessoal usado como worker pesado | B5 | perfil `personal` nega carga pesada por padrão | — |
-| M8 | sshd do nó com senha ou escutando em todas as interfaces | B5 | `doctor` confere a config efetiva e avisa (F7) | — |
+| M8 | sshd do nó com senha ou escutando em todas as interfaces | B5 | `ryx server status` confere a config efetiva e avisa (F7); o `doctor` ainda não inclui essa checagem | `tests/unit/test_server.py` (T106, `612db95`); no aparelho, NOT VERIFIED (A15-9) |
 
 ## Ameaças de IA (antes de qualquer adaptador)
 
