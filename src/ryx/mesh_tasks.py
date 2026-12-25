@@ -20,7 +20,8 @@ import time
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from ryx import capabilities, mesh
+from ryx import capabilities, mesh, scheduler
+from ryx.facts import measure_facts
 from ryx.mesh import Clock, Handler, LinkError, MeshBusy, MeshError, RefusedError
 from ryx.paths import Paths
 from ryx.permissions import Approval, Level, Plan, decide_plan
@@ -40,7 +41,7 @@ from ryx.taskqueue import (
 
 STORE_VERSION = 1
 KEY_RE = re.compile(r"^[0-9a-f]{32}$")
-MAX_ARGS_BYTES = 4096
+MAX_ARGS_BYTES = 10 * 1024  # cabe o maior texto de validate-config, já em JSON
 MAX_RESULT_FIELDS = 16
 
 PRESENCE_TTL_S = 120
@@ -49,13 +50,17 @@ OFFLINE = "OFFLINE"
 UNKNOWN = "UNKNOWN"
 
 PENDING = "PENDING"
+CANCELLED = "CANCELLED"
 EXPIRED = "EXPIRED"
-OUTBOX_STATES = (PENDING, SUCCEEDED, FAILED, EXPIRED)
+OUTBOX_STATES = (PENDING, SUCCEEDED, FAILED, EXPIRED, CANCELLED)
 OUTBOX_PENDING_LIMIT = 50
 OUTBOX_HISTORY = 50
 OUTBOX_TTL_S = 24 * 3600
+OUTBOX_MAX_ATTEMPTS = 20
+PRIORITIES = {"low": -1, "normal": 0, "high": 1}
 
 Caller = Callable[..., dict[str, Any]]
+Measure = Callable[[int], scheduler.Facts]
 
 
 # ---------------------------------------------------------------- permissão por par
@@ -121,9 +126,27 @@ def _check_submit(body: Mapping[str, Any]) -> tuple[str, str, dict[str, Any]]:
     return key, kind, args
 
 
-def _run_submitted(paths: Paths, peer_id: str, body: Mapping[str, Any]) -> dict[str, Any]:
+def judge_here(kind: str, measure: Measure, open_tasks: int, is_termux: bool) -> scheduler.Verdict:
+    """Este nó aguenta a tarefa agora? Usa as próprias medidas, não o que outro nó disse (M7)."""
+    needs = KINDS[kind].needs
+    # As sondas abrem processos; só vale medir se a tarefa pede alguma capacidade.
+    found = capabilities.collect(is_termux) if needs.capabilities else []
+    return scheduler.judge(needs, measure(open_tasks), {cap.id: cap.state for cap in found})
+
+
+def _run_submitted(
+    paths: Paths, peer_id: str, body: Mapping[str, Any], measure: Measure, is_termux: bool
+) -> dict[str, Any]:
     key, kind, args = _check_submit(body)
     queue = open_queue(paths)
+    known = queue.find_remote(peer_id, key)
+    if known is None or known["state"] not in FINAL_STATES:
+        # Tarefa pronta devolve o resultado mesmo com o aparelho sem folga: não roda nada.
+        others = queue.open_count() - (known is not None)
+        verdict = judge_here(kind, measure, others, is_termux)
+        if not verdict.ok:
+            why = "; ".join(reason.detail for reason in verdict.refusals)
+            raise (MeshBusy if verdict.retry else MeshError)(f"este nó não aceita agora: {why}")
     task = queue.submit_remote(peer_id, key, kind, args)
     if task["state"] == RUNNING:
         queue.recover()  # execução anterior que morreu no meio: só mexe em lease vencido
@@ -138,16 +161,32 @@ def _run_submitted(paths: Paths, peer_id: str, body: Mapping[str, Any]) -> dict[
     return {"key": key, "state": task["state"], "result": task["result"], "error": task["error"]}
 
 
-def handlers(paths: Paths, version: str, is_termux: bool) -> dict[str, Handler]:
+def handlers(
+    paths: Paths,
+    version: str,
+    is_termux: bool,
+    profile: str = "personal",
+    measure: Measure | None = None,
+) -> dict[str, Handler]:
     """O que este nó atende além de ping e status."""
+
+    def measure_here(open_tasks: int) -> scheduler.Facts:
+        return measure_facts(is_termux, profile, paths.state_dir, open_tasks)
+
+    look = measure or measure_here
 
     def on_capabilities(peer_id: str, peer: Mapping[str, Any], _body: object) -> dict[str, Any]:
         # Só o estado de cada capacidade: a evidência traz caminhos e versões que o par não precisa.
+        try:
+            open_tasks = open_queue(paths).open_count()
+        except StateError as exc:
+            raise MeshError("fila deste nó ilegível") from exc
         return {
             "version": version,
             "protocol": mesh.MESH_VERSION,
             "capabilities": {cap.id: cap.state for cap in capabilities.collect(is_termux)},
             "task_kinds": granted(peer_id, peer),
+            "facts": look(open_tasks).as_dict(),
         }
 
     def on_submit(peer_id: str, peer: Mapping[str, Any], body: Mapping[str, Any]) -> dict[str, Any]:
@@ -155,7 +194,7 @@ def handlers(paths: Paths, version: str, is_termux: bool) -> dict[str, Handler]:
         if not isinstance(kind, str) or not _allowed(peer_id, peer, kind):
             raise MeshError(f"tarefa não liberada para este par: {mesh.printable(repr(kind))}")
         try:
-            return _run_submitted(paths, peer_id, body)
+            return _run_submitted(paths, peer_id, body, look, is_termux)
         except TaskBusy as exc:
             raise MeshBusy("fila deste nó ocupada ou cheia") from exc
         except TaskError as exc:
@@ -253,6 +292,7 @@ def load_outbox(paths: Paths) -> list[dict[str, Any]]:
             and item.get("state") in OUTBOX_STATES
             and isinstance(item.get("expires_at"), int)
             and isinstance(item.get("attempts"), int)
+            and isinstance(item.get("priority", 0), int)
         )
         if not ok:
             raise MeshError("fila de saída (outbox.json): item com formato inválido")
@@ -277,7 +317,12 @@ def check_request(paths: Paths, peer_id: str, kind: str, args: Mapping[str, Any]
 
 
 def enqueue(
-    paths: Paths, peer_id: str, kind: str, args: Mapping[str, Any], now: Clock = time.time
+    paths: Paths,
+    peer_id: str,
+    kind: str,
+    args: Mapping[str, Any],
+    now: Clock = time.time,
+    priority: str = "normal",
 ) -> str:
     """Guarda o pedido antes de enviar: se cair no meio, a chave continua a mesma."""
     clean = check_request(paths, peer_id, kind, args)
@@ -297,6 +342,7 @@ def enqueue(
                 "created_at": created,
                 "expires_at": created + OUTBOX_TTL_S,
                 "attempts": 0,
+                "priority": PRIORITIES[priority],
                 "result": None,
                 "error": None,
             }
@@ -305,6 +351,15 @@ def enqueue(
         extra = set(done[: max(0, len(done) - OUTBOX_HISTORY)])
         _save_store(paths, "outbox.json", [i for i in items if i["key"] not in extra])
     return key
+
+
+def reassign(paths: Paths, key: str, peer_id: str) -> None:
+    """Passa um pedido pendente para outro par. O antigo pode ter rodado: só tarefa de leitura."""
+    _update(paths, key, peer=peer_id)
+
+
+def cancel(paths: Paths, key: str, why: str) -> None:
+    _update(paths, key, state=CANCELLED, error=why)
 
 
 def _update(paths: Paths, key: str, **values: Any) -> dict[str, Any]:
@@ -359,6 +414,9 @@ def deliver(
         if item["attempts"]:
             why = "prazo vencido sem confirmação: pode ter rodado no par"
         return _update(paths, key, state=EXPIRED, error=why), True
+    if item["attempts"] >= OUTBOX_MAX_ATTEMPTS:
+        why = f"limite de {OUTBOX_MAX_ATTEMPTS} envios sem confirmação: pode ter rodado no par"
+        return _update(paths, key, state=EXPIRED, error=why), True
     # Conta antes de enviar: se este processo morrer no meio, fica registrado que houve envio.
     _update(paths, key, attempts=item["attempts"] + 1)
     body = {"key": key, "kind": item["kind"], "args": item["args"]}
@@ -374,12 +432,14 @@ def deliver(
 
 
 def sync(paths: Paths, now: Clock = time.time, caller: Caller = mesh.call) -> list[dict[str, Any]]:
-    """Reenvia o que está pendente, em ordem. Par que não respondeu fica para a próxima rodada."""
+    """Reenvia o que está pendente: prioridade maior primeiro, depois o mais antigo.
+
+    Par que não respondeu fica para a próxima rodada.
+    """
     silent: set[str] = set()
     touched = []
-    for item in load_outbox(paths):
-        if item["state"] != PENDING:
-            continue
+    waiting = [item for item in load_outbox(paths) if item["state"] == PENDING]
+    for item in sorted(waiting, key=lambda item: -item.get("priority", 0)):
         if item["peer"] in silent and now() < item["expires_at"]:
             touched.append(item)
             continue

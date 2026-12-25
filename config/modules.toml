@@ -8,3 +8,4 @@ automation = true
 ai = true
 tasks = true
 node = true
+scheduler = true

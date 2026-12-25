@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ryx import __version__, capabilities, mesh
+from ryx.capabilities import read_mem_available_mb
 from ryx.modules import FAIL, OK, WARN, Check, report, server, worst
 from ryx.registry import Context, ModuleSpec
 from ryx.state import StateError, load_state
@@ -45,16 +46,6 @@ def _existing_ancestor(path: Path) -> Path:
     while not current.exists() and current != current.parent:
         current = current.parent
     return current
-
-
-def read_mem_available_mb(meminfo: Path) -> int | None:
-    try:
-        for line in meminfo.read_text(encoding="utf-8").splitlines():
-            if line.startswith("MemAvailable:"):
-                return int(line.split()[1]) // 1024
-    except (OSError, ValueError, IndexError):
-        return None
-    return None
 
 
 def mesh_checks(

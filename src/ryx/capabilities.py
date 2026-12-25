@@ -191,3 +191,13 @@ def collect(
     found += [probe_readable(cid, path, reader, now) for cid, path in READABLE.items()]
     found.append(probe_battery(is_termux, which, status, now))
     return found
+
+
+def read_mem_available_mb(meminfo: Path) -> int | None:
+    try:
+        for line in meminfo.read_text(encoding="utf-8").splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) // 1024
+    except (OSError, ValueError, IndexError):
+        return None
+    return None

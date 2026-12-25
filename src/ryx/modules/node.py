@@ -18,6 +18,7 @@ from ryx.mesh import MeshError
 from ryx.modules import UserError, add_apply_flags
 from ryx.permissions import Risk, decide
 from ryx.registry import Context, ModuleSpec
+from ryx.taskqueue import KINDS, TaskError, describe_args
 
 SPEC = ModuleSpec("node", "mesh pelo OpenSSH: identidade, pareamento, RPC tipado e tarefa remota")
 
@@ -154,7 +155,9 @@ def _list(_args: argparse.Namespace, ctx: Context) -> int:
 def _rpc(args: argparse.Namespace, ctx: Context) -> int:
     """Lado que recebe: o sshd roda isto pelo command= da linha do par. Ignora o comando pedido."""
     raw = sys.stdin.buffer.read(mesh.MAX_MESSAGE_BYTES + 1)
-    handlers = mesh_tasks.handlers(ctx.paths, __version__, ctx.platform.is_termux)
+    handlers = mesh_tasks.handlers(
+        ctx.paths, __version__, ctx.platform.is_termux, ctx.config.get("worker", "profile")
+    )
     reply = mesh.handle_rpc(ctx.paths, args.peer, raw, __version__, handlers=handlers)
     ctx.out(json.dumps(reply, ensure_ascii=False, sort_keys=True))
     if not reply["ok"]:
@@ -176,7 +179,8 @@ def _call(args: argparse.Namespace, ctx: Context) -> int:
             if isinstance(value, dict):
                 ctx.out(f"{mesh.printable(key)}:")
                 for name in sorted(value):
-                    ctx.out(f"  {mesh.printable(name)}: {mesh.printable(value[name])}")
+                    text = "não medido" if value[name] is None else value[name]
+                    ctx.out(f"  {mesh.printable(name)}: {mesh.printable(text)}")
                 continue
             text = ", ".join(map(str, value)) or "nenhum" if isinstance(value, list) else value
             ctx.out(f"{mesh.printable(key)}: {mesh.printable(text)}")
@@ -235,9 +239,9 @@ def _check(args: argparse.Namespace, ctx: Context) -> int:
 
 
 def _show_item(ctx: Context, item: dict[str, Any]) -> None:
-    path = item["args"].get("path", "")
+    what = describe_args(item["args"])
     ctx.out(
-        f"{item['key']} {item['state']} {item['kind']} {path} → {item['peer']} "
+        f"{item['key']} {item['state']} {item['kind']} {what} → {item['peer']} "
         f"envios {item['attempts']}"
     )
     if item.get("error"):
@@ -258,11 +262,14 @@ def _report(ctx: Context, items: list[dict[str, Any]]) -> int:
 
 def _submit(args: argparse.Namespace, ctx: Context) -> int:
     decision = decide(Risk.REVERSIBLE, args.apply, args.yes)
-    body = {"path": args.path}
+    try:
+        body = KINDS[args.kind].from_path(ctx.paths.config_dir, args.path)
+    except TaskError as exc:
+        raise UserError(str(exc)) from exc
     if not decision.execute:
         clean = mesh_tasks.check_request(ctx.paths, args.peer_id, args.kind, body)
         ctx.out(
-            f"[simulação] pedir {args.kind} de {clean['path']} ao par {args.peer_id} "
+            f"[simulação] pedir {args.kind} de {describe_args(clean)} ao par {args.peer_id} "
             f"({decision.reason})"
         )
         return 0
@@ -336,7 +343,9 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     submit = actions.add_parser("submit", help="pede uma tarefa a um par e guarda o resultado")
     submit.add_argument("peer_id")
     submit.add_argument("kind", choices=mesh_tasks.remote_kinds())
-    submit.add_argument("path", help="caminho relativo à pasta de config do par")
+    submit.add_argument(
+        "path", help="checksum: arquivo da pasta de config do par; outros: da deste nó"
+    )
     add_apply_flags(submit)
     sync = actions.add_parser("sync", help="reenvia os pedidos pendentes da fila de saída")
     add_apply_flags(sync)

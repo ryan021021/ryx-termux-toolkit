@@ -21,6 +21,7 @@ import copy
 import hashlib
 import json
 import os
+import tomllib
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -29,14 +30,16 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from ryx import capabilities
+from ryx import capabilities, config
 from ryx.paths import Paths
 from ryx.permissions import inside, safe_relative
+from ryx.scheduler import LIGHT, Requirements
 from ryx.state import StateError, save_state
 
 STATE_VERSION = 1
 MAX_CHECKSUM_BYTES = 16 * 1024 * 1024
 CHUNK_BYTES = 64 * 1024
+MAX_TEXT_BYTES = 8 * 1024  # medido no JSON que viaja, não no arquivo
 HISTORY_LIMIT = 20
 LOCK_NAME = "tasks.lock"
 QUEUE_FILE = "tasks.json"
@@ -83,6 +86,8 @@ class Kind:
 
     `check_args` valida a entrada; `execute` roda com a raiz permitida. Só tipo com `read_only`
     pode vir de outro nó: a entrega é pelo menos uma vez, e repetir leitura não muda nada.
+    `from_path` monta os argumentos a partir do caminho dado na linha de comando. `portable` diz que
+    a entrada vai inteira nos argumentos, então o agendador pode escolher onde rodar.
     """
 
     name: str
@@ -91,18 +96,24 @@ class Kind:
     check_args: Callable[[Mapping[str, Any]], dict[str, Any]]
     execute: Callable[[Path, Mapping[str, Any]], dict[str, Any]]
     read_only: bool = False
+    from_path: Callable[[Path, str], dict[str, Any]] = lambda _root, raw: {"path": raw}
+    portable: bool = False
+    needs: Requirements = Requirements()
 
 
-def _check_checksum_args(args: Mapping[str, Any]) -> dict[str, Any]:
-    raw = args.get("path")
+def _relative(kind: str, raw: object) -> str:
     if not isinstance(raw, str):
-        raise TaskError("checksum: 'path' precisa ser texto (caminho relativo à pasta de config)")
+        raise TaskError(f"{kind}: 'path' precisa ser texto (caminho relativo à pasta de config)")
     try:
         raw.encode("utf-8")  # texto que não vira nome de arquivo (surrogate solto) para aqui
         rel = safe_relative(raw)
     except ValueError as exc:
-        raise TaskError(f"checksum: {exc}") from exc
-    return {"path": rel.as_posix()}
+        raise TaskError(f"{kind}: {exc}") from exc
+    return rel.as_posix()
+
+
+def _check_checksum_args(args: Mapping[str, Any]) -> dict[str, Any]:
+    return {"path": _relative("checksum", args.get("path"))}
 
 
 def _execute_checksum(root: Path, args: Mapping[str, Any]) -> dict[str, Any]:
@@ -125,6 +136,48 @@ def _execute_checksum(root: Path, args: Mapping[str, Any]) -> dict[str, Any]:
     return {"path": args["path"], "bytes": total, "sha256": digest.hexdigest()}
 
 
+def _read_config_text(root: Path, raw: str) -> dict[str, Any]:
+    rel = _relative("validate-config", raw)
+    target = root / rel
+    if not inside(root, target) or not target.is_file():
+        raise TaskError(f"não é um arquivo da pasta de config: {rel}")
+    try:
+        with target.open("rb") as handle:
+            text = handle.read(MAX_TEXT_BYTES + 1).decode("utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise TaskError(f"não consegui ler {rel}: {exc}") from exc
+    return _check_text_args({"text": text})
+
+
+def _check_text_args(args: Mapping[str, Any]) -> dict[str, Any]:
+    text = args.get("text")
+    if not isinstance(text, str):
+        raise TaskError("validate-config: 'text' precisa ser texto")
+    if len(json.dumps(text)) > MAX_TEXT_BYTES:
+        raise TaskError(f"validate-config: conteúdo maior que {MAX_TEXT_BYTES // 1024} KiB")
+    return {"text": text}
+
+
+def _execute_validate_config(_root: Path, args: Mapping[str, Any]) -> dict[str, Any]:
+    """Diz se o texto é uma config válida do ryx. Config errada é resultado, não falha."""
+    try:
+        errors = config.validate(tomllib.loads(args["text"]))
+    except (ValueError, RecursionError) as exc:
+        errors = [f"TOML inválido ({exc})"]
+    return {"valid": not errors, "errors": len(errors), "first_error": errors[0] if errors else ""}
+
+
+def describe_args(args: Mapping[str, Any]) -> str:
+    """Uma linha sobre a entrada, sem despejar o conteúdo."""
+    if "text" in args:
+        return f"texto de {len(args['text'])} caracteres"
+    return str(args.get("path", ""))
+
+
+def request_digest(kind: str, args: Mapping[str, Any]) -> str:
+    return hashlib.sha256(json.dumps([kind, args], sort_keys=True).encode("ascii")).hexdigest()
+
+
 KINDS: dict[str, Kind] = {
     "checksum": Kind(
         "checksum",
@@ -133,6 +186,18 @@ KINDS: dict[str, Kind] = {
         check_args=_check_checksum_args,
         execute=_execute_checksum,
         read_only=True,
+        needs=Requirements(LIGHT, min_memory_mb=32),
+    ),
+    "validate-config": Kind(
+        "validate-config",
+        max_attempts=2,
+        max_runtime_seconds=30,
+        check_args=_check_text_args,
+        execute=_execute_validate_config,
+        read_only=True,
+        from_path=_read_config_text,
+        portable=True,
+        needs=Requirements(LIGHT, min_memory_mb=32),
     ),
 }
 
@@ -292,16 +357,21 @@ class TaskQueue:
             raise TaskError(f"tarefa {kind.name} tem efeito e não é aceita de outro nó")
 
         def change(data: dict[str, Any], now: datetime) -> dict[str, Any]:
+            digest = request_digest(kind.name, raw_args)
             mine = [t for t in data["tasks"] if (t.get("origin") or {}).get("peer") == peer]
             for task in mine:
                 if task["origin"]["key"] == key:
-                    if task["kind"] != kind.name or task["origin"]["args"] != raw_args:
+                    # Tarefa gravada antes do digest guardava os argumentos no lugar dele.
+                    before = task["origin"].get("digest") or request_digest(
+                        task["kind"], task["origin"].get("args", {})
+                    )
+                    if before != digest:
                         raise TaskError("chave de tarefa já usada com outro pedido")
                     return copy.deepcopy(task)
             if sum(t["state"] not in FINAL_STATES for t in mine) >= REMOTE_ACTIVE:
                 raise TaskBusy(f"fila cheia para este par (máximo {REMOTE_ACTIVE} abertas)")
             task = _append(data, kind, raw_args, now)
-            task["origin"] = {"peer": peer, "key": key, "args": dict(raw_args)}
+            task["origin"] = {"peer": peer, "key": key, "digest": digest}
             done = [t for t in mine if t["state"] in FINAL_STATES]
             done.sort(key=lambda t: t["updated_at"])
             extra = {t["id"] for t in done[: max(0, len(done) + 1 - REMOTE_HISTORY)]}
@@ -309,6 +379,16 @@ class TaskQueue:
             return copy.deepcopy(task)
 
         return self._mutate(change)
+
+    def find_remote(self, peer: str, key: str) -> dict[str, Any] | None:
+        for task in self._read()["tasks"]:
+            origin = task.get("origin") or {}
+            if origin.get("peer") == peer and origin.get("key") == key:
+                return copy.deepcopy(task)
+        return None
+
+    def open_count(self) -> int:
+        return sum(task["state"] not in FINAL_STATES for task in self._read()["tasks"])
 
     def list_tasks(self) -> list[dict[str, Any]]:
         return sorted(self._read()["tasks"], key=lambda t: t["created_at"])

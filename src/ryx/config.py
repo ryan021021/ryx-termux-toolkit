@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ryx.scheduler import PROFILES
+
 BUILTIN_DEFAULTS: dict[str, dict[str, Any]] = {
     "core": {"log_level": "info"},
     "backup": {"keep": 10},
@@ -18,6 +20,7 @@ BUILTIN_DEFAULTS: dict[str, dict[str, Any]] = {
     "packages": {"recommended": ["git", "openssh", "curl", "python", "jq", "nano"]},
     "server": {"ssh_port": 8022, "services": ["sshd"]},
     "ai": {"providers": ["claude", "gemini", "codex"]},
+    "worker": {"profile": "personal"},
 }
 LOG_LEVELS = ("debug", "info", "warning", "error")
 LOG_LEVELS_TEXT = ", ".join(LOG_LEVELS)
@@ -51,6 +54,8 @@ def _check_value(section: str, key: str, value: Any, example: Any) -> str | None
         return f"{where}: use de 1 a 1000"
     if where == "server.ssh_port" and not 1 <= value <= 65535:
         return f"{where}: porta de 1 a 65535"
+    if where == "worker.profile" and value not in PROFILES:
+        return f"{where}: use um de {', '.join(sorted(PROFILES))}"
     return None
 
 
