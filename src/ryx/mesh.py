@@ -8,7 +8,8 @@
 - Revogação: tira a linha e marca o par como REVOKED; o RPC recusa par revogado mesmo se a linha
   voltar à mão (M2).
 - RPC: uma mensagem JSON por conexão, tamanho máximo, esquema fechado, janela de tempo e nonce
-  de uso único por par (M3, M5).
+  de uso único por par (M3, M5). `ping` e `status` respondem aqui; os outros tipos vêm de
+  `mesh_tasks.handlers`.
 
 Só biblioteca padrão; `ssh-keygen` e `ssh` são as únicas ferramentas externas.
 """
@@ -40,7 +41,16 @@ MESH_VERSION = 1
 MAX_MESSAGE_BYTES = 64 * 1024
 CLOCK_SKEW_S = 120
 NONCE_TTL_S = 2 * CLOCK_SKEW_S
-MESSAGE_TYPES = ("ping", "status")
+# Tipo → campos obrigatórios de `body`. Tupla vazia: a mensagem não leva `body`.
+MESSAGE_BODY: dict[str, tuple[str, ...]] = {
+    "ping": (),
+    "status": (),
+    "capabilities": (),
+    "submit": ("key", "kind", "args"),
+}
+MESSAGE_TYPES = tuple(MESSAGE_BODY)
+READ_TYPES = tuple(kind for kind, fields in MESSAGE_BODY.items() if not fields)
+PRINTABLE_LIMIT = 300
 KEY_TYPE = "ssh-ed25519"
 ED25519_KEY_BYTES = 32
 TRUST_STATES = ("AUTHORIZED", "REVOKED")
@@ -63,10 +73,29 @@ FORWARDED_ENV = ("RYX_HOME", "PYTHONPATH")
 
 Clock = Callable[[], float]
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
+Handler = Callable[[str, Mapping[str, Any], Mapping[str, Any]], dict[str, Any]]
 
 
 class MeshError(RuntimeError):
     """Erro do mesh que o usuário resolve; a mensagem diz o motivo."""
+
+
+class MeshBusy(MeshError):
+    """Recusa passageira: a resposta sai com `retry` e quem enviou pode repetir."""
+
+
+class LinkError(MeshError):
+    """O par não respondeu ou respondeu algo que não é do protocolo: não se sabe se ele agiu."""
+
+
+class RefusedError(LinkError):
+    """O par respondeu, mas recusou antes de ler a mensagem (relógio, revogação, formato)."""
+
+
+def printable(value: object) -> str:
+    """Texto que veio de outro nó, sem caracteres de controle (não mexe no terminal nem no log)."""
+    text = "".join(ch if ch.isprintable() else "?" for ch in str(value)[: PRINTABLE_LIMIT + 1])
+    return text if len(text) <= PRINTABLE_LIMIT else text[:PRINTABLE_LIMIT] + "…"
 
 
 def _run(argv: list[str], timeout: float, **kwargs: Any) -> subprocess.CompletedProcess[str]:
@@ -171,7 +200,7 @@ def _private_dir(path: Path) -> None:
     os.chmod(path, 0o700)
 
 
-def _read_json(path: Path, what: str) -> Any:
+def read_json(path: Path, what: str) -> Any:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -190,7 +219,7 @@ def _drop_stale_lock(lock: Path) -> None:
 
 
 @contextmanager
-def _locked(files: MeshFiles) -> Iterator[None]:
+def locked(files: MeshFiles) -> Iterator[None]:
     """Trava de processo (O_EXCL): o nonce e os pares nunca são gravados por dois ao mesmo tempo."""
     _private_dir(files.root)
     for _ in range(LOCK_RETRIES):
@@ -203,7 +232,7 @@ def _locked(files: MeshFiles) -> Iterator[None]:
         os.close(fd)
         break
     else:
-        raise MeshError(f"mesh ocupado por outro processo ({files.lock}); tente de novo")
+        raise MeshBusy(f"mesh ocupado por outro processo ({files.lock}); tente de novo")
     try:
         yield
     finally:
@@ -222,7 +251,7 @@ class Identity:
 
 def load_identity(paths: Paths) -> Identity | None:
     files = mesh_files(paths)
-    data = _read_json(files.node, "identidade do nó")
+    data = read_json(files.node, "identidade do nó")
     if data is None:
         return None
     node_id = data.get("node_id") if isinstance(data, dict) else None
@@ -287,7 +316,7 @@ def make_endpoint(host: str, port: int, user: str, host_key: str) -> Endpoint:
 
 def load_peers(paths: Paths) -> dict[str, dict[str, Any]]:
     files = mesh_files(paths)
-    data = _read_json(files.peers, "lista de pares")
+    data = read_json(files.peers, "lista de pares")
     if data is None:
         return {}
     if not isinstance(data, dict) or data.get("version") != MESH_VERSION:
@@ -308,7 +337,7 @@ def load_peers(paths: Paths) -> dict[str, dict[str, Any]]:
     return peers
 
 
-def _save_peers(paths: Paths, peers: dict[str, dict[str, Any]]) -> None:
+def save_peers(paths: Paths, peers: dict[str, dict[str, Any]]) -> None:
     save_state(mesh_files(paths).peers, {"version": MESH_VERSION, "peers": peers})
 
 
@@ -473,7 +502,7 @@ def _known_hosts_text(peers: Mapping[str, Mapping[str, Any]]) -> str:
 
 
 def _sync(paths: Paths, home: Path, peers: dict[str, dict[str, Any]], command: str) -> Path | None:
-    _save_peers(paths, peers)
+    save_peers(paths, peers)
     save_text_private(mesh_files(paths).known_hosts, _known_hosts_text(peers))
     authorized = any(p["state"] == "AUTHORIZED" for p in peers.values())
     return _write_authorized_keys(paths, home, render_block(peers, command) if authorized else None)
@@ -484,7 +513,7 @@ def apply_pair(
 ) -> Path | None:
     """Grava o par e reescreve o bloco. Devolve a cópia do authorized_keys anterior, se houve."""
     files = mesh_files(paths)
-    with _locked(files):
+    with locked(files):
         peers = load_peers(paths)
         record: dict[str, Any] = {
             "name": plan.name,
@@ -508,7 +537,7 @@ def revoke(
     paths: Paths, home: Path, peer_id: str, command: str, now: Clock = time.time
 ) -> Path | None:
     files = mesh_files(paths)
-    with _locked(files):
+    with locked(files):
         peers = load_peers(paths)
         peer = peers.get(peer_id)
         if peer is None:
@@ -518,16 +547,19 @@ def revoke(
         peer["state"] = "REVOKED"
         peer["revoked_at"] = _now_iso(now)
         peer.pop("endpoint", None)
+        peer.pop("grants", None)
         return _sync(paths, home, peers, command)
 
 
 # ---------------------------------------------------------------- RPC (lado que recebe)
 
 
-def _reply(nonce: object, ok: bool, body: Any) -> dict[str, Any]:
+def _reply(nonce: object, ok: bool, body: Any, retry: bool = False) -> dict[str, Any]:
     reply: dict[str, Any] = {"v": MESH_VERSION, "id": nonce if isinstance(nonce, str) else None}
     reply["ok"] = ok
     reply["result" if ok else "error"] = body
+    if retry:
+        reply["retry"] = True
     return reply
 
 
@@ -538,8 +570,8 @@ def _validate_message(raw: bytes, now: float) -> dict[str, Any]:
         message = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise MeshError("mensagem não é JSON válido") from exc
-    if not isinstance(message, dict) or set(message) != {"v", "id", "ts", "type"}:
-        raise MeshError("mensagem precisa ter exatamente: v, id, ts, type")
+    if not isinstance(message, dict) or set(message) - {"body"} != {"v", "id", "ts", "type"}:
+        raise MeshError("mensagem precisa ter exatamente: v, id, ts, type (e body, se o tipo usa)")
     if message["v"] != MESH_VERSION or isinstance(message["v"], bool):
         raise MeshError(f"versão de protocolo não suportada: {message['v']!r}")
     if not isinstance(message["id"], str) or not NONCE_RE.match(message["id"]):
@@ -549,13 +581,22 @@ def _validate_message(raw: bytes, now: float) -> dict[str, Any]:
         raise MeshError("ts precisa ser inteiro (segundos desde 1970)")
     if abs(now - ts) > CLOCK_SKEW_S:
         raise MeshError(f"mensagem fora da janela de tempo (±{CLOCK_SKEW_S}s)")
-    if message["type"] not in MESSAGE_TYPES:
-        raise MeshError(f"tipo de mensagem não permitido: {message['type']!r}")
+    kind = message["type"]
+    if not isinstance(kind, str) or kind not in MESSAGE_BODY:
+        raise MeshError(f"tipo de mensagem não permitido: {printable(repr(kind))}")
+    fields = MESSAGE_BODY[kind]
+    if not fields:
+        if "body" in message:
+            raise MeshError(f"mensagem {kind} não leva body")
+        return message
+    body = message.get("body")
+    if not isinstance(body, dict) or set(body) != set(fields):
+        raise MeshError(f"body de {kind} precisa ter exatamente: {', '.join(fields)}")
     return message
 
 
 def _consume_nonce(files: MeshFiles, peer_id: str, nonce: str, now: float) -> None:
-    data = _read_json(files.nonces, "registro de nonces")
+    data = read_json(files.nonces, "registro de nonces")
     seen: dict[str, dict[str, int]] = data if isinstance(data, dict) else {}
     mine = {
         n: ts
@@ -570,7 +611,12 @@ def _consume_nonce(files: MeshFiles, peer_id: str, nonce: str, now: float) -> No
 
 
 def handle_rpc(
-    paths: Paths, peer_id: str, raw: bytes, version: str, now: Clock = time.time
+    paths: Paths,
+    peer_id: str,
+    raw: bytes,
+    version: str,
+    now: Clock = time.time,
+    handlers: Mapping[str, Handler] | None = None,
 ) -> dict[str, Any]:
     """Processa uma mensagem de um par. Nunca levanta exceção: erro vira resposta com ok=false."""
     files = mesh_files(paths)
@@ -585,22 +631,32 @@ def handle_rpc(
         current = now()
         message = _validate_message(raw, current)
         nonce = message["id"]
-        with _locked(files):
+        with locked(files):
             _consume_nonce(files, peer_id, message["id"], current)
         if message["type"] == "ping":
             return _reply(nonce, True, {"pong": True})
-        return _reply(nonce, True, {"node_id": identity.node_id, "version": version})
+        if message["type"] == "status":
+            return _reply(nonce, True, {"node_id": identity.node_id, "version": version})
+        handler = (handlers or {}).get(message["type"])
+        if handler is None:
+            raise MeshError(f"este nó não atende mensagens {message['type']}")
+        return _reply(nonce, True, handler(peer_id, peer, message.get("body", {})))
     except MeshError as exc:
-        return _reply(nonce, False, str(exc))
+        return _reply(nonce, False, str(exc), retry=isinstance(exc, MeshBusy))
+    except OSError as exc:  # disco cheio, sem permissão: o par recebe só o motivo, sem caminhos
+        return _reply(nonce, False, f"erro de disco neste nó: {exc.strerror}", retry=True)
 
 
 # ---------------------------------------------------------------- cliente
 
 
-def new_message(kind: str, now: Clock = time.time) -> dict[str, Any]:
+def new_message(
+    kind: str, now: Clock = time.time, body: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
     if kind not in MESSAGE_TYPES:
         raise MeshError(f"tipo de mensagem não permitido: {kind!r}")
-    return {"v": MESH_VERSION, "id": secrets.token_hex(16), "ts": int(now()), "type": kind}
+    message = {"v": MESH_VERSION, "id": secrets.token_hex(16), "ts": int(now()), "type": kind}
+    return message if body is None else {**message, "body": dict(body)}
 
 
 def ssh_argv(paths: Paths, endpoint: Mapping[str, Any]) -> list[str]:
@@ -636,7 +692,12 @@ def ssh_argv(paths: Paths, endpoint: Mapping[str, Any]) -> list[str]:
 
 
 def call(
-    paths: Paths, peer_id: str, kind: str, runner: Runner = _run, now: Clock = time.time
+    paths: Paths,
+    peer_id: str,
+    kind: str,
+    runner: Runner = _run,
+    now: Clock = time.time,
+    body: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Manda uma mensagem a um par pelo ssh e confere a resposta (mesmo id, formato esperado)."""
     peer = load_peers(paths).get(peer_id)
@@ -649,27 +710,28 @@ def call(
         )
     if load_identity(paths) is None:
         raise MeshError("este nó não tem identidade: rode ryx node init --apply")
-    message = new_message(kind, now)
+    message = new_message(kind, now, body)
     try:
         done = runner(ssh_argv(paths, endpoint), input=json.dumps(message), timeout=CALL_TIMEOUT_S)
     except FileNotFoundError as exc:
         raise MeshError("ssh não encontrado (no Termux: pkg install openssh)") from exc
     except subprocess.TimeoutExpired as exc:
-        raise MeshError(f"par {peer_id} não respondeu em {CALL_TIMEOUT_S}s") from exc
+        raise LinkError(f"par {peer_id} não respondeu em {CALL_TIMEOUT_S}s") from exc
     out = (done.stdout or "").strip()
     if len(out.encode()) > MAX_MESSAGE_BYTES:
-        raise MeshError("resposta grande demais")
+        raise LinkError("resposta grande demais")
     try:
         reply = json.loads(out) if out else None
     except ValueError:
         reply = None
     if not isinstance(reply, dict):
-        detail = (done.stderr or "").strip().splitlines()
-        raise MeshError(
-            f"sem resposta válida do par (ssh: {detail[-1] if detail else done.returncode})"
-        )
+        lines = (done.stderr or "").strip().splitlines()
+        detail = printable(lines[-1]) if lines else done.returncode
+        raise LinkError(f"sem resposta válida do par (ssh: {detail})")
+    if reply.get("id") is None and reply.get("ok") is False:
+        raise RefusedError(f"o par recusou a mensagem: {printable(reply.get('error'))}")
     if reply.get("id") != message["id"] or reply.get("v") != MESH_VERSION:
-        raise MeshError("resposta não corresponde à mensagem enviada")
+        raise LinkError("resposta não corresponde à mensagem enviada")
     if not isinstance(reply.get("ok"), bool):
-        raise MeshError("resposta sem campo ok")
+        raise LinkError("resposta sem campo ok")
     return reply

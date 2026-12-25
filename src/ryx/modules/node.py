@@ -1,6 +1,7 @@
-"""Mesh v1 (ADR-0004): identidade do nó, pareamento, revogação e RPC tipado pelo OpenSSH.
+"""Mesh v1 (ADR-0004): identidade, pareamento, RPC tipado e tarefa remota pelo OpenSSH.
 
-Escritas são simulação sem --apply; parear mexe no ~/.ssh/authorized_keys e exige --yes.
+Escritas são simulação sem --apply; parear mexe no ~/.ssh/authorized_keys e exige --yes, assim
+como liberar um tipo de tarefa para um par.
 """
 
 from __future__ import annotations
@@ -10,14 +11,15 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
-from ryx import __version__, mesh
+from ryx import __version__, mesh, mesh_tasks
 from ryx.mesh import MeshError
 from ryx.modules import UserError, add_apply_flags
 from ryx.permissions import Risk, decide
 from ryx.registry import Context, ModuleSpec
 
-SPEC = ModuleSpec("node", "mesh pelo OpenSSH: identidade, pareamento, revogação e RPC tipado")
+SPEC = ModuleSpec("node", "mesh pelo OpenSSH: identidade, pareamento, RPC tipado e tarefa remota")
 
 # Onde o sshd costuma guardar a chave de host ed25519 (Linux e Termux).
 HOST_KEY_CANDIDATES = ("/etc/ssh/ssh_host_ed25519_key.pub", "etc/ssh/ssh_host_ed25519_key.pub")
@@ -125,6 +127,11 @@ def _revoke(args: argparse.Namespace, ctx: Context) -> int:
     return 0
 
 
+def _presence(ctx: Context, peer_id: str) -> str:
+    state, age = mesh_tasks.presence(ctx.paths, peer_id)
+    return f"{state} (última resposta: {'nunca' if age is None else f'há {age} s'})"
+
+
 def _list(_args: argparse.Namespace, ctx: Context) -> int:
     peers = mesh.load_peers(ctx.paths)
     if not peers:
@@ -134,14 +141,21 @@ def _list(_args: argparse.Namespace, ctx: Context) -> int:
         peer = peers[peer_id]
         endpoint = peer.get("endpoint")
         where = f" {endpoint['user']}@{endpoint['host']}:{endpoint['port']}" if endpoint else ""
-        ctx.out(f"{peer_id} {peer['state']} {peer['name']} {peer['fingerprint']}{where}")
+        line = f"{peer_id} {peer['state']} {peer['name']} {peer['fingerprint']}{where}"
+        kinds = mesh_tasks.granted(peer_id, peer)
+        if kinds:
+            line += f" roda aqui: {', '.join(kinds)}"
+        ctx.out(line)
+        if endpoint:
+            ctx.out(f"  {_presence(ctx, peer_id)}")
     return 0
 
 
 def _rpc(args: argparse.Namespace, ctx: Context) -> int:
     """Lado que recebe: o sshd roda isto pelo command= da linha do par. Ignora o comando pedido."""
     raw = sys.stdin.buffer.read(mesh.MAX_MESSAGE_BYTES + 1)
-    reply = mesh.handle_rpc(ctx.paths, args.peer, raw, __version__)
+    handlers = mesh_tasks.handlers(ctx.paths, __version__, ctx.platform.is_termux)
+    reply = mesh.handle_rpc(ctx.paths, args.peer, raw, __version__, handlers=handlers)
     ctx.out(json.dumps(reply, ensure_ascii=False, sort_keys=True))
     if not reply["ok"]:
         origin = os.environ.get("SSH_CONNECTION", "local").split(" ")[0]
@@ -150,15 +164,132 @@ def _rpc(args: argparse.Namespace, ctx: Context) -> int:
 
 
 def _call(args: argparse.Namespace, ctx: Context) -> int:
-    reply = mesh.call(ctx.paths, args.peer_id, args.type)
+    reply = mesh_tasks.contact(ctx.paths, args.peer_id, args.type)
     if not reply["ok"]:
-        raise UserError(f"o par recusou: {reply.get('error')}")
+        raise UserError(f"o par recusou: {mesh.printable(reply.get('error'))}")
     result = reply.get("result")
     if args.json:
-        ctx.out(json.dumps(result, ensure_ascii=False, sort_keys=True))
+        ctx.out(json.dumps(result, sort_keys=True))
     elif isinstance(result, dict):
         for key in sorted(result):
-            ctx.out(f"{key}: {result[key]}")
+            value = result[key]
+            if isinstance(value, dict):
+                ctx.out(f"{mesh.printable(key)}:")
+                for name in sorted(value):
+                    ctx.out(f"  {mesh.printable(name)}: {mesh.printable(value[name])}")
+                continue
+            text = ", ".join(map(str, value)) or "nenhum" if isinstance(value, list) else value
+            ctx.out(f"{mesh.printable(key)}: {mesh.printable(text)}")
+    return 0
+
+
+def _grant(args: argparse.Namespace, ctx: Context) -> int:
+    decision = decide(Risk.SENSITIVE, args.apply, args.yes)
+    peer = mesh.load_peers(ctx.paths).get(args.peer_id)
+    if peer is None or peer["state"] != "AUTHORIZED":
+        raise UserError(f"par não autorizado: {args.peer_id}")
+    if not decision.execute:
+        ctx.out(
+            f"[simulação] deixar {peer['name']} ({args.peer_id}) rodar {args.kind} neste nó, "
+            f"em arquivos de {ctx.paths.config_dir} ({decision.reason})"
+        )
+        return 0
+    mesh_tasks.grant(ctx.paths, args.peer_id, args.kind)
+    ctx.out(f"{peer['name']} ({args.peer_id}) pode rodar {args.kind} neste nó")
+    return 0
+
+
+def _deny(args: argparse.Namespace, ctx: Context) -> int:
+    decision = decide(Risk.REVERSIBLE, args.apply, args.yes)
+    if not decision.execute:
+        ctx.out(f"[simulação] tirar {args.kind} de {args.peer_id} ({decision.reason})")
+        return 0
+    mesh_tasks.deny(ctx.paths, args.peer_id, args.kind)
+    ctx.out(f"{args.peer_id} não pode mais rodar {args.kind} neste nó")
+    return 0
+
+
+def _check(args: argparse.Namespace, ctx: Context) -> int:
+    """Heartbeat sob demanda: um ping por par com endereço. Não há processo em segundo plano."""
+    peers = mesh.load_peers(ctx.paths)
+    if args.peer_id is not None and args.peer_id not in peers:
+        raise UserError(f"par desconhecido: {args.peer_id}")
+    wanted = (
+        [args.peer_id] if args.peer_id else [p for p in sorted(peers) if "endpoint" in peers[p]]
+    )
+    if not wanted:
+        ctx.out("nenhum par com endereço")
+        return 0
+    failed = 0
+    for peer_id in wanted:
+        detail = ""
+        try:
+            reply = mesh_tasks.contact(ctx.paths, peer_id, "ping")
+            if not reply["ok"]:
+                detail = f": recusou: {mesh.printable(reply.get('error'))}"
+        except mesh.LinkError as exc:
+            detail = f": {exc}"
+        failed += bool(detail)
+        ctx.out(f"{peer_id} {peers[peer_id]['name']} {_presence(ctx, peer_id)}{detail}")
+    return 1 if failed else 0
+
+
+def _show_item(ctx: Context, item: dict[str, Any]) -> None:
+    path = item["args"].get("path", "")
+    ctx.out(
+        f"{item['key']} {item['state']} {item['kind']} {path} → {item['peer']} "
+        f"envios {item['attempts']}"
+    )
+    if item.get("error"):
+        ctx.out(f"  motivo: {item['error']}")
+    for name, value in (item.get("result") or {}).items():
+        ctx.out(f"  {name}: {value}")
+
+
+def _report(ctx: Context, items: list[dict[str, Any]]) -> int:
+    for item in items:
+        _show_item(ctx, item)
+    waiting = sum(item["state"] == mesh_tasks.PENDING for item in items)
+    if waiting:
+        ctx.out(f"{waiting} pendente(s): reenvie com ryx node sync --apply")
+    bad = any(item["state"] in ("FAILED", mesh_tasks.EXPIRED) for item in items)
+    return 1 if bad else 0
+
+
+def _submit(args: argparse.Namespace, ctx: Context) -> int:
+    decision = decide(Risk.REVERSIBLE, args.apply, args.yes)
+    body = {"path": args.path}
+    if not decision.execute:
+        clean = mesh_tasks.check_request(ctx.paths, args.peer_id, args.kind, body)
+        ctx.out(
+            f"[simulação] pedir {args.kind} de {clean['path']} ao par {args.peer_id} "
+            f"({decision.reason})"
+        )
+        return 0
+    key = mesh_tasks.enqueue(ctx.paths, args.peer_id, args.kind, body)
+    item, _answered = mesh_tasks.deliver(ctx.paths, key)
+    return _report(ctx, [item])
+
+
+def _sync(args: argparse.Namespace, ctx: Context) -> int:
+    decision = decide(Risk.REVERSIBLE, args.apply, args.yes)
+    if not decision.execute:
+        items = mesh_tasks.load_outbox(ctx.paths)
+        waiting = sum(item["state"] == mesh_tasks.PENDING for item in items)
+        ctx.out(f"[simulação] reenviar {waiting} pedido(s) pendente(s) ({decision.reason})")
+        return 0
+    items = mesh_tasks.sync(ctx.paths)
+    if not items:
+        ctx.out("nada pendente")
+    return _report(ctx, items)
+
+
+def _outbox(_args: argparse.Namespace, ctx: Context) -> int:
+    items = mesh_tasks.load_outbox(ctx.paths)
+    if not items:
+        ctx.out("fila de saída vazia")
+    for item in items:
+        _show_item(ctx, item)
     return 0
 
 
@@ -192,8 +323,24 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     rpc.add_argument("--peer", required=True)
     call = actions.add_parser("call", help="manda uma mensagem tipada a um par")
     call.add_argument("peer_id")
-    call.add_argument("type", choices=mesh.MESSAGE_TYPES)
+    call.add_argument("type", choices=mesh.READ_TYPES)
     call.add_argument("--json", action="store_true", help="resultado em JSON")
+    grant = actions.add_parser("grant", help="deixa um par rodar um tipo de tarefa neste nó")
+    deny = actions.add_parser("deny", help="tira a liberação dada com grant")
+    for sub in (grant, deny):
+        sub.add_argument("peer_id")
+        sub.add_argument("kind", choices=mesh_tasks.remote_kinds())
+        add_apply_flags(sub)
+    check = actions.add_parser("check", help="ping em um par, ou em todos os que têm endereço")
+    check.add_argument("peer_id", nargs="?")
+    submit = actions.add_parser("submit", help="pede uma tarefa a um par e guarda o resultado")
+    submit.add_argument("peer_id")
+    submit.add_argument("kind", choices=mesh_tasks.remote_kinds())
+    submit.add_argument("path", help="caminho relativo à pasta de config do par")
+    add_apply_flags(submit)
+    sync = actions.add_parser("sync", help="reenvia os pedidos pendentes da fila de saída")
+    add_apply_flags(sync)
+    actions.add_parser("outbox", help="lista os pedidos enviados, pendentes e resultados")
 
 
 _HANDLERS = {
@@ -204,6 +351,12 @@ _HANDLERS = {
     "list": _list,
     "rpc": _rpc,
     "call": _call,
+    "grant": _grant,
+    "deny": _deny,
+    "check": _check,
+    "submit": _submit,
+    "sync": _sync,
+    "outbox": _outbox,
 }
 
 

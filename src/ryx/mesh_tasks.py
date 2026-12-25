@@ -1,0 +1,390 @@
+"""Mesh v1, segunda parte: capacidades, tarefa remota, presença e fila de saída (v2.1 fase 2).
+
+- Permissão: um par só roda tarefa aqui se o dono liberar aquele tipo para aquele par
+  (`ryx node grant`). A liberação guarda o hash do plano e passa por `decide_plan` (ADR-0002);
+  parear de novo ou revogar apaga as liberações.
+- Entrega: pelo menos uma vez. Quem envia escolhe uma chave e repete o mesmo pedido até ter
+  resposta; quem recebe devolve o registro que já existe para a chave (M6). Só tipos de leitura.
+- Fila de saída: `outbox.json`, limitada e com prazo. Não há processo em segundo plano: quem
+  reenvia é `ryx node sync`.
+- Presença: a última resposta vista. Medida vencida vira UNKNOWN, nunca ONLINE.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import re
+import secrets
+import time
+from collections.abc import Callable, Mapping
+from typing import Any
+
+from ryx import capabilities, mesh
+from ryx.mesh import Clock, Handler, LinkError, MeshBusy, MeshError, RefusedError
+from ryx.paths import Paths
+from ryx.permissions import Approval, Level, Plan, decide_plan
+from ryx.state import StateError, save_state
+from ryx.taskqueue import (
+    FAILED,
+    FINAL_STATES,
+    KINDS,
+    QUEUED,
+    RUNNING,
+    STATES,
+    SUCCEEDED,
+    TaskBusy,
+    TaskError,
+    open_queue,
+)
+
+STORE_VERSION = 1
+KEY_RE = re.compile(r"^[0-9a-f]{32}$")
+MAX_ARGS_BYTES = 4096
+MAX_RESULT_FIELDS = 16
+
+PRESENCE_TTL_S = 120
+ONLINE = "ONLINE"
+OFFLINE = "OFFLINE"
+UNKNOWN = "UNKNOWN"
+
+PENDING = "PENDING"
+EXPIRED = "EXPIRED"
+OUTBOX_STATES = (PENDING, SUCCEEDED, FAILED, EXPIRED)
+OUTBOX_PENDING_LIMIT = 50
+OUTBOX_HISTORY = 50
+OUTBOX_TTL_S = 24 * 3600
+
+Caller = Callable[..., dict[str, Any]]
+
+
+# ---------------------------------------------------------------- permissão por par
+
+
+def remote_kinds() -> list[str]:
+    return sorted(name for name, kind in KINDS.items() if kind.read_only)
+
+
+def _grant_plan(peer_id: str, peer: Mapping[str, Any], kind: str) -> Plan:
+    """A liberação vale para este tipo, este par, esta chave e esta versão do protocolo."""
+    return Plan("mesh.task", (kind,), f"{peer_id} {peer['key']}", str(mesh.MESH_VERSION))
+
+
+def grant(paths: Paths, peer_id: str, kind: str) -> None:
+    if kind not in remote_kinds():
+        raise MeshError(f"tipo de tarefa que não pode ser liberado: {kind!r}")
+    with mesh.locked(mesh.mesh_files(paths)):
+        peers = mesh.load_peers(paths)
+        peer = peers.get(peer_id)
+        if peer is None or peer["state"] != "AUTHORIZED":
+            raise MeshError(f"par não autorizado: {peer_id}")
+        grants = {name: peer["grants"][name] for name in granted(peer_id, peer)}
+        grants[kind] = _grant_plan(peer_id, peer, kind).digest()
+        peer["grants"] = grants
+        mesh.save_peers(paths, peers)
+
+
+def deny(paths: Paths, peer_id: str, kind: str) -> None:
+    with mesh.locked(mesh.mesh_files(paths)):
+        peers = mesh.load_peers(paths)
+        peer = peers.get(peer_id)
+        if peer is None or kind not in granted(peer_id, peer):
+            raise MeshError(f"{kind} não está liberado para {peer_id}")
+        del peer["grants"][kind]
+        mesh.save_peers(paths, peers)
+
+
+def _allowed(peer_id: str, peer: Mapping[str, Any], kind: str) -> bool:
+    grants = peer.get("grants")
+    digest = grants.get(kind) if isinstance(grants, dict) else None
+    if not isinstance(digest, str) or kind not in remote_kinds():
+        return False
+    plan = _grant_plan(peer_id, peer, kind)
+    return decide_plan(plan, Level.L2, apply=True, approval=Approval(digest, "human")).execute
+
+
+def granted(peer_id: str, peer: Mapping[str, Any]) -> list[str]:
+    return [kind for kind in remote_kinds() if _allowed(peer_id, peer, kind)]
+
+
+# ---------------------------------------------------------------- lado que recebe
+
+
+def _check_submit(body: Mapping[str, Any]) -> tuple[str, str, dict[str, Any]]:
+    key, kind, args = body["key"], body["kind"], body["args"]
+    if not isinstance(key, str) or not KEY_RE.match(key):
+        raise MeshError("chave de tarefa inválida (32 caracteres hexadecimais)")
+    if not isinstance(kind, str) or not isinstance(args, dict):
+        raise MeshError("submit: 'kind' precisa ser texto e 'args' um objeto")
+    if len(json.dumps(args)) > MAX_ARGS_BYTES:
+        raise MeshError(f"submit: args maior que {MAX_ARGS_BYTES} bytes")
+    return key, kind, args
+
+
+def _run_submitted(paths: Paths, peer_id: str, body: Mapping[str, Any]) -> dict[str, Any]:
+    key, kind, args = _check_submit(body)
+    queue = open_queue(paths)
+    task = queue.submit_remote(peer_id, key, kind, args)
+    if task["state"] == RUNNING:
+        queue.recover()  # execução anterior que morreu no meio: só mexe em lease vencido
+        task = queue.get(task["id"])
+    if task["state"] == QUEUED:
+        try:
+            task = queue.run_one(task["id"])
+        except TaskBusy:
+            raise
+        except TaskError:
+            task = queue.get(task["id"])  # outra conexão com a mesma chave pegou primeiro
+    return {"key": key, "state": task["state"], "result": task["result"], "error": task["error"]}
+
+
+def handlers(paths: Paths, version: str, is_termux: bool) -> dict[str, Handler]:
+    """O que este nó atende além de ping e status."""
+
+    def on_capabilities(peer_id: str, peer: Mapping[str, Any], _body: object) -> dict[str, Any]:
+        # Só o estado de cada capacidade: a evidência traz caminhos e versões que o par não precisa.
+        return {
+            "version": version,
+            "protocol": mesh.MESH_VERSION,
+            "capabilities": {cap.id: cap.state for cap in capabilities.collect(is_termux)},
+            "task_kinds": granted(peer_id, peer),
+        }
+
+    def on_submit(peer_id: str, peer: Mapping[str, Any], body: Mapping[str, Any]) -> dict[str, Any]:
+        kind = body["kind"]
+        if not isinstance(kind, str) or not _allowed(peer_id, peer, kind):
+            raise MeshError(f"tarefa não liberada para este par: {mesh.printable(repr(kind))}")
+        try:
+            return _run_submitted(paths, peer_id, body)
+        except TaskBusy as exc:
+            raise MeshBusy("fila deste nó ocupada ou cheia") from exc
+        except TaskError as exc:
+            raise MeshError(str(exc)) from exc
+        except StateError as exc:
+            raise MeshError("fila deste nó ilegível") from exc
+
+    return {"capabilities": on_capabilities, "submit": on_submit}
+
+
+# ---------------------------------------------------------------- arquivos do lado que chama
+
+
+def _load_store(paths: Paths, name: str, what: str, empty: Any) -> Any:
+    path = mesh.mesh_files(paths).root / name
+    data = mesh.read_json(path, what)
+    if data is None:
+        return empty
+    if not isinstance(data, dict) or data.get("version") != STORE_VERSION:
+        raise MeshError(f"{path}: formato ou versão desconhecidos")
+    items = data.get("items")
+    if not isinstance(items, type(empty)):
+        raise MeshError(f"{path}: 'items' com formato inválido")
+    values = items.values() if isinstance(items, dict) else items
+    if not all(isinstance(value, dict) for value in values):
+        raise MeshError(f"{path}: item com formato inválido")
+    return items
+
+
+def _save_store(paths: Paths, name: str, items: Any) -> None:
+    save_state(mesh.mesh_files(paths).root / name, {"version": STORE_VERSION, "items": items})
+
+
+# ---------------------------------------------------------------- presença
+
+
+def _load_contacts(paths: Paths) -> dict[str, dict[str, Any]]:
+    return _load_store(paths, "contacts.json", "registro de contatos", {})
+
+
+def contact(
+    paths: Paths,
+    peer_id: str,
+    kind: str,
+    body: Mapping[str, Any] | None = None,
+    now: Clock = time.time,
+    caller: Caller = mesh.call,
+) -> dict[str, Any]:
+    """`mesh.call` que anota se o par respondeu. Recusa também conta como resposta."""
+    error: LinkError | None = None
+    reply: dict[str, Any] = {}
+    try:
+        reply = caller(paths, peer_id, kind, now=now, body=body)
+    except LinkError as exc:
+        error = exc
+    answered = error is None or isinstance(error, RefusedError)
+    with mesh.locked(mesh.mesh_files(paths)):
+        contacts = _load_contacts(paths)
+        seen = contacts.setdefault(peer_id, {})
+        seen["tried_at"] = int(now())
+        seen["answered"] = answered
+        if answered:
+            seen["seen_at"] = int(now())
+        _save_store(paths, "contacts.json", contacts)
+    if error is not None:
+        raise error
+    return reply
+
+
+def presence(paths: Paths, peer_id: str, now: Clock = time.time) -> tuple[str, int | None]:
+    """(estado, segundos desde a última resposta). Nunca visto ou medida vencida é UNKNOWN."""
+    seen = _load_contacts(paths).get(peer_id, {})
+    current = int(now())
+    seen_at, tried_at = seen.get("seen_at"), seen.get("tried_at")
+    age = current - seen_at if isinstance(seen_at, int) else None
+    # Idade negativa: o relógio voltou, a medida não vale.
+    if not isinstance(tried_at, int) or not 0 <= current - tried_at <= PRESENCE_TTL_S:
+        return UNKNOWN, age if age is not None and age >= 0 else None
+    return (ONLINE if seen.get("answered") is True else OFFLINE), age
+
+
+# ---------------------------------------------------------------- fila de saída
+
+
+def load_outbox(paths: Paths) -> list[dict[str, Any]]:
+    items = _load_store(paths, "outbox.json", "fila de saída", [])
+    for item in items:
+        ok = (
+            isinstance(item.get("key"), str)
+            and KEY_RE.match(item["key"])
+            and isinstance(item.get("peer"), str)
+            and isinstance(item.get("kind"), str)
+            and item["kind"] in KINDS
+            and isinstance(item.get("args"), dict)
+            and item.get("state") in OUTBOX_STATES
+            and isinstance(item.get("expires_at"), int)
+            and isinstance(item.get("attempts"), int)
+        )
+        if not ok:
+            raise MeshError("fila de saída (outbox.json): item com formato inválido")
+    return items
+
+
+def check_request(paths: Paths, peer_id: str, kind: str, args: Mapping[str, Any]) -> dict[str, Any]:
+    """Valida o pedido neste nó, antes de guardar ou enviar. Devolve os argumentos normalizados."""
+    peer = mesh.load_peers(paths).get(peer_id)
+    if peer is None or peer["state"] != "AUTHORIZED":
+        raise MeshError(f"par não autorizado: {peer_id}")
+    if not isinstance(peer.get("endpoint"), dict):
+        raise MeshError(
+            f"par {peer_id} sem endereço: pareie com --host, --port, --user e --host-key"
+        )
+    if kind not in remote_kinds():
+        raise MeshError(f"tarefa que não pode ser enviada: {kind!r}")
+    try:
+        return KINDS[kind].check_args(args)
+    except TaskError as exc:
+        raise MeshError(str(exc)) from exc
+
+
+def enqueue(
+    paths: Paths, peer_id: str, kind: str, args: Mapping[str, Any], now: Clock = time.time
+) -> str:
+    """Guarda o pedido antes de enviar: se cair no meio, a chave continua a mesma."""
+    clean = check_request(paths, peer_id, kind, args)
+    with mesh.locked(mesh.mesh_files(paths)):
+        items = load_outbox(paths)
+        if sum(item["state"] == PENDING for item in items) >= OUTBOX_PENDING_LIMIT:
+            raise MeshError(f"fila de saída cheia ({OUTBOX_PENDING_LIMIT} pendentes)")
+        key = secrets.token_hex(16)
+        created = int(now())
+        items.append(
+            {
+                "key": key,
+                "peer": peer_id,
+                "kind": kind,
+                "args": clean,
+                "state": PENDING,
+                "created_at": created,
+                "expires_at": created + OUTBOX_TTL_S,
+                "attempts": 0,
+                "result": None,
+                "error": None,
+            }
+        )
+        done = [item["key"] for item in items if item["state"] != PENDING]
+        extra = set(done[: max(0, len(done) - OUTBOX_HISTORY)])
+        _save_store(paths, "outbox.json", [i for i in items if i["key"] not in extra])
+    return key
+
+
+def _update(paths: Paths, key: str, **values: Any) -> dict[str, Any]:
+    """Grava só por cima de item PENDING: resposta atrasada não muda um estado final."""
+    with mesh.locked(mesh.mesh_files(paths)):
+        items = load_outbox(paths)
+        for item in items:
+            if item["key"] == key:
+                if item["state"] == PENDING:
+                    item.update(values)
+                    _save_store(paths, "outbox.json", items)
+                return copy.deepcopy(item)
+    raise MeshError(f"pedido não encontrado na fila de saída: {key}")
+
+
+def _read_outcome(key: str, reply: Mapping[str, Any]) -> dict[str, Any]:
+    """Traduz a resposta do par. Ela não é confiável: formato estranho não vira sucesso."""
+    if not reply["ok"]:
+        error = mesh.printable(reply.get("error"))
+        return {"error": error} if reply.get("retry") is True else {"state": FAILED, "error": error}
+    body = reply.get("result")
+    if not isinstance(body, dict) or body.get("key") != key or body.get("state") not in STATES:
+        return {"error": "resposta do par com formato inválido"}
+    if body["state"] == SUCCEEDED:
+        result = body.get("result")
+        flat = isinstance(result, dict) and all(
+            isinstance(value, (str, int)) for value in result.values()
+        )
+        if not flat or len(result) > MAX_RESULT_FIELDS:
+            return {"state": FAILED, "error": "resultado do par com formato inválido"}
+        clean = {
+            mesh.printable(name): mesh.printable(value) if isinstance(value, str) else value
+            for name, value in result.items()
+        }
+        return {"state": SUCCEEDED, "result": clean, "error": None}
+    if body["state"] in FINAL_STATES:
+        return {"state": FAILED, "error": mesh.printable(body.get("error") or body["state"])}
+    return {"error": f"ainda {body['state']} no par"}
+
+
+def deliver(
+    paths: Paths, key: str, now: Clock = time.time, caller: Caller = mesh.call
+) -> tuple[dict[str, Any], bool]:
+    """Tenta entregar um pedido. Devolve (pedido, o par respondeu?). O envio é feito sem trava."""
+    item = next((i for i in load_outbox(paths) if i["key"] == key), None)
+    if item is None:
+        raise MeshError(f"pedido não encontrado na fila de saída: {key}")
+    if item["state"] != PENDING:
+        return item, True
+    if now() >= item["expires_at"]:
+        why = "prazo vencido sem nenhum envio"
+        if item["attempts"]:
+            why = "prazo vencido sem confirmação: pode ter rodado no par"
+        return _update(paths, key, state=EXPIRED, error=why), True
+    # Conta antes de enviar: se este processo morrer no meio, fica registrado que houve envio.
+    _update(paths, key, attempts=item["attempts"] + 1)
+    body = {"key": key, "kind": item["kind"], "args": item["args"]}
+    try:
+        reply = contact(paths, item["peer"], "submit", body, now, caller)
+    except LinkError as exc:
+        return _update(paths, key, error=str(exc)), False
+    except MeshBusy:
+        raise
+    except MeshError as exc:  # par revogado ou sem endereço deste lado: repetir não resolve
+        return _update(paths, key, state=FAILED, error=str(exc)), True
+    return _update(paths, key, **_read_outcome(key, reply)), True
+
+
+def sync(paths: Paths, now: Clock = time.time, caller: Caller = mesh.call) -> list[dict[str, Any]]:
+    """Reenvia o que está pendente, em ordem. Par que não respondeu fica para a próxima rodada."""
+    silent: set[str] = set()
+    touched = []
+    for item in load_outbox(paths):
+        if item["state"] != PENDING:
+            continue
+        if item["peer"] in silent and now() < item["expires_at"]:
+            touched.append(item)
+            continue
+        current, answered = deliver(paths, item["key"], now, caller)
+        if not answered:
+            silent.add(item["peer"])
+        touched.append(current)
+    return touched

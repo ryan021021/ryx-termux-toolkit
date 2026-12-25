@@ -6,28 +6,18 @@ Escritas são simulação sem --apply.
 from __future__ import annotations
 
 import argparse
-import os
 
 from ryx.modules import UserError, add_apply_flags
 from ryx.permissions import Risk, decide
 from ryx.registry import Context, ModuleSpec
-from ryx.taskqueue import FAILED, KINDS, TaskError, TaskQueue
+from ryx.taskqueue import FAILED, KINDS, TaskError, open_queue
 
 SPEC = ModuleSpec("tasks", "fila persistente de tarefas limitadas (checksum)")
-QUEUE_FILE = "tasks.json"
-
-
-def _queue(ctx: Context) -> TaskQueue:
-    return TaskQueue(
-        ctx.paths.state_dir / QUEUE_FILE,
-        root=ctx.paths.config_dir,
-        owner=f"pid-{os.getpid()}",
-    )
 
 
 def _submit(args: argparse.Namespace, ctx: Context) -> int:
     decision = decide(Risk.REVERSIBLE, args.apply, args.yes)
-    queue = _queue(ctx)
+    queue = open_queue(ctx.paths)
     if not decision.execute:
         # Valida sem gravar: argumento ruim aparece já na simulação.
         try:
@@ -47,26 +37,29 @@ def _submit(args: argparse.Namespace, ctx: Context) -> int:
 
 
 def _list(_args: argparse.Namespace, ctx: Context) -> int:
-    tasks = _queue(ctx).list_tasks()
+    tasks = open_queue(ctx.paths).list_tasks()
     if not tasks:
         ctx.out("nenhuma tarefa")
         return 0
     for task in tasks:
         detail = f" — {task['error']}" if task["error"] else ""
         tries = f"{task['attempts']}/{task['max_attempts']}"
-        ctx.out(f"{task['id']} {task['state']} {task['kind']} tentativas {tries}{detail}")
+        origin = f" do par {task['origin']['peer']}" if task.get("origin") else ""
+        ctx.out(f"{task['id']} {task['state']} {task['kind']} tentativas {tries}{origin}{detail}")
     return 0
 
 
 def _show(args: argparse.Namespace, ctx: Context) -> int:
     try:
-        task = _queue(ctx).get(args.id)
+        task = open_queue(ctx.paths).get(args.id)
     except TaskError as exc:
         raise UserError(str(exc)) from exc
     ctx.out(f"id: {task['id']}")
     ctx.out(f"estado: {task['state']}")
     ctx.out(f"tipo: {task['kind']} {task['args']}")
     ctx.out(f"tentativas: {task['attempts']}/{task['max_attempts']}")
+    if task.get("origin"):
+        ctx.out(f"origem: par {task['origin']['peer']}")
     if task["error"]:
         ctx.out(f"erro: {task['error']}")
     if task["result"]:
@@ -80,7 +73,7 @@ def _show(args: argparse.Namespace, ctx: Context) -> int:
 
 def _run(args: argparse.Namespace, ctx: Context) -> int:
     decision = decide(Risk.REVERSIBLE, args.apply, args.yes)
-    queue = _queue(ctx)
+    queue = open_queue(ctx.paths)
     if not decision.execute:
         queued = [t["id"] for t in queue.list_tasks() if t["state"] == "QUEUED"]
         ctx.out(f"[simulação] rodar {len(queued)} tarefa(s) na fila ({decision.reason})")
@@ -102,7 +95,7 @@ def _cancel(args: argparse.Namespace, ctx: Context) -> int:
         ctx.out(f"[simulação] cancelar {args.id} ({decision.reason})")
         return 0
     try:
-        task = _queue(ctx).cancel(args.id)
+        task = open_queue(ctx.paths).cancel(args.id)
     except TaskError as exc:
         raise UserError(str(exc)) from exc
     ctx.out(f"tarefa {task['id']} cancelada")

@@ -9,6 +9,7 @@ Pula se não houver ssh, sshd e ssh-keygen, ou se o sshd não subir (o motivo va
 from __future__ import annotations
 
 import getpass
+import hashlib
 import json
 import os
 import shutil
@@ -19,8 +20,9 @@ import time
 import unittest
 from pathlib import Path
 
-from ryx import mesh
+from ryx import mesh, mesh_tasks
 from ryx.paths import resolve_paths
+from ryx.taskqueue import open_queue
 from tests.helpers import REPO
 
 SSHD_CANDIDATES = ("/usr/sbin/sshd", "/usr/local/sbin/sshd", "/opt/homebrew/sbin/sshd")
@@ -119,6 +121,7 @@ class MeshSshTest(unittest.TestCase):
         proc = subprocess.Popen(  # noqa: S603
             [sshd, "-D", "-e", "-f", str(config)], stdout=log, stderr=subprocess.STDOUT
         )
+        self.proc = proc
         self.addCleanup(self._stop, proc)
         deadline = time.monotonic() + START_TIMEOUT_S
         while time.monotonic() < deadline:
@@ -200,6 +203,45 @@ class MeshSshTest(unittest.TestCase):
         reply = json.loads(self._raw(self._message()).stdout)
         self.assertFalse(reply["ok"])
         self.assertEqual(reply["error"], "par não autorizado")
+
+    def test_tarefa_remota_pelo_ssh(self):
+        # Sem liberação o par recusa; liberado, roda e devolve o hash do arquivo do nó A.
+        content = b"[core]\n"
+        self.paths_a.config_dir.mkdir(parents=True, exist_ok=True)
+        (self.paths_a.config_dir / "config.toml").write_bytes(content)
+        peer, args = self.node_a.node_id, {"path": "config.toml"}
+        refused, _ = mesh_tasks.deliver(
+            self.paths_b, mesh_tasks.enqueue(self.paths_b, peer, "checksum", args)
+        )
+        self.assertEqual(refused["state"], "FAILED", (refused, self._sshd_log()))
+        self.assertIn("não liberada", refused["error"])
+        mesh_tasks.grant(self.paths_a, self.node_b.node_id, "checksum")
+        key = mesh_tasks.enqueue(self.paths_b, peer, "checksum", args)
+        done, _ = mesh_tasks.deliver(self.paths_b, key)
+        self.assertEqual(done["state"], "SUCCEEDED", done)
+        self.assertEqual(done["result"]["sha256"], hashlib.sha256(content).hexdigest())
+        # A mesma chave de novo (resposta perdida): devolve o registro, sem segunda tarefa.
+        body = {"key": key, "kind": "checksum", "args": args}
+        again = mesh.call(self.paths_b, peer, "submit", body=body)
+        self.assertEqual(again["result"]["result"], done["result"])
+        self.assertEqual(len(open_queue(self.paths_a).list_tasks()), 1)
+        found = mesh.call(self.paths_b, peer, "capabilities")
+        self.assertEqual(found["result"]["task_kinds"], ["checksum"])
+
+    def test_sshd_fora_do_ar_guarda_o_pedido_e_entrega_depois(self):
+        self.paths_a.config_dir.mkdir(parents=True, exist_ok=True)
+        (self.paths_a.config_dir / "config.toml").write_text("[core]\n", encoding="utf-8")
+        mesh_tasks.grant(self.paths_a, self.node_b.node_id, "checksum")
+        peer = self.node_a.node_id
+        self._stop(self.proc)
+        key = mesh_tasks.enqueue(self.paths_b, peer, "checksum", {"path": "config.toml"})
+        item, answered = mesh_tasks.deliver(self.paths_b, key)
+        self.assertEqual((item["state"], answered), ("PENDING", False))
+        self.assertEqual(mesh_tasks.presence(self.paths_b, peer)[0], "OFFLINE")
+        self._start_sshd(_sshd())
+        done = mesh_tasks.sync(self.paths_b)
+        self.assertEqual([i["state"] for i in done], ["SUCCEEDED"], (done, self._sshd_log()))
+        self.assertEqual(mesh_tasks.presence(self.paths_b, peer)[0], "ONLINE")
 
     def test_chave_de_host_diferente_nao_conecta(self):
         # Sem confiar na primeira conexão: host key diferente da fixada no pareamento falha.
