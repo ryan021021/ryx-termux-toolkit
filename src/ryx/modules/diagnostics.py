@@ -11,8 +11,8 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
-from ryx import __version__, capabilities
-from ryx.modules import FAIL, OK, WARN, Check, report, worst
+from ryx import __version__, capabilities, mesh
+from ryx.modules import FAIL, OK, WARN, Check, report, server, worst
 from ryx.registry import Context, ModuleSpec
 from ryx.state import StateError, load_state
 
@@ -57,12 +57,33 @@ def read_mem_available_mb(meminfo: Path) -> int | None:
     return None
 
 
+def mesh_checks(
+    ctx: Context, sshd_settings: Callable[[], dict[str, str] | None] | None = None
+) -> list[Check]:
+    """Com par autorizado, o sshd é porta de entrada do ryx: confere a config dele (M8).
+
+    Sem par, não diz nada: quem não usa o mesh não precisa de sshd.
+    """
+    try:
+        peers = mesh.load_peers(ctx.paths)
+    except mesh.MeshError as exc:
+        return [Check("mesh", FAIL, str(exc), "mova o arquivo e pareie de novo")]
+    count = sum(peer["state"] == "AUTHORIZED" for peer in peers.values())
+    if not count:
+        return []
+    prefix = Path(ctx.platform.prefix) if ctx.platform.prefix else None
+    settings = sshd_settings() if sshd_settings else server.read_sshd_settings(prefix)
+    found = [Check("mesh", OK, f"{count} par(es) autorizado(s)")]
+    return found + server.sshd_config_checks(settings, ctx.paths.home)
+
+
 def run_checks(
     ctx: Context,
     which: Callable[[str], str | None] = shutil.which,
     disk_usage: Callable[[Path], object] = shutil.disk_usage,
     meminfo: Path = Path("/proc/meminfo"),
     version_info: tuple[int, int] | None = None,
+    sshd_settings: Callable[[], dict[str, str] | None] | None = None,
 ) -> list[Check]:
     checks: list[Check] = []
     py = version_info or sys.version_info[:2]
@@ -126,6 +147,7 @@ def run_checks(
         checks.append(Check("estado", OK, "legível"))
     except StateError as exc:
         checks.append(Check("estado", FAIL, str(exc), "mova o state.json e rode de novo"))
+    checks.extend(mesh_checks(ctx, sshd_settings))
     return checks
 
 

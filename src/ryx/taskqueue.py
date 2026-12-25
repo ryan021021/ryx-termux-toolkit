@@ -10,6 +10,9 @@ recuperou.
 
 Garantia: no máximo uma reivindicação por vez (lock `tasks.lock` com O_EXCL em cada alteração).
 Execução é pelo menos uma vez; as tarefas embutidas são só leitura, então repetir não muda nada.
+
+Tarefa vinda de outro nó (`submit_remote`) traz uma chave escolhida por quem envia: a mesma chave do
+mesmo par devolve o registro que já existe, enquanto ele estiver entre os últimos REMOTE_HISTORY.
 """
 
 from __future__ import annotations
@@ -27,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from ryx import capabilities
+from ryx.paths import Paths
 from ryx.permissions import inside, safe_relative
 from ryx.state import StateError, save_state
 
@@ -35,6 +39,10 @@ MAX_CHECKSUM_BYTES = 16 * 1024 * 1024
 CHUNK_BYTES = 64 * 1024
 HISTORY_LIMIT = 20
 LOCK_NAME = "tasks.lock"
+QUEUE_FILE = "tasks.json"
+# Por par: tarefas remotas ainda abertas (contrapressão) e já terminadas que ficam guardadas.
+REMOTE_ACTIVE = 10
+REMOTE_HISTORY = 50
 
 CREATED = "CREATED"
 VALIDATED = "VALIDATED"
@@ -44,6 +52,7 @@ SUCCEEDED = "SUCCEEDED"
 FAILED = "FAILED"
 CANCELLED = "CANCELLED"
 STATES = (CREATED, VALIDATED, QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED)
+FINAL_STATES = (SUCCEEDED, FAILED, CANCELLED)
 
 TRANSITIONS: dict[str, frozenset[str]] = {
     CREATED: frozenset({VALIDATED, FAILED}),
@@ -64,11 +73,16 @@ class TaskError(RuntimeError):
     """
 
 
+class TaskBusy(TaskError):
+    """Recusa passageira (fila travada ou cheia): repetir mais tarde pode dar certo."""
+
+
 @dataclass(frozen=True)
 class Kind:
     """Tarefa embutida e fechada.
 
-    `check_args` valida a entrada; `execute` roda com a raiz permitida.
+    `check_args` valida a entrada; `execute` roda com a raiz permitida. Só tipo com `read_only`
+    pode vir de outro nó: a entrega é pelo menos uma vez, e repetir leitura não muda nada.
     """
 
     name: str
@@ -76,6 +90,7 @@ class Kind:
     max_runtime_seconds: int
     check_args: Callable[[Mapping[str, Any]], dict[str, Any]]
     execute: Callable[[Path, Mapping[str, Any]], dict[str, Any]]
+    read_only: bool = False
 
 
 def _check_checksum_args(args: Mapping[str, Any]) -> dict[str, Any]:
@@ -83,6 +98,7 @@ def _check_checksum_args(args: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(raw, str):
         raise TaskError("checksum: 'path' precisa ser texto (caminho relativo à pasta de config)")
     try:
+        raw.encode("utf-8")  # texto que não vira nome de arquivo (surrogate solto) para aqui
         rel = safe_relative(raw)
     except ValueError as exc:
         raise TaskError(f"checksum: {exc}") from exc
@@ -116,6 +132,7 @@ KINDS: dict[str, Kind] = {
         max_runtime_seconds=60,
         check_args=_check_checksum_args,
         execute=_execute_checksum,
+        read_only=True,
     ),
 }
 
@@ -143,6 +160,44 @@ def _find(data: dict[str, Any], task_id: str) -> dict[str, Any]:
         if task["id"] == task_id:
             return task
     raise TaskError(f"tarefa não encontrada: {task_id}")
+
+
+def _kind(name: str) -> Kind:
+    kind = KINDS.get(name)
+    if kind is None:
+        raise TaskError(f"tipo de tarefa desconhecido: {name} (tipos: {', '.join(sorted(KINDS))})")
+    return kind
+
+
+def _append(
+    data: dict[str, Any], kind: Kind, raw_args: Mapping[str, Any], now: datetime
+) -> dict[str, Any]:
+    """Cria o registro e leva até QUEUED, ou até FAILED se o argumento for recusado."""
+    task: dict[str, Any] = {
+        "id": uuid.uuid4().hex[:12],
+        "kind": kind.name,
+        "args": {},
+        "state": CREATED,
+        "attempts": 0,
+        "max_attempts": kind.max_attempts,
+        "created_at": _iso(now),
+        "updated_at": _iso(now),
+        "lease_until": None,
+        "owner": None,
+        "result": None,
+        "error": None,
+        "history": [],
+    }
+    data["tasks"].append(task)
+    try:
+        task["args"] = kind.check_args(raw_args)
+    except TaskError as exc:
+        _move(task, FAILED, now, "argumento recusado")
+        task["error"] = str(exc)
+        return task
+    _move(task, VALIDATED, now, "argumento válido")
+    _move(task, QUEUED, now, "enfileirada")
+    return task
 
 
 class TaskQueue:
@@ -195,7 +250,7 @@ class TaskQueue:
         try:
             fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         except FileExistsError as exc:
-            raise TaskError(
+            raise TaskBusy(
                 "outra operação da fila está em andamento; se nenhuma estiver rodando, apague "
                 f"{lock}"
             ) from exc
@@ -221,37 +276,36 @@ class TaskQueue:
 
         Argumento inválido fica registrado como FAILED (trilha de auditoria).
         """
-        kind = KINDS.get(kind_name)
-        if kind is None:
-            raise TaskError(
-                f"tipo de tarefa desconhecido: {kind_name} (tipos: {', '.join(sorted(KINDS))})"
-            )
+        kind = _kind(kind_name)
 
         def change(data: dict[str, Any], now: datetime) -> dict[str, Any]:
-            task: dict[str, Any] = {
-                "id": uuid.uuid4().hex[:12],
-                "kind": kind.name,
-                "args": {},
-                "state": CREATED,
-                "attempts": 0,
-                "max_attempts": kind.max_attempts,
-                "created_at": _iso(now),
-                "updated_at": _iso(now),
-                "lease_until": None,
-                "owner": None,
-                "result": None,
-                "error": None,
-                "history": [],
-            }
-            data["tasks"].append(task)
-            try:
-                task["args"] = kind.check_args(raw_args)
-            except TaskError as exc:
-                _move(task, FAILED, now, "argumento recusado")
-                task["error"] = str(exc)
-                return copy.deepcopy(task)
-            _move(task, VALIDATED, now, "argumento válido")
-            _move(task, QUEUED, now, "enfileirada")
+            return copy.deepcopy(_append(data, kind, raw_args, now))
+
+        return self._mutate(change)
+
+    def submit_remote(
+        self, peer: str, key: str, kind_name: str, raw_args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        """Registra a tarefa de um par, ou devolve a que ele já enviou com a mesma chave."""
+        kind = _kind(kind_name)
+        if not kind.read_only:
+            raise TaskError(f"tarefa {kind.name} tem efeito e não é aceita de outro nó")
+
+        def change(data: dict[str, Any], now: datetime) -> dict[str, Any]:
+            mine = [t for t in data["tasks"] if (t.get("origin") or {}).get("peer") == peer]
+            for task in mine:
+                if task["origin"]["key"] == key:
+                    if task["kind"] != kind.name or task["origin"]["args"] != raw_args:
+                        raise TaskError("chave de tarefa já usada com outro pedido")
+                    return copy.deepcopy(task)
+            if sum(t["state"] not in FINAL_STATES for t in mine) >= REMOTE_ACTIVE:
+                raise TaskBusy(f"fila cheia para este par (máximo {REMOTE_ACTIVE} abertas)")
+            task = _append(data, kind, raw_args, now)
+            task["origin"] = {"peer": peer, "key": key, "args": dict(raw_args)}
+            done = [t for t in mine if t["state"] in FINAL_STATES]
+            done.sort(key=lambda t: t["updated_at"])
+            extra = {t["id"] for t in done[: max(0, len(done) + 1 - REMOTE_HISTORY)]}
+            data["tasks"] = [t for t in data["tasks"] if t["id"] not in extra]
             return copy.deepcopy(task)
 
         return self._mutate(change)
@@ -388,3 +442,10 @@ class TaskQueue:
             return copy.deepcopy(task)
 
         return self._mutate(change)
+
+
+def open_queue(paths: Paths) -> TaskQueue:
+    """A fila deste nó. Tarefa de arquivo só lê a pasta de config."""
+    return TaskQueue(
+        paths.state_dir / QUEUE_FILE, root=paths.config_dir, owner=f"pid-{os.getpid()}"
+    )

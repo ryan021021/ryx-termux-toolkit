@@ -37,18 +37,18 @@ do celular pessoal.
 | T8 | Manifesto de backup gigante esgota memória | B2 | — | — (achado aberto, T102) |
 | T9 | Ferramenta externa trava | B3 | `timeout=` obrigatório (checado por AST) | `tests/security/test_static_scan.py::SubprocessTimeoutTest` (desde 90ba62e); mutante que tira o `timeout` do `run_text` reprova (21/10) |
 
-## Ameaças do mesh (antes de qualquer código)
+## Ameaças do mesh
 
 | # | Ameaça | Fronteira | Controle exigido | Teste |
 |---|---|---|---|---|
-| M1 | Aparelho estranho se pareia sozinho | B5 | pareamento só com confirmação nos dois lados e impressão digital (ADR-0004) | — |
-| M2 | Par revogado volta | B5 | revogação tira a chave; teste de reconexão negada | — |
-| M3 | Replay de mensagem ou de aprovação | B5 | id de tarefa único, lease, aprovação presa ao hash do plano (ADR-0002) | — |
-| M4 | Par pede shell livre | B5 | `command=` forçado, só RPC tipado | — |
-| M5 | Mensagem malformada derruba o nó | B5 | validação de esquema e tamanho máximo | — |
-| M6 | Tarefa com efeito roda duas vezes depois de queda | B5 | idempotência, `NEEDS_RECONCILIATION` | — |
-| M7 | Celular pessoal usado como worker pesado | B5 | perfil `personal` nega carga pesada por padrão | — |
-| M8 | sshd do nó com senha ou escutando em todas as interfaces | B5 | `doctor` confere a config efetiva e avisa (F7) | — |
+| M1 | Aparelho estranho se pareia sozinho | B5 | pareamento só com confirmação nos dois lados e impressão digital (ADR-0004); `ryx node pair` recusa impressão digital que não bate e o próprio nó | `tests/unit/test_mesh.py::PareamentoTest`; mutantes M1 e M11 mortos |
+| M2 | Par revogado volta | B5 | revogação tira a chave; o RPC recusa par `REVOKED` mesmo com a linha devolvida à mão | `tests/integration/test_mesh_ssh.py` (sshd real) e `RpcTest`; mutante M2 morto |
+| M3 | Replay de mensagem ou de aprovação | B5 | id de tarefa único, lease, aprovação presa ao hash do plano (ADR-0002); no RPC, nonce de uso único por par e janela de ±120 s | `RpcTest`, `test_mesh_ssh.py`; mutantes M3 e M4 mortos. A liberação por par guarda o hash do plano (tipo, par, chave, versão do protocolo): `test_mesh_tasks.py::PermissaoTest`; mutantes N1 a N3 e N8 mortos |
+| M4 | Par pede shell livre | B5 | `restrict,command=` forçado, só RPC tipado; o comando pedido é ignorado | `test_mesh_ssh.py::test_comando_pedido_pelo_par_e_ignorado`; mutantes M7 e M10 mortos |
+| M5 | Mensagem malformada derruba o nó | B5 | esquema fechado (`v`, `id`, `ts`, `type` e `body` por tipo), 64 KiB, erro de fila ou de disco vira resposta e não exceção; texto vindo do par é limpo antes de ir ao terminal | `RpcTest::test_mensagens_invalidas`, `test_mesh_tasks.py::RecebeTest`; mutantes M5, M12, N9 a N11, N13, N14, N18 e N20 mortos |
+| M6 | Tarefa com efeito roda duas vezes depois de queda | B5 | tarefa com efeito não é aceita de outro nó (`Kind.read_only`); as de leitura têm chave de repetição, e o pedido vencido depois de um envio diz que pode ter rodado. `NEEDS_RECONCILIATION` continua exigido antes da primeira tarefa com efeito | `test_mesh_tasks.py`; mutantes N4, N5, N7 e N15 mortos |
+| M7 | Celular pessoal usado como worker pesado | B5 | perfil `personal` nega carga pesada por padrão (não existe ainda). Hoje: nada roda sem `ryx node grant`, só `checksum` de até 16 MiB, e cada par tem até 10 tarefas abertas | parcial: `test_mesh_tasks.py`, mutantes N1 e N6 mortos |
+| M8 | sshd do nó com senha ou escutando em todas as interfaces | B5 | `ryx server status` e, com par autorizado, `ryx doctor` conferem a config efetiva e avisam (F7) | `tests/unit/test_server.py` (T106, `612db95`), `test_doctor_mesh.py`; no aparelho, NOT VERIFIED (A15-9) |
 
 ## Ameaças de IA (antes de qualquer adaptador)
 

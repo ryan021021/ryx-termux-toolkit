@@ -24,7 +24,7 @@ Códigos de saída: `0` ok · `1` falha ou erro do usuário (`erro: ...` no stde
 
 | Comando | O que faz |
 |---|---|
-| `ryx doctor [--json]` | Python, ambiente, comandos (`git`, `ssh`, `curl`), disco, memória, config e estado; depois `nó: <estado> (severidade: …)`, com capacidades medidas. Sai com 1 se alguma checagem for FALHA. Com `--json`, acrescenta `node_state` e `severity` |
+| `ryx doctor [--json]` | Python, ambiente, comandos (`git`, `ssh`, `curl`), disco, memória, config e estado; com par autorizado no mesh, também a config do `sshd` (senha, escuta, chaves); depois `nó: <estado> (severidade: …)`, com capacidades medidas. Sai com 1 se alguma checagem for FALHA. Com `--json`, acrescenta `node_state` e `severity` |
 | `ryx info` | versão, plataforma e as pastas em uso |
 
 Limites: disco livre < 100 MB = FALHA, < 500 MB = aviso; memória disponível < 200 MB = aviso.
@@ -86,6 +86,43 @@ depois não escapa da pasta de config). Arquivo maior que 16 MiB é recusado. Um
 Resultado que chega depois do lease ou depois de uma recuperação é descartado.
 Se `tasks.lock` ficar para trás (processo morto no meio de uma alteração), a fila recusa escrever até você apagá-lo
 com a certeza de que nenhum `ryx` está rodando.
+
+## `node`
+
+Mesh v1 pelo OpenSSH (ADR-0004). Estado em `state/mesh/` (pasta 0700): chave ed25519 do nó (0600), `node.json`,
+`peers.json`, `nonces.json`, `known_hosts` e cópias do `authorized_keys`. Precisa de `ssh-keygen`; receber precisa de
+um `sshd` rodando; chamar precisa de `ssh`.
+
+| Comando | Risco | O que faz |
+|---|---|---|
+| `ryx node init [--apply]` | reversível | gera a identidade do nó (chave ed25519 própria do ryx, separada da sua) |
+| `ryx node identity` | leitura | mostra `node_id`, chave, impressão digital e, se achar, a chave de host do `sshd` |
+| `ryx node pair ID NOME --pubkey LINHA --fingerprint SHA256:... [--host H --user U --host-key LINHA] [--apply --yes]` | sensível | autoriza um par só se a impressão digital digitada bater com a da chave; escreve uma linha `restrict,command="... node rpc --peer ID"` num bloco gerenciado do `~/.ssh/authorized_keys` |
+| `ryx node revoke ID [--apply]` | reversível | marca o par como `REVOKED` e tira a linha dele |
+| `ryx node list` | leitura | lista pares, estado, impressão digital, endereço, tarefas liberadas e presença |
+| `ryx node call ID ping\|status\|capabilities [--json]` | leitura | manda uma mensagem tipada ao par pelo `ssh`, com a chave de host fixada no pareamento |
+| `ryx node check [ID]` | leitura | ping em um par, ou em todos os que têm endereço; sai com 1 se algum não responder |
+| `ryx node grant ID checksum [--apply --yes]` | sensível | deixa o par rodar esse tipo de tarefa neste nó, em arquivos da pasta de config |
+| `ryx node deny ID checksum [--apply]` | reversível | tira a liberação |
+| `ryx node submit ID checksum ARQUIVO [--apply]` | reversível | pede a tarefa ao par; `ARQUIVO` é relativo à pasta de config **do par**. Sem resposta, fica pendente |
+| `ryx node sync [--apply]` | reversível | reenvia os pedidos pendentes |
+| `ryx node outbox` | leitura | lista pedidos pendentes, resultados e falhas |
+| `ryx node rpc --peer ID` | leitura | uso interno: é o comando forçado que o `sshd` roda; lê uma mensagem JSON da entrada |
+
+Limites do RPC: uma mensagem por conexão, até 64 KiB, exatamente os campos `v`, `id`, `ts`, `type` (e
+`body`, só em `submit`: `key`, `kind`, `args`); `type` só `ping`, `status`, `capabilities` ou `submit`; `ts` a até 120 s do relógio local; `id` de uso único por par (repetido é recusado como replay).
+O comando que o par pede no `ssh` é ignorado. Par revogado é recusado mesmo que a linha volte ao `authorized_keys`.
+
+Tarefa remota: nada roda sem `ryx node grant` no nó que recebe, e parear de novo ou revogar apaga a liberação. Só
+tipo de leitura pode ser liberado. A entrega é pelo menos uma vez: o pedido leva uma chave, e a mesma chave devolve o
+registro que já existe em vez de rodar de novo (enquanto estiver entre as últimas 50 terminadas do par). Cada par tem
+até 10 tarefas abertas no nó; a fila de saída guarda até 50 pendentes, por 24 h. Pedido que vence depois de algum envio
+sai como `EXPIRED` com o aviso de que pode ter rodado. Não há processo em segundo plano: quem reenvia é o `sync`.
+
+Presença: `ONLINE` ou `OFFLINE` só valem por 120 s desde a última tentativa; depois disso, ou sem nenhuma, é `UNKNOWN`.
+`ONLINE` quer dizer que o par respondeu, não que está saudável.
+
+Testado com dois nós na mesma máquina (Linux); em aparelho real ainda não foi testado.
 
 ## `ai`
 

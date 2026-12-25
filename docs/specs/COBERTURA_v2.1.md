@@ -53,3 +53,23 @@ mudança grande (o `install.sh` instala sem perguntar; `--dry-run` mostra o plan
 
 §24 e §19 depois: o modelo de PR (`.github/PULL_REQUEST_TEMPLATE.md`) tem as seções de testes bloqueados, limites
 conhecidos, segurança e próximo passo, e os itens condicionais da §19 (estado persistido, instalador, IA).
+
+## Atualização em 23/12/2026 (mesh v1, PR #2)
+
+| Tarefa | Estado | Commit | Evidência |
+|---|---|---|---|
+| ADR-0004 mesh pelo OpenSSH (F2) | ACEITA pelo mantenedor; v1 feita para Linux | `7884de7` e seguintes | `docs/COMPATIBILITY.md`, linha L5; `THREAT_MODEL.md`, M1 a M5 |
+
+## Atualização em 25/12/2026 (resto da F2 no Linux, PR #2)
+
+| Item da F2 | Estado | Evidência |
+|---|---|---|
+| Troca de capacidades | feito no Linux | `ryx node call ID capabilities`; `test_mesh_tasks.py::RecebeTest` |
+| Envio de tarefa e resultado | feito no Linux, só `checksum` | `ryx node grant` e `submit`; `test_mesh_ssh.py::test_tarefa_remota_pelo_ssh` |
+| Heartbeat | sob demanda (`ryx node check`), sem processo em segundo plano | `PresencaTest` |
+| Fila offline | feito no Linux | `ryx node sync`; `test_sshd_fora_do_ar_guarda_o_pedido_e_entrega_depois` |
+| Política da ADR-0002 por mensagem | feito para tarefa de leitura | `PermissaoTest` |
+| sshd no `doctor` (M8) | feito; no aparelho, NOT VERIFIED (A15-9) | `test_doctor_mesh.py` |
+
+Ainda aberto na F2: revisão de segurança independente do mesh; tarefa com efeito (exige M6 completo); e o mesh
+entre dois aparelhos (MESH1, BLOCKED).

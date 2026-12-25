@@ -8,7 +8,7 @@ Mudar uma decisão aceita exige ADR nova que aponte a antiga.
 | [0001](0001-nucleo-stdlib.md) | Núcleo em Python só com a biblioteca padrão | ACEITA |
 | [0002](0002-classes-de-risco.md) | Classes de risco L0–L3 sobre o `decide()` atual | PROPOSTA |
 | [0003](0003-capacidades-com-frescor.md) | Capacidades com estado e frescor | ACEITA |
-| [0004](0004-transporte-do-mesh.md) | Transporte e identidade do mesh pelo OpenSSH | PROPOSTA |
+| [0004](0004-transporte-do-mesh.md) | Transporte e identidade do mesh pelo OpenSSH | ACEITA (v1 no Linux; revisão independente pendente) |
 | [0005](0005-nome-provisorio.md) | Nome provisório, pacote continua `ryx` | ACEITA |
 | [0006](0006-nome-de-trabalho-cephalomesh.md) | Nome de trabalho: cephalomesh | ACEITA |
 | [0007](0007-catalogo-de-apps.md) | Catálogo de apps: manifesto por app, recusa por padrão | PROPOSTA |

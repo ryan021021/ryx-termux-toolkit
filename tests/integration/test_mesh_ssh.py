@@ -1,0 +1,258 @@
+"""Mesh v1 de ponta a ponta: dois nós na mesma máquina, um sshd de teste em 127.0.0.1.
+
+Isto prova o caminho do OpenSSH (comando forçado, chave de host fixada, revogação) no Linux e
+no macOS. Não conta como teste em aparelho real (A15): lá o sshd é o do Termux.
+
+Pula se não houver ssh, sshd e ssh-keygen, ou se o sshd não subir (o motivo vai na mensagem).
+"""
+
+from __future__ import annotations
+
+import getpass
+import hashlib
+import json
+import os
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from ryx import mesh, mesh_tasks
+from ryx.paths import resolve_paths
+from ryx.taskqueue import open_queue
+from tests.helpers import REPO
+
+SSHD_CANDIDATES = ("/usr/sbin/sshd", "/usr/local/sbin/sshd", "/opt/homebrew/sbin/sshd")
+START_TIMEOUT_S = 10.0
+
+
+def _sshd() -> str | None:
+    found = shutil.which("sshd")
+    candidates = [found] if found else []
+    candidates += [c for c in SSHD_CANDIDATES if os.path.isfile(c)]
+    return candidates[0] if candidates else None
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def _keygen(path: Path) -> None:
+    subprocess.run(  # noqa: S603
+        ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(path)],  # noqa: S607
+        check=True,
+        capture_output=True,
+        timeout=30,
+    )
+
+
+class MeshSshTest(unittest.TestCase):
+    """O nó A recebe (sshd + authorized_keys gerenciado); o nó B chama `ryx node call`."""
+
+    def setUp(self):
+        sshd = _sshd()
+        if not (sshd and shutil.which("ssh") and shutil.which("ssh-keygen")):
+            self.skipTest("ssh, sshd ou ssh-keygen ausente")
+        self.user = getpass.getuser()
+        if not mesh.USER_RE.match(self.user):
+            self.skipTest(f"usuário fora do formato aceito pelo mesh: {self.user!r}")
+        tmp = tempfile.TemporaryDirectory(prefix="ryx-mesh-")
+        self.addCleanup(tmp.cleanup)
+        # O sshd recusa caminhos com link simbólico em alguns sistemas (macOS: /var → /private).
+        self.root = Path(os.path.realpath(tmp.name))
+        self.env_a = {"HOME": str(self.root / "a"), "RYX_HOME": str(self.root / "a" / "ryx")}
+        self.env_b = {"HOME": str(self.root / "b"), "RYX_HOME": str(self.root / "b" / "ryx")}
+        self.paths_a = resolve_paths(self.env_a)
+        self.paths_b = resolve_paths(self.env_b)
+        self.node_a = mesh.create_identity(self.paths_a)
+        self.node_b = mesh.create_identity(self.paths_b)
+        self.command = mesh.forced_command(
+            {"RYX_HOME": self.env_a["RYX_HOME"], "PYTHONPATH": str(REPO / "src")}
+        )
+        self.host_key = self.root / "host_ed25519"
+        _keygen(self.host_key)
+        self.port = _free_port()
+        self._pair_a_accepts_b()
+        self._pair_b_calls_a(self.host_key.with_suffix(".pub").read_text(encoding="utf-8"))
+        self._start_sshd(sshd)
+
+    def _pair_a_accepts_b(self):
+        key = self.node_b.key
+        plan = mesh.plan_pair(self.paths_a, self.node_b.node_id, "b", key.line, key.fingerprint)
+        mesh.apply_pair(self.paths_a, self.paths_a.home, plan, self.command)
+
+    def _pair_b_calls_a(self, host_key: str):
+        key = self.node_a.key
+        endpoint = mesh.make_endpoint("127.0.0.1", self.port, self.user, host_key)
+        plan = mesh.plan_pair(
+            self.paths_b, self.node_a.node_id, "a", key.line, key.fingerprint, endpoint
+        )
+        mesh.apply_pair(self.paths_b, self.paths_b.home, plan, self.command)
+
+    def _start_sshd(self, sshd: str):
+        config = self.root / "sshd_config"
+        authorized = mesh.authorized_keys_path(self.paths_a.home)
+        config.write_text(
+            "\n".join(
+                [
+                    f"Port {self.port}",
+                    "ListenAddress 127.0.0.1",
+                    f"HostKey {self.host_key}",
+                    f"PidFile {self.root / 'sshd.pid'}",
+                    f"AuthorizedKeysFile {authorized}",
+                    "StrictModes no",
+                    "PubkeyAuthentication yes",
+                    "PasswordAuthentication no",
+                    "KbdInteractiveAuthentication no",
+                    "PermitRootLogin prohibit-password",
+                    "LogLevel VERBOSE",
+                    "",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        log = (self.root / "sshd.log").open("wb")
+        self.addCleanup(log.close)
+        proc = subprocess.Popen(  # noqa: S603
+            [sshd, "-D", "-e", "-f", str(config)], stdout=log, stderr=subprocess.STDOUT
+        )
+        self.proc = proc
+        self.addCleanup(self._stop, proc)
+        deadline = time.monotonic() + START_TIMEOUT_S
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                break
+            try:
+                with socket.create_connection(("127.0.0.1", self.port), timeout=0.5):
+                    return
+            except OSError:
+                time.sleep(0.05)
+        log.flush()
+        detail = (self.root / "sshd.log").read_text(encoding="utf-8", errors="replace")
+        self.skipTest(f"sshd de teste não subiu: {detail.strip()[-300:]}")
+
+    @staticmethod
+    def _stop(proc: subprocess.Popen) -> None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
+
+    def _raw(self, payload: str, remote: str = "ryx-rpc") -> subprocess.CompletedProcess[str]:
+        """ssh direto com a chave do B, para mandar o que um par hostil mandaria."""
+        endpoint = mesh.load_peers(self.paths_b)[self.node_a.node_id]["endpoint"]
+        argv = mesh.ssh_argv(self.paths_b, endpoint)[:-1] + [remote]
+        return subprocess.run(  # noqa: S603
+            argv, input=payload, capture_output=True, text=True, timeout=30, check=False
+        )
+
+    def _message(self, kind: str = "ping") -> str:
+        return json.dumps(mesh.new_message(kind))
+
+    def _sshd_log(self) -> str:
+        return (self.root / "sshd.log").read_text(encoding="utf-8", errors="replace")
+
+    def test_ping_e_status_pelo_ssh(self):
+        reply = mesh.call(self.paths_b, self.node_a.node_id, "ping")
+        self.assertTrue(reply["ok"], (reply, self._sshd_log()))
+        self.assertEqual(reply["result"], {"pong": True})
+        status = mesh.call(self.paths_b, self.node_a.node_id, "status")
+        self.assertEqual(status["result"]["node_id"], self.node_a.node_id)
+
+    def test_comando_pedido_pelo_par_e_ignorado(self):
+        # M4: o par pede um shell; o sshd roda o comando forçado, que lê JSON e recusa.
+        done = self._raw("", remote="id; echo invadido")
+        reply = json.loads(done.stdout)
+        self.assertFalse(reply["ok"])
+        self.assertIn("JSON", reply["error"])
+        self.assertNotIn("uid=", done.stdout)
+        self.assertNotIn("invadido", done.stdout)
+
+    def test_replay_pelo_ssh_e_recusado(self):
+        # M3: a mesma mensagem duas vezes; a segunda volta como replay.
+        message = self._message("status")
+        first = json.loads(self._raw(message).stdout)
+        second = json.loads(self._raw(message).stdout)
+        self.assertTrue(first["ok"])
+        self.assertFalse(second["ok"])
+        self.assertIn("replay", second["error"])
+
+    def test_tipo_fora_da_lista_e_recusado(self):
+        # M5: esquema fechado; "exec" não existe.
+        payload = json.loads(self._message())
+        payload["type"] = "exec"
+        reply = json.loads(self._raw(json.dumps(payload)).stdout)
+        self.assertFalse(reply["ok"])
+        self.assertIn("não permitido", reply["error"])
+
+    def test_revogado_nao_entra_nem_com_a_linha_de_volta(self):
+        # M2: revogar tira a linha (o ssh nem autentica)...
+        mesh.revoke(self.paths_a, self.paths_a.home, self.node_b.node_id, self.command)
+        with self.assertRaisesRegex(mesh.MeshError, "sem resposta válida"):
+            mesh.call(self.paths_b, self.node_a.node_id, "ping")
+        # ...e, se alguém devolver a linha à mão, o RPC ainda recusa o par revogado.
+        line = mesh.authorized_line(self.node_b.node_id, self.node_b.key, self.command)
+        mesh.save_text_private(mesh.authorized_keys_path(self.paths_a.home), line + "\n")
+        reply = json.loads(self._raw(self._message()).stdout)
+        self.assertFalse(reply["ok"])
+        self.assertEqual(reply["error"], "par não autorizado")
+
+    def test_tarefa_remota_pelo_ssh(self):
+        # Sem liberação o par recusa; liberado, roda e devolve o hash do arquivo do nó A.
+        content = b"[core]\n"
+        self.paths_a.config_dir.mkdir(parents=True, exist_ok=True)
+        (self.paths_a.config_dir / "config.toml").write_bytes(content)
+        peer, args = self.node_a.node_id, {"path": "config.toml"}
+        refused, _ = mesh_tasks.deliver(
+            self.paths_b, mesh_tasks.enqueue(self.paths_b, peer, "checksum", args)
+        )
+        self.assertEqual(refused["state"], "FAILED", (refused, self._sshd_log()))
+        self.assertIn("não liberada", refused["error"])
+        mesh_tasks.grant(self.paths_a, self.node_b.node_id, "checksum")
+        key = mesh_tasks.enqueue(self.paths_b, peer, "checksum", args)
+        done, _ = mesh_tasks.deliver(self.paths_b, key)
+        self.assertEqual(done["state"], "SUCCEEDED", done)
+        self.assertEqual(done["result"]["sha256"], hashlib.sha256(content).hexdigest())
+        # A mesma chave de novo (resposta perdida): devolve o registro, sem segunda tarefa.
+        body = {"key": key, "kind": "checksum", "args": args}
+        again = mesh.call(self.paths_b, peer, "submit", body=body)
+        self.assertEqual(again["result"]["result"], done["result"])
+        self.assertEqual(len(open_queue(self.paths_a).list_tasks()), 1)
+        found = mesh.call(self.paths_b, peer, "capabilities")
+        self.assertEqual(found["result"]["task_kinds"], ["checksum"])
+
+    def test_sshd_fora_do_ar_guarda_o_pedido_e_entrega_depois(self):
+        self.paths_a.config_dir.mkdir(parents=True, exist_ok=True)
+        (self.paths_a.config_dir / "config.toml").write_text("[core]\n", encoding="utf-8")
+        mesh_tasks.grant(self.paths_a, self.node_b.node_id, "checksum")
+        peer = self.node_a.node_id
+        self._stop(self.proc)
+        key = mesh_tasks.enqueue(self.paths_b, peer, "checksum", {"path": "config.toml"})
+        item, answered = mesh_tasks.deliver(self.paths_b, key)
+        self.assertEqual((item["state"], answered), ("PENDING", False))
+        self.assertEqual(mesh_tasks.presence(self.paths_b, peer)[0], "OFFLINE")
+        self._start_sshd(_sshd())
+        done = mesh_tasks.sync(self.paths_b)
+        self.assertEqual([i["state"] for i in done], ["SUCCEEDED"], (done, self._sshd_log()))
+        self.assertEqual(mesh_tasks.presence(self.paths_b, peer)[0], "ONLINE")
+
+    def test_chave_de_host_diferente_nao_conecta(self):
+        # Sem confiar na primeira conexão: host key diferente da fixada no pareamento falha.
+        other = self.root / "outra_host"
+        _keygen(other)
+        files = mesh.mesh_files(self.paths_b)
+        other_key = mesh.parse_public_key(other.with_suffix(".pub").read_text(encoding="utf-8"))
+        mesh.save_text_private(files.known_hosts, f"[127.0.0.1]:{self.port} {other_key.line}\n")
+        with self.assertRaisesRegex(mesh.MeshError, "sem resposta válida"):
+            mesh.call(self.paths_b, self.node_a.node_id, "ping")
+
+
+if __name__ == "__main__":
+    unittest.main()
