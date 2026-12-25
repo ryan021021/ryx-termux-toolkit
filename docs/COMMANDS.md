@@ -150,17 +150,22 @@ de 50% ou na tomada), `worker` ou `dedicated`. Os limites estão na ADR-0008 e a
 variável de chave existe no ambiente (`sim`/`não`). **Nunca imprime o valor da chave.**
 
 `ryx ai status` — estado de cada adaptador (ADR-0009), medido na hora: `HEALTHY`, `DEGRADED` (modelo carregando),
-`UNAVAILABLE`, `AUTHENTICATION_REQUIRED`, `CONFIGURATION_REQUIRED` ou `FAILED`.
+`AUTHENTICATED` (conta conectada, uso não provado), `DISABLED`, `UNAVAILABLE`, `AUTHENTICATION_REQUIRED`,
+`CONFIGURATION_REQUIRED` ou `FAILED`. Não gasta nada.
 
-`ryx ai ask "pergunta" [--adapter llama] [--max-tokens N] [--yes]` — pergunta ao modelo do `llama-server` que você
-ligou neste aparelho. `--yes` é exigido em celular de perfil pessoal, ou quando não dá para saber se é móvel.
+`ryx ai ask "pergunta" [--adapter llama|claude] [--max-tokens N] [--yes] [--share]` — pergunta ao modelo do
+`llama-server` que você ligou neste aparelho, ou ao Claude Code. `--yes` é exigido em celular de perfil pessoal, ou quando não dá para saber se é móvel.
 
-`ryx ai propose "pedido" [--adapter rules|llama] [--yes]` — sugere uma tarefa e mostra o comando; **não executa nada**.
+`ryx ai propose "pedido" [--adapter rules|llama|claude] [--yes] [--share]` — sugere uma tarefa e mostra o comando; **não executa nada**.
 O `rules`, que é o padrão, entende só `TIPO ARQUIVO`, por exemplo `"checksum config.toml"`.
 
 Para usar o modelo local, instale o llama.cpp, ligue com `llama-server -m MODELO.gguf --host 127.0.0.1 --port 8080` e
 ponha na config `[ai]` `adapter = "llama"` e `llama_url = "http://127.0.0.1:8080"`. Se o servidor usar `--api-key`,
-exporte a chave em `RYX_LLAMA_API_KEY`. O ryx não baixa modelo e não fala com nada fora do aparelho.
+exporte a chave em `RYX_LLAMA_API_KEY`. O ryx não baixa modelo.
+
+O adaptador `claude` **manda o pedido para fora do aparelho e gasta a sua conta**. Vem desligado. Para ligar, instale e
+conecte o Claude Code e ponha na config `[ai]` `claude_max_usd = 0.05`, que é o teto por pergunta pela estimativa do
+Claude Code. Cada pedido ainda exige `--share`. Ele responde só texto: não lê arquivos nem roda comandos.
 
 ## Configuração
 
