@@ -39,6 +39,30 @@ class ConfigTest(unittest.TestCase):
     def test_arquivo_inexistente_e_ignorado(self):
         self.assertEqual(load_config([self.root / "nada.toml"]).values, BUILTIN_DEFAULTS)
 
+    def test_llama_so_no_proprio_aparelho(self):
+        good = ("", "http://127.0.0.1:8080", "http://127.0.0.1:1/", "http://[::1]:65535")
+        bad = (
+            "http://localhost:8080",
+            "https://127.0.0.1:8080",
+            "http://127.0.0.1",
+            "http://127.0.0.1:0",
+            "http://127.0.0.1:65536",
+            "http://127.0.0.1:80@exemplo.com",
+            "http://127.0.0.1:80/x",
+            "http://127.0.0.1:80\n",
+            "http://192.168.0.2:8080",
+            "http://exemplo.com:80",
+        )
+        for url in good:
+            self.assertEqual(validate({"ai": {"llama_url": url}}), [], url)
+        for url in bad:
+            self.assertEqual(len(validate({"ai": {"llama_url": url}})), 1, url)
+
+    def test_adaptador_e_tempo_da_ia(self):
+        self.assertEqual(validate({"ai": {"adapter": "llama", "timeout_seconds": 600}}), [])
+        errors = validate({"ai": {"adapter": "nuvem", "timeout_seconds": 0}})
+        self.assertEqual(len(errors), 2)
+
     def test_secao_e_chave_desconhecidas_sao_recusadas(self):
         with self.assertRaisesRegex(ConfigError, r"chave desconhecida: server\.porta"):
             self.load("[server]\nporta = 1\n")

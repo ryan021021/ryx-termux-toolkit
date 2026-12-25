@@ -54,9 +54,9 @@ do celular pessoal.
 
 | # | Ameaça | Controle exigido | Teste |
 |---|---|---|---|
-| A1 | Saída de modelo vira comando | agente só propõe ação tipada; política decide | — |
-| A2 | Fallback silencioso para provedor pago | orçamento padrão €0,00; troca de provedor só com config explícita | — |
-| A3 | Prompt de repositório baixado manda o agente agir | conteúdo externo marcado como não confiável | — |
+| A1 | Saída de modelo vira comando | `ryx ai propose` só aceita tipo da lista e caminho da pasta de config, mostra o comando e não executa (ADR-0009) | `tests/unit/test_providers.py` (`AcaoTest`, `CliTest`) |
+| A2 | Fallback silencioso para provedor pago | não existe adaptador pago; falha não troca de adaptador; endereço só de loopback, sem proxy nem redirecionamento (ADR-0009) | `tests/unit/test_providers.py` (`LlamaTest`, `CliTest`), `test_config.py` |
+| A3 | Prompt de repositório baixado manda o agente agir | parcial: nenhum comando manda arquivo ou repositório ao modelo, e a saída cai no controle da A1; marcar conteúdo externo é exigido antes do primeiro que mandar | — |
 
 ## Fora do escopo
 

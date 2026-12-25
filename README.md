@@ -45,6 +45,7 @@ ryx backup create --apply       # backup da config e do estado
 ryx backup verify <arquivo>     # confere manifesto e SHA-256
 ryx automation list             # rotinas fechadas: doctor, backup-config, prune-backups
 ryx ai check                    # quais CLIs de IA existem e se há chave (nunca mostra a chave)
+ryx ai status                   # adaptadores de IA e o estado de cada um
 ```
 
 Referência completa: [docs/COMMANDS.md](docs/COMMANDS.md).

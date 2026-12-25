@@ -6,6 +6,7 @@ Chave inválida é erro.
 from __future__ import annotations
 
 import copy
+import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,9 +20,16 @@ BUILTIN_DEFAULTS: dict[str, dict[str, Any]] = {
     "shell": {"theme": "default", "rc_files": ["~/.bashrc"]},
     "packages": {"recommended": ["git", "openssh", "curl", "python", "jq", "nano"]},
     "server": {"ssh_port": 8022, "services": ["sshd"]},
-    "ai": {"providers": ["claude", "gemini", "codex"]},
+    "ai": {
+        "providers": ["claude", "gemini", "codex"],
+        "adapter": "rules",
+        "llama_url": "",
+        "timeout_seconds": 120,
+    },
     "worker": {"profile": "personal"},
 }
+AI_ADAPTERS = ("rules", "llama")
+LOCAL_URL_RE = re.compile(r"^http://(127\.0\.0\.1|\[::1\]):([1-9][0-9]{0,4})/?")
 LOG_LEVELS = ("debug", "info", "warning", "error")
 LOG_LEVELS_TEXT = ", ".join(LOG_LEVELS)
 
@@ -36,6 +44,12 @@ class Config:
 
     def get(self, section: str, key: str) -> Any:
         return self.values[section][key]
+
+
+def is_local_url(url: str) -> bool:
+    """Só loopback por IP: nome passa pelo resolvedor e pode apontar para fora."""
+    match = LOCAL_URL_RE.fullmatch(url)
+    return match is not None and int(match.group(2)) <= 65535
 
 
 def _check_value(section: str, key: str, value: Any, example: Any) -> str | None:
@@ -54,6 +68,12 @@ def _check_value(section: str, key: str, value: Any, example: Any) -> str | None
         return f"{where}: use de 1 a 1000"
     if where == "server.ssh_port" and not 1 <= value <= 65535:
         return f"{where}: porta de 1 a 65535"
+    if where == "ai.adapter" and value not in AI_ADAPTERS:
+        return f"{where}: use um de {', '.join(AI_ADAPTERS)}"
+    if where == "ai.llama_url" and value and not is_local_url(value):
+        return f"{where}: só o próprio aparelho, no formato http://127.0.0.1:PORTA"
+    if where == "ai.timeout_seconds" and not 1 <= value <= 600:
+        return f"{where}: use de 1 a 600"
     if where == "worker.profile" and value not in PROFILES:
         return f"{where}: use um de {', '.join(sorted(PROFILES))}"
     return None

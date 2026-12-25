@@ -90,3 +90,15 @@ entre dois aparelhos (MESH1, BLOCKED).
 
 Fora da F3 por enquanto: custo de transferência, prazo por tarefa, tipo de rede, reuso de modelo, orçamento e
 confiabilidade recente. Nenhum tipo de tarefa pesado existe; a recusa é provada com um tipo de teste.
+
+## Atualização em 25/12/2026 (F4, parcial)
+
+A F4 **não está concluída**: falta a integração com um agente externo. Decisões na ADR-0009, ainda PROPOSTA.
+
+| Item da F4 | Estado | Evidência |
+|---|---|---|
+| Executor determinístico | feito (`rules`) | `test_providers.py::ContratoTest` |
+| Inferência local | feito no Linux (`llama`); modelo real e Termux NOT VERIFIED | `LlamaTest`; `tests/integration/test_llama_server.py`, opcional e NOT RUN no CI |
+| Uma integração de agente verificada | BLOCKED: o teste real gasta a assinatura ou os créditos do mantenedor e pede autorização | — |
+| Indisponível reportado como indisponível | feito | `LlamaTest::test_estado`; `test_servidor_desligado_ou_que_nao_fala_http` |
+| §19: credencial ausente, limite de uso, vazamento para fora, troca automática | feito para os dois adaptadores | `test_falhas_viram_codigo_estavel`; `test_endereco_de_fora_nunca_abre_conexao`; `test_falha_nao_troca_de_adaptador` |

@@ -5,6 +5,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 ## [Unreleased]
 
 ### Adicionado
+- Adaptadores de IA (ADR-0009, v2.1 fase 4, parcial): `ryx ai status`, `ask` e `propose`, com `rules` (sem modelo, o
+  padrão) e `llama` (o `llama-server` que você liga no próprio aparelho). Sem adaptador pago, sem troca automática e sem
+  executar o que o modelo sugere. Config nova em `[ai]`: `adapter`, `llama_url` e `timeout_seconds`.
 - Agendador (ADR-0008, v2.1 fase 3, no Linux): `ryx scheduler facts`, `explain` e `run` eliminam os nós que não podem
   (permissão, rede, perfil, memória, disco, bateria, temperatura, fila), ordenam os outros e dizem o motivo. O conteúdo só
   sai do nó com `--share`. Quem recebe a tarefa confere de novo com as próprias medidas. Perfil em `[worker] profile`,
