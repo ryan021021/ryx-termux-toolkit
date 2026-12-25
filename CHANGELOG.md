@@ -5,6 +5,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 ## [Unreleased]
 
 ### Adicionado
+- Tarefa remota no mesh: `ryx node grant` e `deny` (o dono libera um tipo de tarefa por par, com o hash do
+  plano da ADR-0002), `submit`, `sync` e `outbox` (fila de saída com chave de repetição, limite e prazo de
+  24 h), `check` (ping sob demanda) e presença `ONLINE`/`OFFLINE`/`UNKNOWN` em `ryx node list`. RPC novo:
+  `capabilities` e `submit`. Só `checksum`, que é leitura; nada roda sem liberação.
+- `ryx doctor` confere a config do `sshd` quando há par autorizado no mesh (M8).
 - Mesh v1 pelo OpenSSH (ADR-0004, agora ACEITA para o Linux): `ryx node init`, `identity`, `pair`,
   `revoke`, `list`, `call` e `rpc`. Chave ed25519 própria do nó; pareamento só com a impressão digital
   conferida; uma linha `restrict,command="… node rpc --peer ID"` por par num bloco gerenciado do

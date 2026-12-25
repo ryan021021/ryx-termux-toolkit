@@ -12,7 +12,7 @@ Todos os módulos estão em estágio **experimental** na `0.1.0`. `config/module
 | `automation` | rotinas fechadas (`doctor`, `backup-config`, `prune-backups`) e linhas de cron sugeridas | só com `--apply` | não existe agendador próprio; o `crontab` apenas imprime |
 | `ai` | detecta CLIs de IA e se há variável de chave | não | nunca mostra a chave; só olha `claude`, `gemini` e `codex` por padrão |
 | `tasks` | fila persistente de tarefas limitadas (`checksum`), com recuperação após reinício | só com `--apply`; `tasks.json` em `state/` | uma tarefa embutida; execução síncrona, sem agendador; um escritor por vez (lock `tasks.lock`) |
-| `node` | mesh v1 pelo OpenSSH: identidade ed25519, pareamento por impressão digital, revogação e RPC tipado | só com `--apply`; `pair` também com `--yes` (mexe no `~/.ssh/authorized_keys`) | só `ping` e `status`; testado com dois nós na mesma máquina, não em aparelho |
+| `node` | mesh v1 pelo OpenSSH: identidade ed25519, pareamento por impressão digital, revogação, RPC tipado, tarefa remota e fila de saída | só com `--apply`; `pair` (mexe no `~/.ssh/authorized_keys`) e `grant` também com `--yes` | tarefa remota só `checksum`, liberada por par; reenvio só com `ryx node sync`; testado com dois nós na mesma máquina, não em aparelho |
 
 ## Como o módulo é escolhido
 

@@ -34,13 +34,16 @@ mostrar e confirmar a impressão digital nos dois aparelhos; autorização = lin
 
 ## Implementação (mesh v1)
 
-`src/ryx/mesh.py` e o módulo `node` (`ryx node init|identity|pair|revoke|list|call|rpc`). O que a v1 faz e
+`src/ryx/mesh.py`, `src/ryx/mesh_tasks.py` e o módulo `node`. O que a v1 faz e
 não faz:
 
-- RPC só com `ping` e `status`; ainda não há tarefa remota, então a ligação com a ADR-0002 (política por
-  mensagem) fica para quando houver mensagem com efeito.
+- RPC com `ping`, `status`, `capabilities` e `submit`. `submit` passa pela ADR-0002: o dono do nó libera um
+  tipo de tarefa para um par (`ryx node grant`), a liberação guarda o hash do plano e `decide_plan` a confere a
+  cada pedido. Só tarefa de leitura; a primeira com efeito exige antes o controle M6 completo.
+- A entrega é pelo menos uma vez, com chave de repetição. Não há processo em segundo plano: o heartbeat é o
+  `ryx node check` e o reenvio é o `ryx node sync`, chamados pelo usuário.
 - O comando forçado grava caminhos absolutos do Python e, se definidos, de `RYX_HOME` e `PYTHONPATH`;
   mudou de lugar, pareie de novo.
-- A checagem do sshd (senha, escuta e chaves; M8, achado F7) existe em `ryx server status` (T106), não no
-  `ryx doctor`, e só avisa: o pareamento não é bloqueado por um sshd mal configurado. Falta rodá-la no
+- A checagem do sshd (senha, escuta e chaves; M8, achado F7) existe em `ryx server status` (T106) e, com par
+  autorizado, em `ryx doctor`. Só avisa: o pareamento não é bloqueado por um sshd mal configurado. Falta rodá-la no
   aparelho (A15-9).
