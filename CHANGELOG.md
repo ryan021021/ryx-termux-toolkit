@@ -42,6 +42,10 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 - `docs/COMPATIBILITY.md`: matriz de compatibilidade com PASS, FAIL, BLOCKED, NOT RUN e NOT VERIFIED.
 
 ### Corrigido
+- Restauração de backup (T7 e T8 do modelo de ameaças): o arquivo é aberto uma vez só e cada conteúdo é conferido de novo
+  ao gravar; pasta do destino trocada por link no meio não é seguida; arquivo que aparece durante a restauração não é
+  apagado sem `--overwrite`; falta de espaço é recusada antes de gravar. A leitura tem tetos de memória, e um backup
+  passa a ter no máximo 50 mil arquivos e 16 MiB de manifesto; acima disso, a criação falha com o motivo.
 - Testes do `doctor` alinhados ao contrato do T111 (campos aditivos; estado do nó medido também no texto).
 - `uninstall.sh --purge` apaga só `templates/` e `config/` da pasta de dados; `backups/` fica.
 - `bootstrap.sh` exige `RYX_COMMIT` (ou `RYX_INSECURE=1`); limpa a pasta temporária e sai com 130 em Ctrl-C.

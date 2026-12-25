@@ -3,12 +3,15 @@
 import hashlib
 import io
 import json
+import os
 import tarfile
 import tempfile
+import tracemalloc
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from ryx import backup
 from ryx.backup import BackupError, restore_backup, verify_backup
 
 
@@ -261,13 +264,190 @@ class HostileBackupTest(unittest.TestCase):
 
     def test_sidecar_com_erro_de_leitura_oserror_vira_problema(self):
         archive = forge(self.root, [entry("home/a")], {"files/0": b"conteudo"})
-        with mock.patch.object(Path, "read_text", side_effect=OSError("permissão negada")):
+        real_open = Path.open
+
+        def denied(path, *args, **kwargs):
+            if path.name.endswith(".sha256"):
+                raise OSError("permissão negada")
+            return real_open(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "open", denied):
             problems = verify_backup(archive)
             self.assertTrue(
                 any("arquivo .sha256 ilegível: permissão negada" in p for p in problems), problems
             )
             with self.assertRaises(BackupError):
                 restore_backup(archive, self.dest)
+
+
+class CorridaTest(unittest.TestCase):
+    """T7: alguém mexe no backup ou no destino entre a conferência e a gravação."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(os.path.realpath(tmp.name))
+        self.dest = self.root / "dest"
+        self.outside = self.root / "fora"
+        self.outside.mkdir()
+        (self.root / "b").mkdir()
+        entries = [entry("home/a.txt", b"bom")]
+        self.archive = forge(self.root, entries, {"files/0": b"bom"})
+        hostile = [entry("home/a.txt", b"mau")]
+        self.other = forge(self.root / "b", hostile, {"files/0": b"mau"})
+
+    def after(self, name, action):
+        """Roda `action` logo depois da função `name` do módulo de backup."""
+        real = getattr(backup, name)
+
+        def wrapper(*args, **kwargs):
+            result = real(*args, **kwargs)
+            action()
+            return result
+
+        return mock.patch.object(backup, name, wrapper)
+
+    def before(self, name, action):
+        real = getattr(backup, name)
+
+        def wrapper(*args, **kwargs):
+            action()
+            return real(*args, **kwargs)
+
+        return mock.patch.object(backup, name, wrapper)
+
+    def leftovers(self):
+        return list(self.root.rglob(".restore-*"))
+
+    @unittest.skipIf(os.name == "nt", "no Windows não dá para trocar um arquivo aberto")
+    def test_backup_trocado_depois_da_conferencia_nao_e_lido(self):
+        with self.after("_verify_open", lambda: os.replace(self.other, self.archive)):
+            restore_backup(self.archive, self.dest)
+        self.assertEqual((self.dest / "home" / "a.txt").read_bytes(), b"bom")
+
+    def test_backup_reescrito_no_lugar_e_recusado(self):
+        def rewrite():
+            self.archive.write_bytes(self.other.read_bytes())
+
+        with self.after("_verify_open", rewrite):
+            with self.assertRaisesRegex(BackupError, "mudou durante a restauração"):
+                restore_backup(self.archive, self.dest)
+        self.assertFalse((self.dest / "home" / "a.txt").exists())
+        self.assertEqual(self.leftovers(), [])
+
+    @unittest.skipUnless(backup.FOLLOWS_NO_LINK, "o sistema não tem dir_fd")
+    def test_pasta_trocada_por_link_nao_e_seguida(self):
+        def swap():
+            (self.dest / "home").symlink_to(self.outside)
+
+        with self.before("_open_folder", swap):
+            with self.assertRaisesRegex(BackupError, "não consegui entrar em 'home'"):
+                restore_backup(self.archive, self.dest)
+        self.assertEqual(list(self.outside.iterdir()), [])
+
+    def test_arquivo_que_apareceu_no_meio_nao_e_apagado(self):
+        target = self.dest / "home" / "a.txt"
+
+        def appear():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"do usuario")
+
+        for no_link in {False, backup.FOLLOWS_NO_LINK}:
+            with (
+                self.subTest(no_link=no_link),
+                mock.patch.object(backup, "FOLLOWS_NO_LINK", no_link),
+            ):
+                target.unlink(missing_ok=True)
+                with self.before("_restore_one", appear):
+                    with self.assertRaisesRegex(BackupError, "apareceu durante"):
+                        restore_backup(self.archive, self.dest)
+                self.assertEqual(target.read_bytes(), b"do usuario")
+                self.assertEqual(self.leftovers(), [])
+
+    def test_sem_dir_fd_restaura_igual(self):
+        with mock.patch.object(backup, "FOLLOWS_NO_LINK", False):
+            restore_backup(self.archive, self.dest)
+        self.assertEqual((self.dest / "home" / "a.txt").read_bytes(), b"bom")
+
+    def test_link_que_ja_apontava_para_dentro_do_destino_continua_valendo(self):
+        (self.dest / "real").mkdir(parents=True)
+        try:
+            (self.dest / "home").symlink_to(self.dest / "real")
+        except (OSError, NotImplementedError):
+            self.skipTest("sem link simbólico")
+        restore_backup(self.archive, self.dest)
+        self.assertEqual((self.dest / "real" / "a.txt").read_bytes(), b"bom")
+
+    def test_falha_ao_mover_nao_deixa_nome_reservado(self):
+        with mock.patch("os.replace", side_effect=OSError("disco cheio")):
+            with self.assertRaises(OSError):
+                restore_backup(self.archive, self.dest)
+        self.assertEqual([p for p in self.dest.rglob("*") if p.is_file()], [])
+
+
+class TamanhoTest(unittest.TestCase):
+    """T8: arquivo pequeno em disco que pede memória ou disco sem limite."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.dest = self.root / "dest"
+
+    def assert_refused(self, archive, text):
+        problems = verify_backup(archive)
+        self.assertTrue(any(text in p for p in problems), problems)
+        with self.assertRaisesRegex(BackupError, text):
+            restore_backup(archive, self.dest)
+        self.assertFalse(self.dest.exists())
+
+    def test_manifesto_gigante(self):
+        raw = b" " * (backup.MAX_MANIFEST_BYTES + 1)
+        archive = forge(self.root, [], {}, raw_manifest=raw)
+        self.assertLess(archive.stat().st_size, 100_000)
+        self.assert_refused(archive, "manifesto grande demais")
+
+    def test_cabecalho_estendido_gigante(self):
+        info = tarfile.TarInfo("files/1")
+        info.pax_headers = {"comment": "a" * (backup.MAX_RUN_BYTES + 1)}
+        archive = forge(self.root, [], {info: b""})
+        self.assertLess(archive.stat().st_size, 100_000)
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        self.assert_refused(archive, "cabeçalho do backup grande demais")
+        self.assertLess(tracemalloc.get_traced_memory()[1], 3 * backup.MAX_RUN_BYTES)
+
+    def test_arquivo_maior_que_o_teto_de_cabecalho_restaura(self):
+        data = b"x" * (backup.MAX_RUN_BYTES + 1)
+        archive = forge(self.root, [entry("home/a", data)], {"files/0": data})
+        restore_backup(archive, self.dest)
+        self.assertEqual((self.dest / "home" / "a").stat().st_size, len(data))
+
+    def test_o_maximo_de_arquivos_vazios_cabe_no_teto(self):
+        self.assertGreater(backup.MAX_RUN_BYTES, (backup.MAX_FILES + 1) * tarfile.BLOCKSIZE)
+        self.assertGreater(backup.MAX_RUN_BYTES, backup.MAX_MANIFEST_BYTES)
+
+    def test_itens_demais(self):
+        members = {f"files/{index}": b"" for index in range(5)}
+        entries = [entry(f"home/{i}", b"", member=f"files/{i}") for i in range(5)]
+        archive = forge(self.root, entries, members)
+        with mock.patch.object(backup, "MAX_FILES", 5):
+            self.assertEqual(verify_backup(archive), [])
+        with mock.patch.object(backup, "MAX_FILES", 4):
+            self.assert_refused(archive, "mais de 4 arquivos")
+
+    def test_sidecar_gigante_le_so_o_comeco(self):
+        archive = forge(self.root, [entry("home/a")], {"files/0": b"conteudo"})
+        sidecar = archive.with_name(archive.name + ".sha256")
+        sidecar.write_text(" " * backup.MAX_SIDECAR_BYTES + sidecar.read_text())
+        self.assert_refused(archive, "não confere com o .sha256")
+
+    def test_sem_espaco_no_destino_nao_grava_nada(self):
+        archive = forge(self.root, [entry("home/a")], {"files/0": b"conteudo"})
+        with mock.patch.object(backup.shutil, "disk_usage", return_value=mock.Mock(free=7)):
+            with self.assertRaisesRegex(BackupError, "sem espaço"):
+                restore_backup(archive, self.dest)
+        self.assertEqual(list(self.dest.iterdir()), [])
 
 
 if __name__ == "__main__":

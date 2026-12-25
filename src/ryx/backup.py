@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import io
 import json
 import os
 import re
+import secrets
+import shutil
 import tarfile
 import tempfile
 import zlib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path, PurePosixPath
+from typing import IO
 
 from ryx.paths import Paths
 from ryx.permissions import inside, safe_relative
@@ -22,6 +28,23 @@ MANIFEST_VERSION = 1
 MEMBER_RE = re.compile(r"^files/\d+$")
 NAME_RE = re.compile(r"^ryx-(\d{8}-\d{6})(?:-(\d+))?\.tar\.gz$")
 CHUNK = 1024 * 1024
+# Tetos contra backup hostil: sem eles, um .tar.gz pequeno pede memória sem limite ao ser lido.
+MAX_MANIFEST_BYTES = 16 * 1024 * 1024
+MAX_FILES = 50_000
+MAX_RUN_BYTES = 32 * 1024 * 1024  # cabem o manifesto e 50 mil cabeçalhos de 512 bytes seguidos
+MAX_SIDECAR_BYTES = 4096
+READ_ERRORS = (tarfile.TarError, EOFError, zlib.error, gzip.BadGzipFile)
+# Com dir_fd dá para gravar sem seguir link que apareça no meio do caminho. O Windows não tem.
+FOLLOWS_NO_LINK = (
+    hasattr(os, "O_NOFOLLOW")
+    and {
+        os.open,
+        os.mkdir,
+        os.rename,
+        os.unlink,
+    }
+    <= os.supports_dir_fd
+)
 PRIVATE_FILE = 0o600
 PRIVATE_DIR = 0o700
 
@@ -50,12 +73,48 @@ class _HashingReader:
         return chunk
 
 
-def _sha256_file(path: Path) -> str:
+class _BoundedGzip(gzip.GzipFile):
+    """Limita o que se lê sem pular: é assim, seguido, que o tarfile lê cabeçalho estendido.
+
+    Conteúdo de arquivo não conta, porque o tarfile reposiciona antes de cada pedaço. Conta a soma,
+    e não cada leitura, porque versões novas do Python leem o cabeçalho em pedaços de 1 MiB.
+    """
+
+    _run = 0
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        self._run = 0
+        return super().seek(offset, whence)
+
+    def read(self, size: int | None = -1) -> bytes:
+        if size is None or size < 0 or self._run + size > MAX_RUN_BYTES:
+            raise BackupError("cabeçalho do backup grande demais")
+        self._run += size
+        return super().read(size)
+
+
+@contextmanager
+def _open_archive(raw: IO[bytes]) -> Iterator[tarfile.TarFile]:
+    with (
+        _BoundedGzip(fileobj=raw, mode="rb") as unzipped,
+        tarfile.open(fileobj=unzipped, mode="r:") as tar,
+    ):
+        for count, _member in enumerate(tar):
+            if count > MAX_FILES:  # o manifesto é o item a mais
+                raise BackupError(f"backup com mais de {MAX_FILES} arquivos")
+        yield tar
+
+
+def _sha256(handle: IO[bytes]) -> str:
     digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(CHUNK), b""):
-            digest.update(chunk)
+    for chunk in iter(lambda: handle.read(CHUNK), b""):
+        digest.update(chunk)
     return digest.hexdigest()
+
+
+def _sha256_file(path: Path) -> str:
+    with path.open("rb") as handle:
+        return _sha256(handle)
 
 
 def _logical_name(path: Path, home: Path) -> str:
@@ -152,6 +211,8 @@ def _write_archive(fd: int, files: list[Path], home: Path) -> None:
     with os.fdopen(fd, "wb") as raw, tarfile.open(fileobj=raw, mode="w:gz") as tar:
         entries = [_add_file(tar, file, f"files/{index}", home) for index, file in enumerate(files)]
         manifest = json.dumps({"version": MANIFEST_VERSION, "files": entries}, indent=2).encode()
+        if len(manifest) > MAX_MANIFEST_BYTES:
+            raise BackupError("arquivos demais para um backup só: o manifesto passou do limite")
         info = tarfile.TarInfo(MANIFEST)
         info.size = len(manifest)
         tar.addfile(info, io.BytesIO(manifest))
@@ -161,6 +222,8 @@ def create_backup(paths: Paths, sources: list[Path], now: datetime | None = None
     files, skipped = _collect(sources)
     if not files:
         raise BackupError("nada para salvar: nenhuma das origens tem arquivo")
+    if len(files) > MAX_FILES:
+        raise BackupError(f"{len(files)} arquivos: o máximo por backup é {MAX_FILES}")
     _private_dir(paths.backup_dir)
     stamp = (now or datetime.now()).strftime("%Y%m%d-%H%M%S")
     fd, tmp = tempfile.mkstemp(dir=paths.backup_dir, prefix=".backup-", suffix=".tmp")
@@ -186,8 +249,10 @@ def create_backup(paths: Paths, sources: list[Path], now: datetime | None = None
 
 def _read_manifest(tar: tarfile.TarFile) -> list[dict]:
     try:
+        if tar.getmember(MANIFEST).size > MAX_MANIFEST_BYTES:
+            raise BackupError("manifesto grande demais")
         raw = tar.extractfile(MANIFEST)
-        data = json.loads(raw.read()) if raw else None
+        data = json.loads(raw.read(MAX_MANIFEST_BYTES)) if raw else None
     except (KeyError, ValueError, RecursionError) as exc:
         raise BackupError("manifesto ausente ou ilegível") from exc
     if not isinstance(data, dict) or data.get("version") != MANIFEST_VERSION:
@@ -205,51 +270,51 @@ def _member_hash(tar: tarfile.TarFile, member: str) -> str | None:
         handle = tar.extractfile(member)
     except KeyError:
         return None
-    if handle is None:
-        return None
-    digest = hashlib.sha256()
-    for chunk in iter(lambda: handle.read(CHUNK), b""):
-        digest.update(chunk)
-    return digest.hexdigest()
+    return None if handle is None else _sha256(handle)
 
 
-def _check_sidecar(archive: Path) -> list[str]:
+def _check_sidecar(archive: Path, raw: IO[bytes]) -> list[str]:
     sidecar = archive.with_name(archive.name + ".sha256")
     if not sidecar.is_file():
         return ["sem arquivo .sha256 ao lado"]
     try:
-        expected = sidecar.read_text(encoding="utf-8").split()[0:1]
-        actual = _sha256_file(archive)
+        with sidecar.open("rb") as handle:
+            expected = handle.read(MAX_SIDECAR_BYTES).decode("utf-8").split()[0:1]
+        actual = _sha256(raw)
     except (OSError, ValueError) as exc:
         return [f"arquivo .sha256 ilegível: {exc}"]
     return [] if expected == [actual] else ["SHA-256 do arquivo não confere com o .sha256"]
 
 
-def verify_backup(archive: Path) -> list[str]:
-    """Lista de problemas; vazia significa íntegro."""
-    if not archive.is_file():
-        return [f"{archive.name}: arquivo não existe"]
-    problems = _check_sidecar(archive)
+def _verify_open(archive: Path, raw: IO[bytes]) -> tuple[list[str], list[dict]]:
+    """Problemas achados e o manifesto que foi conferido."""
+    problems = _check_sidecar(archive, raw)
+    entries: list[dict] = []
+    raw.seek(0)
     try:
-        with tarfile.open(archive, "r:gz") as tar:
-            for entry in _read_manifest(tar):
+        with _open_archive(raw) as tar:
+            entries = _read_manifest(tar)
+            for entry in entries:
                 member = str(entry.get("member", ""))
                 actual = _member_hash(tar, member)
                 if actual is None:
                     problems.append(f"{member}: ausente ou nome inválido")
                 elif actual != entry.get("sha256"):
                     problems.append(f"{member}: conteúdo difere do manifesto")
-    except (
-        tarfile.TarError,
-        OSError,
-        EOFError,
-        zlib.error,
-        ValueError,
-        RecursionError,
-        BackupError,
-    ) as exc:
+    except (*READ_ERRORS, OSError, ValueError, RecursionError, BackupError) as exc:
         problems.append(f"arquivo ilegível: {exc}")
-    return problems
+    return problems, entries
+
+
+def verify_backup(archive: Path) -> list[str]:
+    """Lista de problemas; vazia significa íntegro."""
+    if not archive.is_file():
+        return [f"{archive.name}: arquivo não existe"]
+    try:
+        with archive.open("rb") as raw:
+            return _verify_open(archive, raw)[0]
+    except OSError as exc:
+        return [f"arquivo ilegível: {exc}"]
 
 
 def _entry_mode(entry: dict) -> int:
@@ -274,10 +339,10 @@ def _check_overlaps(rels: list[PurePosixPath]) -> None:
                 )
 
 
-def _plan_restore(tar: tarfile.TarFile, dest: Path) -> list[tuple[dict, Path]]:
+def _plan_restore(entries: list[dict], dest: Path) -> list[tuple[dict, Path]]:
     plan = []
     rels = []
-    for entry in _read_manifest(tar):
+    for entry in entries:
         try:
             rel = safe_relative(str(entry["rel"]))
         except (KeyError, ValueError) as exc:
@@ -292,36 +357,115 @@ def _plan_restore(tar: tarfile.TarFile, dest: Path) -> list[tuple[dict, Path]]:
     return plan
 
 
-def restore_backup(archive: Path, dest: Path, overwrite: bool = False) -> list[Path]:
-    """Restaura sob `dest`. Nada é gravado se houver problema ou conflito."""
-    problems = verify_backup(archive)
-    if problems:
-        raise BackupError("backup não passou na verificação: " + "; ".join(problems))
-    with tarfile.open(archive, "r:gz") as tar:
-        plan = _plan_restore(tar, dest)
-        conflicts = [str(t) for _, t in plan if t.exists()]
-        if conflicts and not overwrite:
-            raise BackupError("já existe (use --overwrite): " + ", ".join(conflicts))
-        dest.mkdir(parents=True, exist_ok=True)
-        written = []
-        for entry, target in plan:
-            handle = tar.extractfile(entry["member"])
-            if handle is None:
-                raise BackupError(f"{entry['member']}: não é arquivo")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".restore-")
+def _open_folder(root: Path, parts: tuple[str, ...]) -> int:
+    """Desce de `root` criando o que falta, sem seguir link nenhum. Quem chama fecha."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(root, flags)
+    for part in parts:
+        try:
             try:
-                with os.fdopen(fd, "wb") as out:
-                    # O lambda é consumido nesta mesma iteração; o padrão fixa `handle` (B023).
-                    for chunk in iter(lambda h=handle: h.read(CHUNK), b""):
-                        out.write(chunk)
-                os.chmod(tmp, _entry_mode(entry))
-                os.replace(tmp, target)
-            except BaseException:
-                Path(tmp).unlink(missing_ok=True)
-                raise
-            written.append(target)
+                os.mkdir(part, dir_fd=fd)
+            except FileExistsError:
+                pass
+            child = os.open(part, flags, dir_fd=fd)
+        except OSError as exc:
+            raise BackupError(f"não consegui entrar em {part!r} no destino: {exc}") from exc
+        finally:
+            os.close(fd)
+        fd = child
+    return fd
+
+
+def _put_file(
+    folder: str, fd: int | None, name: str, source: IO[bytes], entry: dict, overwrite: bool
+) -> None:
+    """Grava num temporário, confere o hash e só então põe no lugar. Com `fd`, `folder` é ""."""
+    tmp, target = f"{folder}.restore-{secrets.token_hex(8)}", folder + name
+    create = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    out_fd = os.open(tmp, create | getattr(os, "O_BINARY", 0), PRIVATE_FILE, dir_fd=fd)
+    reserved = False
+    try:
+        with os.fdopen(out_fd, "wb") as out:
+            reader = _HashingReader(source)
+            for chunk in iter(lambda: reader.read(CHUNK), b""):
+                out.write(chunk)
+            if reader.digest.hexdigest() != entry.get("sha256"):
+                raise BackupError(f"{entry['member']}: o backup mudou durante a restauração")
+            if fd is not None:
+                os.fchmod(out.fileno(), _entry_mode(entry))
+        if fd is None:
+            os.chmod(tmp, _entry_mode(entry))
+        if not overwrite:
+            # Reserva o nome: arquivo que apareceu depois da conferência não é apagado.
+            try:
+                os.close(os.open(target, create, PRIVATE_FILE, dir_fd=fd))
+            except FileExistsError as exc:
+                raise BackupError(f"apareceu durante a restauração: {name}") from exc
+            reserved = True
+        os.replace(tmp, target, src_dir_fd=fd, dst_dir_fd=fd)
+    except BaseException:
+        os.unlink(tmp, dir_fd=fd)
+        if reserved:
+            os.unlink(target, dir_fd=fd)
+        raise
+
+
+def _restore_one(root: Path, target: Path, source: IO[bytes], entry: dict, overwrite: bool) -> None:
+    # Link que já existia e aponta para dentro do destino continua valendo: resolve antes de descer.
+    parent = target.parent.resolve()
+    if not inside(root, parent):
+        raise BackupError(f"caminho sairia do destino: {entry['rel']}")
+    if not FOLLOWS_NO_LINK:
+        parent.mkdir(parents=True, exist_ok=True)
+        _put_file(str(parent) + os.sep, None, target.name, source, entry, overwrite)
+        return
+    fd = _open_folder(root, parent.relative_to(root).parts)
+    try:
+        _put_file("", fd, target.name, source, entry, overwrite)
+    finally:
+        os.close(fd)
+
+
+def _restore_all(
+    tar: tarfile.TarFile, entries: list[dict], dest: Path, overwrite: bool
+) -> list[Path]:
+    plan = _plan_restore(entries, dest)
+    conflicts = [str(t) for _, t in plan if t.exists()]
+    if conflicts and not overwrite:
+        raise BackupError("já existe (use --overwrite): " + ", ".join(conflicts))
+    dest.mkdir(parents=True, exist_ok=True)
+    root = dest.resolve()
+    total = sum(tar.getmember(entry["member"]).size for entry, _ in plan)
+    if total > shutil.disk_usage(root).free:
+        raise BackupError(f"sem espaço no destino: o backup precisa de {total} bytes")
+    written = []
+    for entry, target in plan:
+        source = tar.extractfile(entry["member"])
+        if source is None:
+            raise BackupError(f"{entry['member']}: não é arquivo")
+        _restore_one(root, target, source, entry, overwrite)
+        written.append(target)
     return written
+
+
+def restore_backup(archive: Path, dest: Path, overwrite: bool = False) -> list[Path]:
+    """Restaura sob `dest`. Nada é gravado se houver problema ou conflito.
+
+    O arquivo é aberto uma vez só e vale o manifesto que foi conferido: trocar ou reescrever o
+    backup depois da conferência não muda o que é gravado.
+    """
+    if not archive.is_file():
+        raise BackupError(f"backup não passou na verificação: {archive.name}: arquivo não existe")
+    with archive.open("rb") as raw:
+        problems, entries = _verify_open(archive, raw)
+        if problems:
+            raise BackupError("backup não passou na verificação: " + "; ".join(problems))
+        raw.seek(0)
+        try:
+            with _open_archive(raw) as tar:
+                return _restore_all(tar, entries, dest, overwrite)
+        except (*READ_ERRORS, KeyError) as exc:
+            raise BackupError(f"o backup mudou durante a restauração: {exc}") from exc
 
 
 def _archive_key(path: Path) -> tuple[str, int]:

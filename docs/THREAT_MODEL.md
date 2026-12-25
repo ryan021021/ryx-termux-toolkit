@@ -33,8 +33,8 @@ do celular pessoal.
 | T4 | Bloco do shell estraga o `.bashrc` ou age num symlink | B2 | bloco gerenciado com backup e remoção byte a byte; **rc que é link é seguido de propósito** (`shell.py:148`, dotfiles): grava no alvo com backup do conteúdo. **Lacuna aberta:** alvo fora do `$HOME` não é recusado | `tests/unit/test_shell.py::test_rc_symlink_grava_no_alvo_e_faz_backup_do_conteudo` (prova que segue o link; não há teste de recusa) |
 | T5 | Simulação que grava (`--apply` ausente e algo muda) | B1 | `decide()` | `tests/integration/test_cli.py` (falta prova por varredura do disco antes/depois) |
 | T6 | `state.json` ou config corrompidos derrubam ou enganam o ryx | B4 | validação de tipos e erro claro | `tests/unit/test_state.py`, `test_config.py` |
-| T7 | Corrida entre conferir e restaurar (TOCTOU) | B2 | — | — (achado aberto, T102) |
-| T8 | Manifesto de backup gigante esgota memória | B2 | — | — (achado aberto, T102) |
+| T7 | Corrida entre conferir e restaurar (TOCTOU) | B2 | backup aberto uma vez só, gravado contra o manifesto já conferido e com o hash refeito; pastas do destino percorridas com `dir_fd` sem seguir link; sem `--overwrite`, arquivo que aparece no meio não é apagado. No Windows não há `dir_fd`: resta uma janela curta para trocar uma pasta por link | `test_hostile_backup.py::CorridaTest` |
+| T8 | Manifesto de backup gigante esgota memória | B2 | tetos: manifesto de 16 MiB, 50 mil arquivos, 32 MiB de cabeçalho seguido, 4 KiB do `.sha256`; restauração confere o espaço livre antes. Sem teto de tempo: um `.tar.gz` que expande muito ainda gasta processador na verificação | `test_hostile_backup.py::TamanhoTest` |
 | T9 | Ferramenta externa trava | B3 | `timeout=` obrigatório (checado por AST) | `tests/security/test_static_scan.py::SubprocessTimeoutTest` (desde 90ba62e); mutante que tira o `timeout` do `run_text` reprova (21/10) |
 
 ## Ameaças do mesh
@@ -65,4 +65,4 @@ serviços do projeto `celular` (só os achados que afetam o ryx entram aqui).
 
 ## Riscos aceitos (com prazo)
 
-Nenhum. T7 e T8 estão abertos e vão para a T102 (QA).
+Nenhum. T7 e T8 foram corrigidos em 25/12/2026, com o que ainda resta escrito na linha de cada um.

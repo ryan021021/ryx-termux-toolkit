@@ -57,6 +57,19 @@ class BackupTest(unittest.TestCase):
         with self.assertRaisesRegex(BackupError, "nada para salvar"):
             create_backup(self.paths, [self.root / "nada"], NOW)
 
+    def test_backup_que_nao_daria_para_restaurar_nem_e_criado(self):
+        for name, limit, text in (
+            ("MAX_FILES", 1, "máximo"),
+            ("MAX_MANIFEST_BYTES", 50, "arquivos demais"),
+        ):
+            with self.subTest(name=name), mock.patch.object(backup_module, name, limit):
+                with self.assertRaisesRegex(BackupError, text):
+                    create_backup(self.paths, [self.home / "dir"], NOW)
+                left = (
+                    list(self.paths.backup_dir.iterdir()) if self.paths.backup_dir.is_dir() else []
+                )
+                self.assertEqual(left, [])
+
     def test_mesmo_segundo_gera_nomes_diferentes(self):
         first = create_backup(self.paths, [self.a], NOW).archive
         second = create_backup(self.paths, [self.a], NOW).archive
