@@ -1,4 +1,7 @@
-"""Configuração: padrão embutido, `default.toml`, depois o arquivo do usuário. Chave inválida é erro."""
+"""Configuração: padrão embutido, `default.toml`, depois o arquivo do usuário.
+
+Chave inválida é erro.
+"""
 
 from __future__ import annotations
 
@@ -74,7 +77,10 @@ def _read_toml(path: Path) -> dict[str, Any]:
     try:
         with path.open("rb") as handle:
             return tomllib.load(handle)
-    except (ValueError, RecursionError) as exc:  # TOMLDecodeError e UnicodeDecodeError são ValueError
+    except (
+        ValueError,
+        RecursionError,
+    ) as exc:  # TOMLDecodeError e UnicodeDecodeError são ValueError
         raise ConfigError(f"{path}: TOML inválido ({exc})") from exc
     except OSError as exc:
         raise ConfigError(f"{path}: não consegui ler ({exc.strerror})") from exc

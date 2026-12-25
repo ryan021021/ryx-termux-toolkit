@@ -12,7 +12,7 @@ from ryx.config import Config
 from ryx.paths import Paths
 from ryx.platform import PlatformInfo
 
-MODULE_NAMES = ["shell", "diagnostics", "packages", "server", "automation", "ai"]
+MODULE_NAMES = ["shell", "diagnostics", "packages", "server", "automation", "ai", "tasks"]
 
 
 @dataclass(frozen=True)

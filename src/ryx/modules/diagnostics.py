@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import shutil
 import sys
 import textwrap
@@ -73,7 +72,9 @@ def run_checks(
             "python",
             OK if ok_py else FAIL,
             f"{py[0]}.{py[1]}",
-            "" if ok_py else f"instale Python {MIN_PYTHON[0]}.{MIN_PYTHON[1]}+ (pkg install python)",
+            ""
+            if ok_py
+            else f"instale Python {MIN_PYTHON[0]}.{MIN_PYTHON[1]}+ (pkg install python)",
         )
     )
     info = ctx.platform
@@ -81,11 +82,18 @@ def run_checks(
         checks.append(Check("ambiente", OK, f"Termux (Android {info.android_release or '?'})"))
     else:
         checks.append(
-            Check("ambiente", WARN, f"{info.system}, fora do Termux", "alguns módulos só rodam no Termux")
+            Check(
+                "ambiente",
+                WARN,
+                f"{info.system}, fora do Termux",
+                "alguns módulos só rodam no Termux",
+            )
         )
     for command, fix in COMMANDS.items():
         found = which(command)
-        checks.append(Check(f"comando {command}", OK if found else WARN, found or "não encontrado", fix))
+        checks.append(
+            Check(f"comando {command}", OK if found else WARN, found or "não encontrado", fix)
+        )
     anchor = _existing_ancestor(ctx.paths.data_dir)
     try:
         free_mb = int(disk_usage(anchor).free // (1024 * 1024))
@@ -93,13 +101,20 @@ def run_checks(
         checks.append(Check("disco", WARN, f"não consegui medir ({exc.strerror})"))
     else:
         status = FAIL if free_mb < DISK_FAIL_MB else WARN if free_mb < DISK_WARN_MB else OK
-        checks.append(Check("disco", status, f"{free_mb} MB livres", "libere espaço (ex.: pkg clean)"))
+        checks.append(
+            Check("disco", status, f"{free_mb} MB livres", "libere espaço (ex.: pkg clean)")
+        )
     mem = read_mem_available_mb(meminfo)
     if mem is None:
         checks.append(Check("memória", WARN, "MemAvailable indisponível neste sistema"))
     else:
         checks.append(
-            Check("memória", WARN if mem < MEM_WARN_MB else OK, f"{mem} MB disponíveis", "feche apps pesados")
+            Check(
+                "memória",
+                WARN if mem < MEM_WARN_MB else OK,
+                f"{mem} MB disponíveis",
+                "feche apps pesados",
+            )
         )
     checks.append(
         Check("config", FAIL, ctx.config_error, "corrija o arquivo indicado")
@@ -166,7 +181,9 @@ def format_narrow(text: str, width: int = 40) -> list[str]:
         if len(paragraph) <= width:
             lines.append(paragraph)
         else:
-            sublines = textwrap.wrap(paragraph, width=width, break_long_words=True, break_on_hyphens=True)
+            sublines = textwrap.wrap(
+                paragraph, width=width, break_long_words=True, break_on_hyphens=True
+            )
             lines.extend(sublines if sublines else [""])
     return lines
 

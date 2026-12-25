@@ -8,7 +8,6 @@ import re
 import tomllib
 import unittest
 
-from ryx import __version__
 from ryx.cli import build_parser
 from ryx.registry import MODULE_NAMES, build_registry
 
@@ -116,9 +115,13 @@ def check_versions_match(versions: dict[str, str]) -> None:
     v_changelog = versions["CHANGELOG.md"]
 
     if v_pyproject != v_init:
-        raise ValueError(f"Versão difere: pyproject.toml ({v_pyproject}) != src/ryx/__init__.py ({v_init})")
+        raise ValueError(
+            f"Versão difere: pyproject.toml ({v_pyproject}) != src/ryx/__init__.py ({v_init})"
+        )
     if v_pyproject != v_changelog:
-        raise ValueError(f"Versão difere: pyproject.toml ({v_pyproject}) != CHANGELOG.md ({v_changelog})")
+        raise ValueError(
+            f"Versão difere: pyproject.toml ({v_pyproject}) != CHANGELOG.md ({v_changelog})"
+        )
 
 
 def check_commands_match(cli_cmds: set[str], doc_cmds: set[str]) -> None:
@@ -186,4 +189,3 @@ class DocsSyncTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

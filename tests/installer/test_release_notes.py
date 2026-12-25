@@ -53,7 +53,11 @@ class CliTest(unittest.TestCase):
     def run_script(self, *argv):
         done = subprocess.run(  # noqa: S603
             [sys.executable, str(SCRIPT), *argv],
-            capture_output=True, text=True, encoding="utf-8", check=False, timeout=30,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            timeout=30,
         )
         return done.returncode, done.stdout, done.stderr
 

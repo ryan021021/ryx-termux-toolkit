@@ -50,7 +50,6 @@ The goal is a maintainable system in which actual capabilities are implemented, 
 - Do not execute arbitrary shell commands produced by an LLM without a policy-controlled execution boundary.
 - Do not silently enable telemetry, external access, public hosting or remote execution.
 - Do not introduce unnecessary frameworks, dependencies or abstractions.
-- Do not stop after producing a plan when authorized implementation work is possible.
 - Do not claim that the system is production-ready without evidence appropriate to that claim.
 
 **Priority order:** safety and data integrity → correctness → working core runtime → secure connectivity → scheduling and execution → real integrations → observability → user interface → optional modules → polish and release.
@@ -61,17 +60,7 @@ When requirements conflict, safety, existing project contracts and verified beha
 
 # 1. AGENT IDENTITY, SESSION AND WORKSPACE VERIFICATION
 
-At the beginning of a new session, establish what can actually be verified.
-
-Report:
-
-- Your declared agent role.
-- Your actual working directory.
-- The verified repository root.
-- The available read/write and execution capabilities.
-- The relevant project instructions discovered.
-- Whether other agents or sessions are accessible through a real supported mechanism.
-- Whether the current conversation/session identifier is available through an authoritative source.
+At the start of a new session, check what you can actually verify: working directory, repository root, available capabilities and applicable instructions. Mention it when it affects the work or the user asks. Report a session identifier, or access to other agents or sessions, only from an authoritative source; otherwise say it is not available.
 
 Never invent a conversation ID or claim to share another session's history without evidence.
 
@@ -236,7 +225,7 @@ Examples include:
 - Service deployment.
 - Log analysis.
 
-Inspect `tools/` before creating a new utility.
+Inspect `scripts/` before creating a new utility.
 
 Prefer deterministic scripts for repeatable operations. Avoid asking an LLM to repeatedly perform tasks that a reliable script can execute consistently.
 
@@ -1997,29 +1986,9 @@ Do not claim success without evidence.
 
 # 29. FIRST EXECUTION DIRECTIVE
 
-When a new implementation session starts, follow this order:
+When a new implementation session starts, know the real state before changing anything: the repository root, the branch and uncommitted changes that must be preserved, which tests pass, and the instructions that apply. Inspect the parts of the repository the task touches; do not assume that the branding subsystem, distributed runtime or dashboard is absent.
 
-**Step 1:** Verify the real repository root and available environment.
-
-**Step 2:** Read this file and all applicable existing project instructions.
-
-**Step 3:** Audit the actual repository, WAT workflows, deterministic tools, tests, branding, dashboard, runtime and integrations.
-
-**Step 4:** Establish the baseline and identify user changes that must be preserved.
-
-**Step 5:** Create a dependency-aware implementation plan with clear file ownership and acceptance criteria.
-
-**Step 6:** Start the highest-value authorized implementation task immediately after the audit. Do not wait for approval for routine, reversible work already authorized by the user.
-
-**Step 7:** Preserve protected workflows and request approval before modifying them.
-
-**Step 8:** Execute tests and inspect the real outputs.
-
-**Step 9:** Continue with the next safe task until the available session budget or an actual blocker requires stopping.
-
-**Step 10:** Produce the required evidence-based report.
-
-The initial priority is to establish a reliable baseline and then implement the highest-value missing capability. Do not assume that the branding subsystem, distributed runtime or dashboard is absent; inspect before deciding.
+Then start the highest-value authorized task. Do not wait for approval for routine, reversible work already authorized by the user; keep the approval gates above for protected workflows and destructive actions. Run the tests and read their real output, continue with the next safe task until an actual blocker requires stopping, and end with the evidence-based report in §28.
 
 ---
 

@@ -1,4 +1,7 @@
-"""install.sh, uninstall.sh, bootstrap.sh e scripts/: processo real com `sh`, tudo numa pasta temporária."""
+"""install.sh, uninstall.sh, bootstrap.sh e scripts/.
+
+Processo real com `sh`, tudo numa pasta temporária.
+"""
 
 import hashlib
 import os
@@ -136,7 +139,9 @@ class InstallTest(ScriptTestCase):
         code, out, _ = self.sh("install.sh", "--no-pip", "--strict")
         self.assertEqual(code, 1)
         self.assertIn("doctor reportou FALHA", out.strip().splitlines()[-1])
-        self.assertTrue((self.data / "config" / "default.toml").is_file(), "instalou antes de reprovar")
+        self.assertTrue(
+            (self.data / "config" / "default.toml").is_file(), "instalou antes de reprovar"
+        )
 
     def test_strict_com_doctor_saudavel_sai_com_0(self):
         code, out, _ = self.sh("install.sh", "--no-pip", "--strict")
@@ -244,11 +249,77 @@ class UninstallTest(ScriptTestCase):
         code, out, _ = self.sh("uninstall.sh", "--dry-run", "--no-pip", "--purge", env=env)
         self.assertEqual(code, 0)
         self.assertIn("[simulação]", out)
-        rm_lines = [line for line in out.splitlines() if line.startswith("[simulação] rm -rf")]
-        self.assertEqual(len(rm_lines), 1, out)
-        targets = rm_lines[0].split()[4:]
-        self.assertEqual([Path(t).name for t in targets], ["templates", "config"], rm_lines[0])
+        self.assertRegex(out, r"\[simulação\] apagados \d+ arquivo\(s\) de templates/ e config/")
         self.assertEqual(tree_hashes(self.home), before)
+
+    def test_install_grava_manifesto_que_bate_com_os_arquivos_copiados(self):
+        self.sh("install.sh", "--no-pip", "--skip-doctor")
+        lines = (self.data / ".ryx-manifest").read_text(encoding="utf-8").splitlines()
+        entries = [line.split("  ", 1) for line in lines if not line.startswith("#")]
+        copied = sorted(
+            p.relative_to(self.data).as_posix()
+            for p in self.data.rglob("*")
+            if p.is_file() and p.name != ".ryx-manifest"
+        )
+        self.assertEqual(sorted(rel for _, rel in entries), copied)
+        for digest, rel in entries:
+            self.assertEqual(digest, hashlib.sha256((self.data / rel).read_bytes()).hexdigest())
+
+    def test_dry_run_do_install_nao_grava_manifesto(self):
+        code, out, _ = self.sh("install.sh", "--dry-run", "--no-pip")
+        self.assertEqual(code, 0)
+        self.assertIn("[simulação] gravar o manifesto", out)
+        self.assertFalse((self.data / ".ryx-manifest").exists())
+
+    def test_purge_mantem_arquivo_mudado_depois_da_instalacao(self):
+        self.installed()
+        mudado = self.data / "templates" / "themes" / "minimal.bash"
+        mudado.write_text(mudado.read_text() + "# meu ajuste\n")
+        code, out, _ = self.sh("uninstall.sh", "--no-pip", "--purge", "--yes")
+        self.assertEqual(code, 0, out)
+        self.assertIn("mantido (mudou depois da instalação): templates/themes/minimal.bash", out)
+        self.assertIn("# meu ajuste", mudado.read_text())
+        self.assertTrue((self.data / ".ryx-manifest").is_file())
+        self.assertFalse((self.data / "config").exists())
+        restantes = sorted(
+            p.relative_to(self.data).as_posix() for p in self.data.rglob("*") if p.is_file()
+        )
+        self.assertEqual(restantes, [".ryx-manifest", "templates/themes/minimal.bash"])
+
+    def test_purge_sem_manifesto_nao_apaga_nada(self):
+        self.installed()
+        (self.data / ".ryx-manifest").unlink()
+        before = tree_hashes(self.data)
+        code, out, _ = self.sh("uninstall.sh", "--no-pip", "--purge", "--yes")
+        self.assertEqual(code, 0, out)
+        self.assertIn("sem manifesto", out)
+        self.assertEqual(tree_hashes(self.data), before)
+
+    def test_purge_ignora_linha_do_manifesto_que_sai_da_pasta(self):
+        self.installed()
+        alvo = self.root / "fora.txt"
+        alvo.write_text("não é do ryx")
+        digest = hashlib.sha256(alvo.read_bytes()).hexdigest()
+        manifest = self.data / ".ryx-manifest"
+        extra = [f"{digest}  config/../../../fora.txt", f"{digest}  /etc/passwd"]
+        manifest.write_text(manifest.read_text() + "\n".join(extra) + "\n")
+        code, out, _ = self.sh("uninstall.sh", "--no-pip", "--purge", "--yes")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.count("linha estranha no manifesto"), 2, out)
+        self.assertEqual(alvo.read_text(), "não é do ryx")
+
+    @unittest.skipIf(os.name == "nt", "symlink exige privilégio no Windows")
+    def test_purge_nao_segue_symlink_no_lugar_do_arquivo(self):
+        self.installed()
+        alvo = self.root / "precioso.txt"
+        alvo.write_text("meu")
+        trocado = self.data / "templates" / "themes" / "minimal.bash"
+        trocado.unlink()
+        trocado.symlink_to(alvo)
+        code, out, _ = self.sh("uninstall.sh", "--no-pip", "--purge", "--yes")
+        self.assertEqual(code, 0, out)
+        self.assertIn("mantido (mudou depois da instalação): templates/themes/minimal.bash", out)
+        self.assertEqual(alvo.read_text(), "meu")
 
     def test_ryx_plantado_na_pasta_atual_nao_atrapalha_o_uninstall(self):
         rc = self.home / ".bashrc"
@@ -265,7 +336,9 @@ class UninstallTest(ScriptTestCase):
         (self.home / "data").mkdir()
         for bad in ("/", self.home.as_posix()):
             with self.subTest(ryx_home=bad):
-                code, _, err = self.sh("uninstall.sh", "--no-pip", "--purge", "--yes", env={"RYX_HOME": bad})
+                code, _, err = self.sh(
+                    "uninstall.sh", "--no-pip", "--purge", "--yes", env={"RYX_HOME": bad}
+                )
                 self.assertEqual(code, 1)
                 self.assertIn("suspeito", err)
                 self.assertTrue((self.home / "data").exists())
@@ -286,21 +359,56 @@ class ScriptsDirTest(ScriptTestCase):
         code, out, _ = self.sh("scripts/check-environment.sh")
         self.assertEqual(code, 0, out)
         self.assertIn("[ok]    python", out)
-        code, out, _ = self.sh("scripts/check-environment.sh", env={"PYTHON": "python-que-nao-existe"})
+        code, out, _ = self.sh(
+            "scripts/check-environment.sh", env={"PYTHON": "python-que-nao-existe"}
+        )
         self.assertEqual(code, 1)
         self.assertIn("[FALHA]", out)
 
     def test_ryx_plantado_na_pasta_atual_nao_engana_o_verify_install(self):
         self.sh("install.sh", "--no-pip", "--skip-doctor")
-        code, out, _ = self.sh((REPO / "scripts" / "verify-install.sh").as_posix(), cwd=self.planted())
+        code, out, _ = self.sh(
+            (REPO / "scripts" / "verify-install.sh").as_posix(), cwd=self.planted()
+        )
         self.assertEqual(code, 0, out)
         self.assertNotIn("PLANTADO", out)
         self.assertIn("[ok]    ryx 0.1.0", out)
 
     def test_pip_plantado_na_pasta_atual_nao_engana_o_check_environment(self):
-        code, out, _ = self.sh((REPO / "scripts" / "check-environment.sh").as_posix(), cwd=self.planted())
+        code, out, _ = self.sh(
+            (REPO / "scripts" / "check-environment.sh").as_posix(), cwd=self.planted()
+        )
         self.assertEqual(code, 0, out)
         self.assertNotIn("PLANTADO", out)
+
+    def a15(self, fase):
+        return self.sh("scripts/verificar-a15.sh", fase, env={"RYX_VERIFICAR_SEM_SUITE": "1"})
+
+    def test_verificar_a15_sem_fase_e_erro_de_uso(self):
+        code, _, err = self.sh("scripts/verificar-a15.sh")
+        self.assertEqual(code, 2)
+        self.assertIn("uso:", err)
+
+    def test_verificar_a15_antes_e_depois_em_processos_separados(self):
+        code, out, _ = self.a15("antes")
+        self.assertEqual(code, 0, out)
+        self.assertIn("RESULTADO A15-6: PASS", out)
+        self.assertTrue((self.ryx_home / "relatorio-antes.txt").is_file())
+        code, out, _ = self.a15("depois")
+        self.assertEqual(code, 0, out)
+        self.assertIn("RESULTADO A15-7: PASS", out)
+
+    def test_verificar_a15_depois_sem_antes_falha(self):
+        code, out, _ = self.a15("depois")
+        self.assertEqual(code, 1)
+        self.assertIn("rode a fase 'antes' primeiro", out)
+
+    def test_verificar_a15_reprova_quando_a_tarefa_falha(self):
+        self.assertEqual(self.a15("antes")[0], 0)
+        (self.ryx_home / "config" / "amostra.txt").unlink()
+        code, out, _ = self.a15("depois")
+        self.assertEqual(code, 1, out)
+        self.assertIn("RESULTADO A15-7: FAIL", out)
 
     def test_verify_install_antes_e_depois(self):
         code, out, _ = self.sh("scripts/verify-install.sh")
@@ -399,7 +507,11 @@ class BootstrapTest(ScriptTestCase):
         tmpdir.mkdir()
         for commit in (sha, "0" * 40):
             with self.subTest(commit=commit):
-                env = {"RYX_REPO_URL": remote.as_posix(), "RYX_COMMIT": commit, "TMPDIR": tmpdir.as_posix()}
+                env = {
+                    "RYX_REPO_URL": remote.as_posix(),
+                    "RYX_COMMIT": commit,
+                    "TMPDIR": tmpdir.as_posix(),
+                }
                 self.sh("bootstrap.sh", env=env)
                 self.assertEqual(list(tmpdir.iterdir()), [])
 
@@ -415,7 +527,12 @@ class BootstrapTest(ScriptTestCase):
         ).stdout.strip()
         tmpdir = self.root / "tmp"
         tmpdir.mkdir()
-        env = {**self.env, "RYX_REPO_URL": remote.as_posix(), "RYX_COMMIT": sha, "TMPDIR": tmpdir.as_posix()}
+        env = {
+            **self.env,
+            "RYX_REPO_URL": remote.as_posix(),
+            "RYX_COMMIT": sha,
+            "TMPDIR": tmpdir.as_posix(),
+        }
         proc = subprocess.Popen(  # noqa: S603
             [SH, "bootstrap.sh"],
             cwd=REPO,
@@ -429,6 +546,11 @@ class BootstrapTest(ScriptTestCase):
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline and not any(tmpdir.glob("*/ryx/install.sh")):
                 time.sleep(0.1)
+            # Sem isto, no macOS o bootstrap terminava sozinho e o killpg falhava com EPERM.
+            self.assertTrue(
+                any(tmpdir.glob("*/ryx/install.sh")),
+                "bootstrap.sh não criou a pasta de trabalho dentro de $TMPDIR em 60 s",
+            )
             time.sleep(0.5)
             os.killpg(proc.pid, signal.SIGTERM)
             out, _ = proc.communicate(timeout=30)

@@ -11,7 +11,7 @@ import shutil
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from ryx.platform import run_status
@@ -26,7 +26,8 @@ STATES = (SUPPORTED, UNSUPPORTED, UNKNOWN, TEMPORARILY_UNAVAILABLE, NEEDS_CONFIG
 TTL_STATIC_S = 3600  # comando instalado e arquivo do kernel mudam pouco
 TTL_BATTERY_S = 60  # bateria muda a cada minuto
 MIN_PYTHON = (3, 11)
-# python fica fora: no Windows, `python3 --version` pode acionar o instalador e baixar um Python inteiro
+# python fica fora: no Windows, `python3 --version` pode acionar o instalador
+# e baixar um Python inteiro
 COMMANDS = ("git", "ssh", "curl")
 VERSION_FLAG = {"ssh": "-V"}  # o ssh não aceita --version
 READABLE = {"proc.loadavg": Path("/proc/loadavg"), "proc.meminfo": Path("/proc/meminfo")}
@@ -39,7 +40,7 @@ Reader = Callable[[Path], str]
 
 
 def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _read_text(path: Path) -> str:
@@ -68,7 +69,7 @@ class Capability:
             "id": self.id,
             "state": self.state,
             "evidence": self.evidence,
-            "measured_at": self.measured_at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "measured_at": self.measured_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "ttl_s": self.ttl_s,
             "stale": self.is_stale(now),
         }
@@ -99,10 +100,14 @@ def probe_python(version_info: tuple[int, ...] | None = None, now: Clock = utcno
     if version[:2] >= MIN_PYTHON:
         return Capability("runtime.python", SUPPORTED, text, now(), TTL_STATIC_S)
     wanted = f"{MIN_PYTHON[0]}.{MIN_PYTHON[1]}+"
-    return Capability("runtime.python", NEEDS_CONFIGURATION, f"{text}; precisa de {wanted}", now(), TTL_STATIC_S)
+    return Capability(
+        "runtime.python", NEEDS_CONFIGURATION, f"{text}; precisa de {wanted}", now(), TTL_STATIC_S
+    )
 
 
-def probe_readable(cid: str, path: Path, reader: Reader = _read_text, now: Clock = utcnow) -> Capability:
+def probe_readable(
+    cid: str, path: Path, reader: Reader = _read_text, now: Clock = utcnow
+) -> Capability:
     def cap(state: str, evidence: str) -> Capability:
         return Capability(cid, state, evidence, now(), TTL_STATIC_S)
 
@@ -131,7 +136,10 @@ def probe_battery(
         return cap(NEEDS_CONFIGURATION, "instale o pacote termux-api e o app Termux:API")
     result = status([BATTERY_COMMAND])
     if result is None:
-        return cap(TEMPORARILY_UNAVAILABLE, f"{BATTERY_COMMAND} não respondeu (o app Termux:API está instalado?)")
+        return cap(
+            TEMPORARILY_UNAVAILABLE,
+            f"{BATTERY_COMMAND} não respondeu (o app Termux:API está instalado?)",
+        )
     code, out = result
     try:
         data = json.loads(out) if code == 0 else None
@@ -143,6 +151,32 @@ def probe_battery(
     if not isinstance(level, (int, float)) or isinstance(level, bool):
         return cap(UNKNOWN, f"{BATTERY_COMMAND} respondeu sem o nível da bateria")
     return cap(SUPPORTED, f"{level}%")
+
+
+def read_charging(
+    is_termux: bool, which: Which = shutil.which, status: Status = run_status
+) -> tuple[bool | None, str]:
+    """Na tomada? (True, False ou None quando não deu para medir) e a evidência.
+
+    Usa o campo `plugged` do termux-battery-status; qualquer valor diferente de UNPLUGGED conta
+    como ligado na energia. Fora do Termux, ou sem resposta, devolve None: nunca adivinha.
+    """
+    if not is_termux:
+        return None, "carga só é medida no Termux, pelo termux-api"
+    if which(BATTERY_COMMAND) is None:
+        return None, "termux-api não instalado"
+    result = status([BATTERY_COMMAND])
+    if result is None:
+        return None, f"{BATTERY_COMMAND} não respondeu"
+    code, out = result
+    try:
+        data = json.loads(out) if code == 0 else None
+    except ValueError:
+        data = None
+    plugged = data.get("plugged") if isinstance(data, dict) else None
+    if not isinstance(plugged, str) or not plugged:
+        return None, f"{BATTERY_COMMAND} não informou se está na tomada (código {code})"
+    return plugged != "UNPLUGGED", f"plugged={plugged}"
 
 
 def collect(

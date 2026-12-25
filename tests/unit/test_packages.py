@@ -6,8 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from ryx.modules import UserError
-from ryx.modules import packages
+from ryx.modules import UserError, packages
 from tests.helpers import make_ctx
 
 
@@ -21,7 +20,18 @@ class ValidateNamesTest(unittest.TestCase):
         self.assertEqual(packages.validate_names(names), names)
 
     def test_recusa_injecao_e_nomes_estranhos(self):
-        for bad in ("", "a;rm -rf /", "-rf", "Upper", "a b", "$(x)", "a`b`", "a|b", "../x", "x" * 65):
+        for bad in (
+            "",
+            "a;rm -rf /",
+            "-rf",
+            "Upper",
+            "a b",
+            "$(x)",
+            "a`b`",
+            "a|b",
+            "../x",
+            "x" * 65,
+        ):
             with self.subTest(bad=bad), self.assertRaises(UserError):
                 packages.validate_names(["git", bad])
 
@@ -42,11 +52,15 @@ class PackageStatusTest(unittest.TestCase):
         status = packages.package_status(
             list(answers), which=lambda _c: "/bin/dpkg-query", runner=lambda cmd: answers[cmd[-1]]
         )
-        self.assertEqual(status, {"git": True, "curl": False, "jq": False, "nano": None, "vim": None})
+        self.assertEqual(
+            status, {"git": True, "curl": False, "jq": False, "nano": None, "vim": None}
+        )
 
     def test_runner_recebe_lista_sem_shell(self):
         seen = []
-        packages.package_status(["git"], which=lambda _c: "/x", runner=lambda cmd: seen.append(cmd) or (0, ""))
+        packages.package_status(
+            ["git"], which=lambda _c: "/x", runner=lambda cmd: seen.append(cmd) or (0, "")
+        )
         self.assertEqual(seen, [["dpkg-query", "-W", "-f=${Status}", "git"]])
 
 
@@ -94,7 +108,11 @@ class CommandTest(unittest.TestCase):
                 with self.subTest(status=status, apply=apply):
                     with (
                         mock.patch.object(packages, "package_status", return_value=status),
-                        mock.patch.object(packages.subprocess, "run", side_effect=AssertionError("não devia rodar")),
+                        mock.patch.object(
+                            packages.subprocess,
+                            "run",
+                            side_effect=AssertionError("não devia rodar"),
+                        ),
                         self.assertRaisesRegex(UserError, "não consegui consultar"),
                     ):
                         packages.run(args(apply=apply), self.ctx)
@@ -103,7 +121,9 @@ class CommandTest(unittest.TestCase):
     def test_simulacao_nao_roda_nada(self):
         with (
             mock.patch.object(packages, "package_status", return_value={"git": False}),
-            mock.patch.object(packages.subprocess, "run", side_effect=AssertionError("não devia rodar")),
+            mock.patch.object(
+                packages.subprocess, "run", side_effect=AssertionError("não devia rodar")
+            ),
         ):
             self.assertEqual(packages.run(args(), self.ctx), 0)
         self.assertIn("[simulação] pkg install -y git", self.lines[0])
@@ -119,7 +139,9 @@ class CommandTest(unittest.TestCase):
     def test_apply_roda_pkg_sem_shell_e_devolve_o_codigo(self):
         fake = SimpleNamespace(returncode=7)
         with (
-            mock.patch.object(packages, "package_status", return_value={"git": False, "curl": True}),
+            mock.patch.object(
+                packages, "package_status", return_value={"git": False, "curl": True}
+            ),
             mock.patch.object(packages.shutil, "which", return_value="/bin/pkg"),
             mock.patch.object(packages.subprocess, "run", return_value=fake) as run,
         ):

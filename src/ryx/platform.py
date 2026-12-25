@@ -41,7 +41,10 @@ def run_text(command: list[str], timeout: float = 5.0) -> str | None:
 
 
 def run_status(command: list[str], timeout: float = 5.0) -> tuple[int, str] | None:
-    """(código de saída, saída aparada); None só se o comando nem chegou a rodar (ausente, tempo)."""
+    """(código de saída, saída aparada).
+
+    None só se o comando nem chegou a rodar (ausente, tempo).
+    """
     if shutil.which(command[0]) is None:
         return None
     try:

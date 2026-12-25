@@ -6,3 +6,4 @@ packages = true
 server = true
 automation = true
 ai = true
+tasks = true

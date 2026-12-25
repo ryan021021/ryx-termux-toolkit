@@ -2,13 +2,13 @@
 
 import json
 import unittest
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from ryx import capabilities as caps
 
 FIXTURE_PATH = Path(__file__).resolve().parent.parent / "fixtures" / "profile_a15.json"
-T0 = datetime(2026, 10, 20, 12, 0, tzinfo=timezone.utc)
+T0 = datetime(2026, 10, 20, 12, 0, tzinfo=UTC)
 
 
 def load_a15_fixture() -> dict:
@@ -92,7 +92,10 @@ class A15CompatibilityTest(unittest.TestCase):
             )
 
     def test_detector_falha_se_chamar_de_supported_algo_que_a_fixture_nega(self):
-        """Critério estrito da tarefa: falha se o detector chamar de SUPPORTED o que a fixture nega."""
+        """Critério estrito da tarefa.
+
+        Falha se o detector chamar de SUPPORTED o que a fixture nega.
+        """
         collected = caps.collect(
             is_termux=self.fixture["environment"]["is_termux"],
             which=self.fake_which,
@@ -116,7 +119,9 @@ class A15CompatibilityTest(unittest.TestCase):
         for cmd in ("python", "python3", "openssl"):
             self.assertIsNone(self.fake_which(cmd))
             # Se fosse investigado via probe_command, teria que ser UNSUPPORTED
-            cap_cmd = caps.probe_command(cmd, which=self.fake_which, status=self.fake_status, now=lambda: T0)
+            cap_cmd = caps.probe_command(
+                cmd, which=self.fake_which, status=self.fake_status, now=lambda: T0
+            )
             self.assertNotEqual(
                 cap_cmd.state,
                 caps.SUPPORTED,

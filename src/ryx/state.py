@@ -17,7 +17,7 @@ class StateError(RuntimeError):
 
 
 def empty_state() -> dict[str, Any]:
-    return {"version": STATE_VERSION, "shell": {}, "backups": []}
+    return {"version": STATE_VERSION, "shell": {}, "backups": [], "automation": {}}
 
 
 def _check_shapes(path: Path, data: dict[str, Any]) -> None:
@@ -26,6 +26,11 @@ def _check_shapes(path: Path, data: dict[str, Any]) -> None:
         raise StateError(f"{path}: formato inválido em 'shell' (esperado um objeto de objetos)")
     if not isinstance(backups, list):
         raise StateError(f"{path}: formato inválido em 'backups' (esperada uma lista)")
+    runs = data["automation"]
+    if not isinstance(runs, dict) or not all(isinstance(v, dict) for v in runs.values()):
+        raise StateError(
+            f"{path}: formato inválido em 'automation' (esperado um objeto de objetos)"
+        )
 
 
 def load_state(path: Path) -> dict[str, Any]:

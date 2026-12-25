@@ -86,6 +86,35 @@ run cp -R "$REPO_DIR/templates" "$DATA/"
 run cp -R "$REPO_DIR/config" "$DATA/"
 say "templates e config em: $DATA"
 
+# Manifesto (v2.1 §21): o que foi copiado, com SHA-256. O uninstall.sh --purge só apaga o que
+# ainda bate com ele; arquivo mudado depois fica.
+MANIFEST="$DATA/.ryx-manifest"
+if [ "$DRY_RUN" = 1 ]; then
+  say "[simulação] gravar o manifesto em $MANIFEST"
+else
+  "$PYTHON" -P - "$REPO_DIR" "$MANIFEST" <<'EOF' || die "não deu para gravar o manifesto $MANIFEST"
+import hashlib
+import os
+import sys
+
+repo, out = sys.argv[1], sys.argv[2]
+lines = ["# ryx: arquivos copiados pelo install.sh (sha256 e caminho relativo à pasta de dados)"]
+for top in ("templates", "config"):
+    for root, dirs, files in os.walk(os.path.join(repo, top)):
+        dirs.sort()
+        for name in sorted(files):
+            path = os.path.join(root, name)
+            rel = os.path.relpath(path, repo).replace(os.sep, "/")
+            with open(path, "rb") as handle:
+                lines.append(f"{hashlib.sha256(handle.read()).hexdigest()}  {rel}")
+tmp = out + ".tmp"
+with open(tmp, "w", encoding="utf-8") as handle:
+    handle.write("\n".join(lines) + "\n")
+os.replace(tmp, out)
+EOF
+  say "manifesto: $MANIFEST"
+fi
+
 DOCTOR_FAILED=0
 if [ "$RUN_DOCTOR" = 1 ] && [ "$DRY_RUN" = 0 ]; then
   say "diagnóstico:"
@@ -93,6 +122,7 @@ if [ "$RUN_DOCTOR" = 1 ] && [ "$DRY_RUN" = 0 ]; then
 fi
 
 say "pronto. Próximo passo: ryx shell install   (simula; use --apply para gravar)"
+say "para desfazer: sh uninstall.sh --dry-run (mostra) e depois sh uninstall.sh"
 say "se 'ryx' não for achado, acrescente \$HOME/.local/bin ao PATH ou use: $PYTHON -m ryx"
 
 if [ "$DOCTOR_FAILED" = 1 ]; then

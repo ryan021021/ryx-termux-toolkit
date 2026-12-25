@@ -2,12 +2,12 @@ import json
 import tempfile
 import unittest
 from argparse import Namespace
+from datetime import UTC
 from pathlib import Path
 from types import SimpleNamespace
 
 from ryx import __version__
-from ryx.modules import FAIL, OK, WARN, worst
-from ryx.modules import diagnostics
+from ryx.modules import FAIL, OK, WARN, diagnostics, worst
 from tests.helpers import FIXTURES, make_ctx, write
 
 MB = 1024 * 1024
@@ -35,7 +35,11 @@ class RunChecksTest(unittest.TestCase):
         self._tmp.cleanup()
 
     def checks(self, **kwargs):
-        defaults = {"which": which_all, "disk_usage": disk(5000), "meminfo": FIXTURES / "meminfo.txt"}
+        defaults = {
+            "which": which_all,
+            "disk_usage": disk(5000),
+            "meminfo": FIXTURES / "meminfo.txt",
+        }
         return by_name(diagnostics.run_checks(self.ctx, **{**defaults, **kwargs}))
 
     def test_ambiente_saudavel_tudo_ok(self):
@@ -134,10 +138,12 @@ class NodeStateAndObservabilityTest(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_node_state_saudavel(self):
-        from datetime import datetime, timezone
-        from ryx.capabilities import Capability, SUPPORTED
-        from ryx.modules import Check, OK
-        now = datetime(2026, 10, 22, 12, 0, 0, tzinfo=timezone.utc)
+        from datetime import datetime
+
+        from ryx.capabilities import SUPPORTED, Capability
+        from ryx.modules import OK, Check
+
+        now = datetime(2026, 10, 22, 12, 0, 0, tzinfo=UTC)
         checks = [Check("python", OK, "3.11"), Check("disco", OK, "1000 MB")]
         caps = [Capability("runtime.python", SUPPORTED, "3.11", now, 3600)]
         state, sev = diagnostics.determine_node_state(checks, caps, heartbeat_at=now, now=now)
@@ -145,23 +151,29 @@ class NodeStateAndObservabilityTest(unittest.TestCase):
         self.assertEqual(sev, diagnostics.SEV_INFO)
 
     def test_heartbeat_velho_vira_unknown_nunca_healthy(self):
-        from datetime import datetime, timedelta, timezone
-        from ryx.capabilities import Capability, SUPPORTED
-        from ryx.modules import Check, OK
-        now = datetime(2026, 10, 22, 12, 0, 0, tzinfo=timezone.utc)
+        from datetime import datetime, timedelta
+
+        from ryx.capabilities import SUPPORTED, Capability
+        from ryx.modules import OK, Check
+
+        now = datetime(2026, 10, 22, 12, 0, 0, tzinfo=UTC)
         old_heartbeat = now - timedelta(seconds=300)  # 5 minutos atrás, ttl padrão 120s
         checks = [Check("python", OK, "3.11")]
         caps = [Capability("runtime.python", SUPPORTED, "3.11", now, 3600)]
-        state, sev = diagnostics.determine_node_state(checks, caps, heartbeat_at=old_heartbeat, heartbeat_ttl_s=120, now=now)
+        state, sev = diagnostics.determine_node_state(
+            checks, caps, heartbeat_at=old_heartbeat, heartbeat_ttl_s=120, now=now
+        )
         self.assertNotEqual(state, diagnostics.NODE_HEALTHY)
         self.assertEqual(state, diagnostics.NODE_UNKNOWN)
         self.assertEqual(sev, diagnostics.SEV_WARNING)
 
     def test_capacidade_vencida_vira_unknown_nunca_healthy(self):
-        from datetime import datetime, timedelta, timezone
-        from ryx.capabilities import Capability, SUPPORTED
-        from ryx.modules import Check, OK
-        now = datetime(2026, 10, 22, 12, 0, 0, tzinfo=timezone.utc)
+        from datetime import datetime, timedelta
+
+        from ryx.capabilities import SUPPORTED, Capability
+        from ryx.modules import OK, Check
+
+        now = datetime(2026, 10, 22, 12, 0, 0, tzinfo=UTC)
         stale_time = now - timedelta(seconds=70)  # bateria com ttl de 60s
         checks = [Check("python", OK, "3.11")]
         caps = [Capability("battery.read", SUPPORTED, "80%", stale_time, 60)]
@@ -171,9 +183,11 @@ class NodeStateAndObservabilityTest(unittest.TestCase):
         self.assertEqual(sev, diagnostics.SEV_WARNING)
 
     def test_node_offline_e_blocked(self):
-        from datetime import datetime, timezone
-        from ryx.modules import Check, FAIL, OK
-        now = datetime(2026, 10, 22, 12, 0, 0, tzinfo=timezone.utc)
+        from datetime import datetime
+
+        from ryx.modules import FAIL, OK, Check
+
+        now = datetime(2026, 10, 22, 12, 0, 0, tzinfo=UTC)
         checks_ok = [Check("python", OK, "3.11")]
         # offline
         state, sev = diagnostics.determine_node_state(checks_ok, offline=True, now=now)
@@ -182,13 +196,16 @@ class NodeStateAndObservabilityTest(unittest.TestCase):
 
         # blocked (falha crítica de check)
         checks_fail = [Check("config", FAIL, "corrompida")]
-        state_blocked, sev_blocked = diagnostics.determine_node_state(checks_fail, offline=False, now=now)
+        state_blocked, sev_blocked = diagnostics.determine_node_state(
+            checks_fail, offline=False, now=now
+        )
         self.assertEqual(state_blocked, diagnostics.NODE_BLOCKED)
         self.assertEqual(sev_blocked, diagnostics.SEV_CRITICAL)
 
     def test_doctor_json_inclui_node_state_e_severity(self):
         code = diagnostics.run(Namespace(handler=diagnostics._doctor, json=True), self.ctx)
         payload = json.loads("\n".join(self.lines))
+        self.assertEqual(code, 1 if payload["status"] == "fail" else 0)
         self.assertIn("node_state", payload)
         self.assertIn("severity", payload)
         self.assertIn(payload["node_state"], diagnostics.NODE_STATES)
@@ -196,6 +213,7 @@ class NodeStateAndObservabilityTest(unittest.TestCase):
 
     def test_doctor_no_color_sem_ansi(self):
         import os
+
         old_env = os.environ.get("NO_COLOR")
         try:
             os.environ["NO_COLOR"] = "1"
@@ -209,7 +227,10 @@ class NodeStateAndObservabilityTest(unittest.TestCase):
                 os.environ["NO_COLOR"] = old_env
 
     def test_format_narrow_respeita_40_colunas(self):
-        long_line = "Este é um texto longo de diagnóstico de nó que excede largamente quarenta colunas e precisa quebrar suavemente."
+        long_line = (
+            "Este é um texto longo de diagnóstico de nó que excede largamente "
+            "quarenta colunas e precisa quebrar suavemente."
+        )
         wrapped = diagnostics.format_narrow(long_line, width=40)
         self.assertTrue(len(wrapped) > 1)
         for line in wrapped:
@@ -218,4 +239,3 @@ class NodeStateAndObservabilityTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

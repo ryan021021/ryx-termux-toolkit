@@ -46,7 +46,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     notes = extract(text, args.version.removeprefix("v"))
     if not notes:
-        print(f"erro: versão {args.version} não encontrada ou vazia em {args.changelog}", file=sys.stderr)
+        print(
+            f"erro: versão {args.version} não encontrada ou vazia em {args.changelog}",
+            file=sys.stderr,
+        )
         return 1
     print(notes)
     return 0

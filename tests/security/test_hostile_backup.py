@@ -17,7 +17,12 @@ def sha(data: bytes) -> str:
 
 
 def forge(
-    directory: Path, entries, members, name="ryx-20260101-000000.tar.gz", manifest=None, raw_manifest=None
+    directory: Path,
+    entries,
+    members,
+    name="ryx-20260101-000000.tar.gz",
+    manifest=None,
+    raw_manifest=None,
 ) -> Path:
     """Monta um .tar.gz com sidecar válido. `members` mapeia nome (ou TarInfo) -> bytes."""
     archive = directory / name
@@ -57,7 +62,15 @@ class HostileBackupTest(unittest.TestCase):
         self.assertEqual(list(self.root.rglob("evil*")), [])
 
     def test_caminhos_que_escapam_do_destino_sao_recusados(self):
-        for rel in ("../evil", "a/../../evil", "/abs/evil", "C:/evil", "a\\..\\evil", "x\x00/evil", ".."):
+        for rel in (
+            "../evil",
+            "a/../../evil",
+            "/abs/evil",
+            "C:/evil",
+            "a\\..\\evil",
+            "x\x00/evil",
+            "..",
+        ):
             with self.subTest(rel=rel):
                 archive = forge(self.root, [entry(rel)], {"files/0": b"conteudo"})
                 with self.assertRaises(BackupError):
@@ -75,7 +88,9 @@ class HostileBackupTest(unittest.TestCase):
     def test_nome_de_membro_fora_do_padrao_e_recusado(self):
         for member in ("../evil", "files/../../evil", "/etc/passwd", "manifest.json", "files/x"):
             with self.subTest(member=member):
-                archive = forge(self.root, [entry("home/a", member=member)], {"files/0": b"conteudo"})
+                archive = forge(
+                    self.root, [entry("home/a", member=member)], {"files/0": b"conteudo"}
+                )
                 problems = verify_backup(archive)
                 self.assertTrue(any("ausente ou nome inválido" in p for p in problems), problems)
                 with self.assertRaises(BackupError):
@@ -95,9 +110,15 @@ class HostileBackupTest(unittest.TestCase):
 
     def test_manifesto_malformado_nao_vira_traceback(self):
         cases = {
-            "entradas que nao sao objetos": ({"version": 1, "files": ["x", 3, None]}, "lista de arquivos válida"),
+            "entradas que nao sao objetos": (
+                {"version": 1, "files": ["x", 3, None]},
+                "lista de arquivos válida",
+            ),
             "files nao e lista": ({"version": 1, "files": {"a": 1}}, "lista de arquivos válida"),
-            "versao desconhecida": ({"version": 99, "files": []}, "versão de manifesto desconhecida"),
+            "versao desconhecida": (
+                {"version": 99, "files": []},
+                "versão de manifesto desconhecida",
+            ),
             "raiz nao e objeto": ([1, 2], "versão de manifesto desconhecida"),
         }
         for label, (manifest, expected) in cases.items():
@@ -146,7 +167,9 @@ class HostileBackupTest(unittest.TestCase):
             with self.subTest(label=label):
                 archive = forge(self.root, [], {}, raw_manifest=raw)
                 problems = verify_backup(archive)
-                self.assertTrue(any("manifesto ausente ou ilegível" in p for p in problems), problems)
+                self.assertTrue(
+                    any("manifesto ausente ou ilegível" in p for p in problems), problems
+                )
                 with self.assertRaises(BackupError):
                     restore_backup(archive, self.dest)
                 archive.unlink()
@@ -238,10 +261,11 @@ class HostileBackupTest(unittest.TestCase):
 
     def test_sidecar_com_erro_de_leitura_oserror_vira_problema(self):
         archive = forge(self.root, [entry("home/a")], {"files/0": b"conteudo"})
-        sidecar = archive.with_name(archive.name + ".sha256")
         with mock.patch.object(Path, "read_text", side_effect=OSError("permissão negada")):
             problems = verify_backup(archive)
-            self.assertTrue(any("arquivo .sha256 ilegível: permissão negada" in p for p in problems), problems)
+            self.assertTrue(
+                any("arquivo .sha256 ilegível: permissão negada" in p for p in problems), problems
+            )
             with self.assertRaises(BackupError):
                 restore_backup(archive, self.dest)
 

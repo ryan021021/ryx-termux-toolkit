@@ -1,0 +1,279 @@
+import hashlib
+import json
+import os
+import tempfile
+import unittest
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from unittest import mock
+
+from ryx import taskqueue
+from ryx.state import StateError
+from ryx.taskqueue import (
+    CANCELLED,
+    FAILED,
+    QUEUED,
+    RUNNING,
+    SUCCEEDED,
+    TaskError,
+    TaskQueue,
+)
+from tests.helpers import write
+
+T0 = datetime(2026, 12, 14, 10, 0, tzinfo=UTC)
+
+
+class Clock:
+    def __init__(self):
+        self.now = T0
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, seconds):
+        self.now = self.now + timedelta(seconds=seconds)
+
+
+class QueueTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.config = self.root / "config"
+        self.queue_file = self.root / "state" / "tasks.json"
+        self.clock = Clock()
+        self.payload = write(self.config / "config.toml", '[core]\nlog_level = "info"\n')
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def queue(self, owner="proc-A"):
+        return TaskQueue(self.queue_file, root=self.config, owner=owner, now=self.clock)
+
+    def task_state(self, task_id):
+        return self.queue().get(task_id)["state"]
+
+    # ---- ciclo normal e persistência -----------------------------------------------------------
+
+    def test_envio_fica_na_fila_e_sobrevive_a_reinicio(self):
+        task = self.queue("proc-A").submit("checksum", {"path": "config.toml"})
+        self.assertEqual(task["state"], QUEUED)
+        reiniciada = self.queue("proc-B")  # objeto novo, como um processo novo
+        self.assertEqual([t["id"] for t in reiniciada.list_tasks()], [task["id"]])
+        self.assertEqual(reiniciada.get(task["id"])["state"], QUEUED)
+
+    def test_run_calcula_sha256_e_registra_historico(self):
+        task = self.queue().submit("checksum", {"path": "config.toml"})
+        done = self.queue().run_pending()
+        self.assertEqual([t["state"] for t in done], [SUCCEEDED])
+        expected = hashlib.sha256(self.payload.read_bytes()).hexdigest()
+        self.assertEqual(done[0]["result"]["sha256"], expected)
+        self.assertEqual(done[0]["result"]["bytes"], self.payload.stat().st_size)
+        steps = [(h["from"], h["to"]) for h in self.queue().get(task["id"])["history"]]
+        self.assertEqual(
+            steps,
+            [
+                ("CREATED", "VALIDATED"),
+                ("VALIDATED", "QUEUED"),
+                ("QUEUED", "RUNNING"),
+                ("RUNNING", "SUCCEEDED"),
+            ],
+        )
+
+    # ---- reinício no meio da execução (§7.3, fase 1) -------------------------------------------
+
+    def test_processo_morre_no_meio_e_a_tarefa_e_concluida_depois(self):
+        task = self.queue("proc-A").submit("checksum", {"path": "config.toml"})
+        # Simula o processo A reivindicando a tarefa e morrendo antes de terminar.
+        self.queue("proc-A")._claim(task["id"])
+        self.assertEqual(self.task_state(task["id"]), RUNNING)
+
+        self.clock.advance(61)  # passa do lease de 60 s
+        recuperou = self.queue("proc-B").recover()
+        self.assertEqual(recuperou, [task["id"]])
+        self.assertEqual(self.task_state(task["id"]), QUEUED)
+
+        done = self.queue("proc-B").run_pending()
+        self.assertEqual(done[0]["state"], SUCCEEDED)
+        self.assertEqual(done[0]["attempts"], 2)
+
+    def test_lease_vivo_nao_e_tocado_pela_recuperacao(self):
+        task = self.queue("proc-A").submit("checksum", {"path": "config.toml"})
+        self.queue("proc-A")._claim(task["id"])
+        self.clock.advance(10)  # dentro do lease
+        self.assertEqual(self.queue("proc-B").recover(), [])
+        self.assertEqual(self.task_state(task["id"]), RUNNING)
+
+    def test_sem_tentativas_restantes_vira_failed(self):
+        task = self.queue("proc-A").submit("checksum", {"path": "config.toml"})
+        for owner in ("proc-A", "proc-B"):  # max_attempts = 2
+            self.queue(owner)._claim(task["id"])
+            self.clock.advance(61)
+            self.queue("proc-C").recover()
+        final = self.queue().get(task["id"])
+        self.assertEqual(final["state"], FAILED)
+        self.assertIn("limite de tentativas", final["error"])
+        self.assertEqual(final["attempts"], 2)
+
+    def test_resultado_depois_do_lease_e_descartado(self):
+        task = self.queue("proc-A").submit("checksum", {"path": "config.toml"})
+        claim = self.queue("proc-A")._claim(task["id"])
+        self.clock.advance(61)  # o lease venceu enquanto a execução ainda rodava
+        finished = self.queue("proc-A")._finish(
+            task["id"], claim["attempts"], ("ok", {"sha256": "x"}, None)
+        )
+        self.assertEqual(finished["state"], FAILED)
+        self.assertIn("resultado descartado", finished["error"])
+        self.assertIsNone(finished["result"])
+
+    def test_resultado_de_reivindicacao_recuperada_e_descartado(self):
+        task = self.queue("proc-A").submit("checksum", {"path": "config.toml"})
+        claim = self.queue("proc-A")._claim(task["id"])
+        self.clock.advance(61)
+        self.queue("proc-B").recover()  # outro processo tomou a tarefa de volta
+        with self.assertRaisesRegex(TaskError, "reivindicação perdida"):
+            self.queue("proc-A")._finish(
+                task["id"], claim["attempts"], ("ok", {"sha256": "x"}, None)
+            )
+        self.assertEqual(self.task_state(task["id"]), QUEUED)
+
+    # ---- entrega duplicada e concorrência ------------------------------------------------------
+
+    def test_entrega_duplicada_nao_executa_de_novo(self):
+        task = self.queue().submit("checksum", {"path": "config.toml"})
+        primeira = self.queue().run_one(task["id"])
+        segunda = self.queue().run_one(task["id"])
+        self.assertEqual(primeira["state"], SUCCEEDED)
+        self.assertEqual(segunda["state"], SUCCEEDED)
+        self.assertEqual(segunda["attempts"], 1)
+
+    def test_tarefa_ja_cancelada_nao_roda(self):
+        task = self.queue().submit("checksum", {"path": "config.toml"})
+        self.queue().cancel(task["id"])
+        with self.assertRaisesRegex(TaskError, "não está na fila"):
+            self.queue().run_one(task["id"])
+
+    def test_lock_ocupado_recusa_alteracao_sem_corromper(self):
+        self.queue().submit("checksum", {"path": "config.toml"})
+        antes = self.queue_file.read_text(encoding="utf-8")
+        (self.queue_file.parent / "tasks.lock").write_text("123", encoding="ascii")
+        with self.assertRaisesRegex(TaskError, "outra operação"):
+            self.queue().submit("checksum", {"path": "config.toml"})
+        self.assertEqual(self.queue_file.read_text(encoding="utf-8"), antes)
+
+    def test_lock_e_liberado_ao_terminar(self):
+        self.queue().submit("checksum", {"path": "config.toml"})
+        self.assertFalse((self.queue_file.parent / "tasks.lock").exists())
+
+    # ---- máquina de estados --------------------------------------------------------------------
+
+    def test_transicao_invalida_e_recusada(self):
+        task = self.queue().submit("checksum", {"path": "config.toml"})
+        self.queue().run_one(task["id"])
+        with self.assertRaisesRegex(TaskError, "transição inválida: SUCCEEDED → RUNNING"):
+            taskqueue._move(self.queue().get(task["id"]), RUNNING, T0, "tentativa de volta")
+
+    def test_cancelar_so_quando_esta_na_fila(self):
+        task = self.queue().submit("checksum", {"path": "config.toml"})
+        self.assertEqual(self.queue().cancel(task["id"])["state"], CANCELLED)
+        with self.assertRaisesRegex(TaskError, "só cancela tarefa na fila"):
+            self.queue().cancel(task["id"])
+        self.assertEqual(self.queue().run_pending(), [])
+
+    # ---- validação e fronteira de arquivo (§10.3) ----------------------------------------------
+
+    def test_caminho_fora_da_raiz_e_recusado_no_envio(self):
+        for raw in ("../segredo", "/etc/passwd", "a\\b", "", "sub/../../x", "C:x", 7):
+            with self.subTest(raw=raw):
+                task = self.queue().submit("checksum", {"path": raw})
+                self.assertEqual(task["state"], FAILED)
+                self.assertTrue(task["error"])
+
+    def test_envio_recusado_fica_registrado_como_failed(self):
+        task = self.queue().submit("checksum", {"path": "../x"})
+        self.assertEqual(self.queue().get(task["id"])["state"], FAILED)
+        self.assertEqual(self.queue().run_pending(), [])
+
+    def test_symlink_criado_depois_do_envio_e_recusado_na_execucao(self):
+        outside = self.root / "fora.txt"
+        outside.write_text("segredo", encoding="utf-8")
+        link = self.config / "link.txt"
+        try:
+            os.symlink(outside, link)
+        except (OSError, NotImplementedError):
+            self.skipTest("sem permissão para criar link simbólico neste sistema")
+        task = self.queue().submit("checksum", {"path": "link.txt"})
+        self.assertEqual(task["state"], QUEUED)
+        done = self.queue().run_pending()
+        self.assertEqual(done[0]["state"], FAILED)
+        self.assertIn("fora da raiz permitida", done[0]["error"])
+        self.assertNotIn("sha256", done[0]["result"] or {})
+
+    def test_arquivo_inexistente_falha_sem_nova_tentativa(self):
+        task = self.queue().submit("checksum", {"path": "nao-existe.toml"})
+        done = self.queue().run_pending()
+        self.assertEqual(done[0]["state"], FAILED)
+        self.assertEqual(done[0]["attempts"], 1)
+        self.assertEqual(self.queue().get(task["id"])["state"], FAILED)
+
+    def test_arquivo_grande_demais_e_recusado(self):
+        with mock.patch.object(taskqueue, "MAX_CHECKSUM_BYTES", 10):
+            self.queue().submit("checksum", {"path": "config.toml"})
+            done = self.queue().run_pending()
+        self.assertEqual(done[0]["state"], FAILED)
+        self.assertIn("maior que", done[0]["error"])
+
+    def test_erro_de_leitura_transitorio_volta_para_fila_e_depois_conclui(self):
+        real = taskqueue.KINDS["checksum"]
+        chamadas = {"n": 0}
+
+        def instavel(root, args):
+            chamadas["n"] += 1
+            if chamadas["n"] == 1:
+                raise OSError(5, "entrada/saída")
+            return real.execute(root, args)
+
+        falsa = taskqueue.Kind("checksum", 2, 60, real.check_args, instavel)
+        with mock.patch.dict(taskqueue.KINDS, {"checksum": falsa}):
+            task = self.queue().submit("checksum", {"path": "config.toml"})
+            primeira = self.queue().run_one(task["id"])
+            self.assertEqual(primeira["state"], QUEUED)
+            self.assertIn("erro de leitura", primeira["error"])
+            segunda = self.queue().run_one(task["id"])
+        self.assertEqual(segunda["state"], SUCCEEDED)
+        self.assertEqual(segunda["attempts"], 2)
+
+    def test_tipo_desconhecido_e_erro(self):
+        with self.assertRaisesRegex(TaskError, "tipo de tarefa desconhecido"):
+            self.queue().submit("rm -rf", {"path": "config.toml"})
+
+    def test_tarefa_inexistente_e_erro(self):
+        with self.assertRaisesRegex(TaskError, "tarefa não encontrada"):
+            self.queue().get("naoexiste")
+
+    # ---- armazenamento corrompido --------------------------------------------------------------
+
+    def test_fila_corrompida_e_erro_claro_nao_traceback(self):
+        self.queue_file.parent.mkdir(parents=True)
+        self.queue_file.write_text("{isto não é json", encoding="utf-8")
+        with self.assertRaisesRegex(StateError, "fila ilegível"):
+            self.queue().list_tasks()
+
+    def test_fila_de_versao_mais_nova_e_recusada(self):
+        self.queue_file.parent.mkdir(parents=True)
+        self.queue_file.write_text(json.dumps({"version": 99, "tasks": []}), encoding="utf-8")
+        with self.assertRaisesRegex(StateError, "mais nova"):
+            self.queue().list_tasks()
+
+    def test_fila_com_estado_desconhecido_e_recusada(self):
+        self.queue_file.parent.mkdir(parents=True)
+        bad = {"version": 1, "tasks": [{"id": "x", "state": "EXPLODIU"}]}
+        self.queue_file.write_text(json.dumps(bad), encoding="utf-8")
+        with self.assertRaisesRegex(StateError, "lista de tarefas inválida"):
+            self.queue().list_tasks()
+
+    def test_fila_ausente_e_vazia(self):
+        self.assertEqual(self.queue().list_tasks(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

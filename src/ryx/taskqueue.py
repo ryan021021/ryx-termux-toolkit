@@ -1,0 +1,390 @@
+"""Fila persistente de tarefas limitadas (v2.1 §7 e fase 1).
+
+Máquina de estados:
+CREATED → VALIDATED → QUEUED → RUNNING → SUCCEEDED/FAILED, e CANCELLED a partir de QUEUED.
+
+Uma tarefa RUNNING tem lease (prazo). Se o processo morre no meio, o lease vence e `recover`
+devolve a tarefa à fila (retry limitado) ou a marca FAILED. Resultado que chega depois do lease
+ou depois de uma recuperação é descartado: nunca é gravado por cima do estado de quem a
+recuperou.
+
+Garantia: no máximo uma reivindicação por vez (lock `tasks.lock` com O_EXCL em cada alteração).
+Execução é pelo menos uma vez; as tarefas embutidas são só leitura, então repetir não muda nada.
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import os
+import uuid
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from ryx import capabilities
+from ryx.permissions import inside, safe_relative
+from ryx.state import StateError, save_state
+
+STATE_VERSION = 1
+MAX_CHECKSUM_BYTES = 16 * 1024 * 1024
+CHUNK_BYTES = 64 * 1024
+HISTORY_LIMIT = 20
+LOCK_NAME = "tasks.lock"
+
+CREATED = "CREATED"
+VALIDATED = "VALIDATED"
+QUEUED = "QUEUED"
+RUNNING = "RUNNING"
+SUCCEEDED = "SUCCEEDED"
+FAILED = "FAILED"
+CANCELLED = "CANCELLED"
+STATES = (CREATED, VALIDATED, QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED)
+
+TRANSITIONS: dict[str, frozenset[str]] = {
+    CREATED: frozenset({VALIDATED, FAILED}),
+    VALIDATED: frozenset({QUEUED, FAILED}),
+    QUEUED: frozenset({RUNNING, CANCELLED}),
+    # RUNNING → QUEUED é a recuperação (lease vencido com tentativas restantes) ou nova tentativa.
+    RUNNING: frozenset({SUCCEEDED, FAILED, QUEUED}),
+    SUCCEEDED: frozenset(),
+    FAILED: frozenset(),
+    CANCELLED: frozenset(),
+}
+
+
+class TaskError(RuntimeError):
+    """Erro que o usuário resolve.
+
+    Tipo desconhecido, argumento inválido, transição recusada ou fila ocupada.
+    """
+
+
+@dataclass(frozen=True)
+class Kind:
+    """Tarefa embutida e fechada.
+
+    `check_args` valida a entrada; `execute` roda com a raiz permitida.
+    """
+
+    name: str
+    max_attempts: int
+    max_runtime_seconds: int
+    check_args: Callable[[Mapping[str, Any]], dict[str, Any]]
+    execute: Callable[[Path, Mapping[str, Any]], dict[str, Any]]
+
+
+def _check_checksum_args(args: Mapping[str, Any]) -> dict[str, Any]:
+    raw = args.get("path")
+    if not isinstance(raw, str):
+        raise TaskError("checksum: 'path' precisa ser texto (caminho relativo à pasta de config)")
+    try:
+        rel = safe_relative(raw)
+    except ValueError as exc:
+        raise TaskError(f"checksum: {exc}") from exc
+    return {"path": rel.as_posix()}
+
+
+def _execute_checksum(root: Path, args: Mapping[str, Any]) -> dict[str, Any]:
+    target = root / str(args["path"])
+    # Confere no momento da leitura: symlink criado depois da submissão não pode escapar da raiz.
+    if not inside(root, target):
+        raise TaskError(f"checksum: fora da raiz permitida: {args['path']}")
+    if not target.is_file():
+        raise TaskError(f"checksum: não é um arquivo existente: {args['path']}")
+    if target.stat().st_size > MAX_CHECKSUM_BYTES:
+        raise TaskError(f"checksum: arquivo maior que {MAX_CHECKSUM_BYTES // (1024 * 1024)} MiB")
+    digest = hashlib.sha256()
+    total = 0
+    with target.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(CHUNK_BYTES), b""):
+            total += len(chunk)
+            if total > MAX_CHECKSUM_BYTES:
+                raise TaskError("checksum: arquivo cresceu durante a leitura")
+            digest.update(chunk)
+    return {"path": args["path"], "bytes": total, "sha256": digest.hexdigest()}
+
+
+KINDS: dict[str, Kind] = {
+    "checksum": Kind(
+        "checksum",
+        max_attempts=2,
+        max_runtime_seconds=60,
+        check_args=_check_checksum_args,
+        execute=_execute_checksum,
+    ),
+}
+
+
+def _iso(moment: datetime) -> str:
+    return moment.isoformat()
+
+
+def _move(task: dict[str, Any], to: str, now: datetime, why: str) -> None:
+    source = task["state"]
+    if to not in TRANSITIONS[source]:
+        raise TaskError(f"transição inválida: {source} → {to}")
+    task["history"] = (task["history"] + [{"at": _iso(now), "from": source, "to": to, "why": why}])[
+        -HISTORY_LIMIT:
+    ]
+    task["state"] = to
+    task["updated_at"] = _iso(now)
+    if to != RUNNING:
+        task["lease_until"] = None
+        task["owner"] = None
+
+
+def _find(data: dict[str, Any], task_id: str) -> dict[str, Any]:
+    for task in data["tasks"]:
+        if task["id"] == task_id:
+            return task
+    raise TaskError(f"tarefa não encontrada: {task_id}")
+
+
+class TaskQueue:
+    """Fila em `path` (JSON, escrita atômica).
+
+    `root` é a única pasta que tarefas de arquivo podem ler.
+    """
+
+    def __init__(
+        self,
+        path: Path,
+        root: Path,
+        owner: str,
+        now: Callable[[], datetime] = capabilities.utcnow,
+    ) -> None:
+        self.path = path
+        self.root = root
+        self.owner = owner
+        self.now = now
+
+    # ---- armazenamento -------------------------------------------------------------------------
+
+    def _read(self) -> dict[str, Any]:
+        if not self.path.exists():
+            return {"version": STATE_VERSION, "tasks": []}
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError) as exc:
+            raise StateError(
+                f"{self.path}: fila ilegível ({exc}). Mova o arquivo e rode de novo."
+            ) from exc
+        if not isinstance(data, dict) or not isinstance(data.get("version"), int):
+            raise StateError(f"{self.path}: formato de fila desconhecido")
+        if data["version"] > STATE_VERSION:
+            raise StateError(
+                f"{self.path}: fila de versão {data['version']} é mais nova que este ryx"
+            )
+        tasks = data.get("tasks")
+        if not isinstance(tasks, list) or not all(
+            isinstance(t, dict) and isinstance(t.get("id"), str) and t.get("state") in STATES
+            for t in tasks
+        ):
+            raise StateError(f"{self.path}: lista de tarefas inválida")
+        return data
+
+    @contextmanager
+    def _locked(self) -> Iterator[None]:
+        lock = self.path.with_name(LOCK_NAME)
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError as exc:
+            raise TaskError(
+                "outra operação da fila está em andamento; se nenhuma estiver rodando, apague "
+                f"{lock}"
+            ) from exc
+        try:
+            os.write(fd, str(os.getpid()).encode("ascii"))
+            yield
+        finally:
+            os.close(fd)
+            lock.unlink(missing_ok=True)
+
+    def _mutate(self, change: Callable[[dict[str, Any], datetime], Any]) -> Any:
+        """Lê, aplica `change` e grava. Se `change` levantar, nada é gravado."""
+        with self._locked():
+            data = self._read()
+            result = change(data, self.now())
+            save_state(self.path, data)
+            return result
+
+    # ---- operações -----------------------------------------------------------------------------
+
+    def submit(self, kind_name: str, raw_args: Mapping[str, Any]) -> dict[str, Any]:
+        """Registra a tarefa.
+
+        Argumento inválido fica registrado como FAILED (trilha de auditoria).
+        """
+        kind = KINDS.get(kind_name)
+        if kind is None:
+            raise TaskError(
+                f"tipo de tarefa desconhecido: {kind_name} (tipos: {', '.join(sorted(KINDS))})"
+            )
+
+        def change(data: dict[str, Any], now: datetime) -> dict[str, Any]:
+            task: dict[str, Any] = {
+                "id": uuid.uuid4().hex[:12],
+                "kind": kind.name,
+                "args": {},
+                "state": CREATED,
+                "attempts": 0,
+                "max_attempts": kind.max_attempts,
+                "created_at": _iso(now),
+                "updated_at": _iso(now),
+                "lease_until": None,
+                "owner": None,
+                "result": None,
+                "error": None,
+                "history": [],
+            }
+            data["tasks"].append(task)
+            try:
+                task["args"] = kind.check_args(raw_args)
+            except TaskError as exc:
+                _move(task, FAILED, now, "argumento recusado")
+                task["error"] = str(exc)
+                return copy.deepcopy(task)
+            _move(task, VALIDATED, now, "argumento válido")
+            _move(task, QUEUED, now, "enfileirada")
+            return copy.deepcopy(task)
+
+        return self._mutate(change)
+
+    def list_tasks(self) -> list[dict[str, Any]]:
+        return sorted(self._read()["tasks"], key=lambda t: t["created_at"])
+
+    def get(self, task_id: str) -> dict[str, Any]:
+        return copy.deepcopy(_find(self._read(), task_id))
+
+    def cancel(self, task_id: str) -> dict[str, Any]:
+        def change(data: dict[str, Any], now: datetime) -> dict[str, Any]:
+            task = _find(data, task_id)
+            if task["state"] != QUEUED:
+                raise TaskError(f"só cancela tarefa na fila; estado atual: {task['state']}")
+            _move(task, CANCELLED, now, "cancelada pelo usuário")
+            return copy.deepcopy(task)
+
+        return self._mutate(change)
+
+    def recover(self) -> list[str]:
+        """Devolve à fila (ou marca FAILED) as tarefas RUNNING com lease vencido.
+
+        Lease vivo não é tocado.
+        """
+
+        def change(data: dict[str, Any], now: datetime) -> list[str]:
+            recovered: list[str] = []
+            for task in data["tasks"]:
+                if task["state"] != RUNNING or task["lease_until"] is None:
+                    continue
+                if datetime.fromisoformat(task["lease_until"]) >= now:
+                    continue
+                if task["attempts"] < task["max_attempts"]:
+                    _move(task, QUEUED, now, "interrompida: lease vencido, nova tentativa")
+                else:
+                    _move(task, FAILED, now, "interrompida sem tentativas restantes")
+                    task["error"] = "interrompida após o limite de tentativas"
+                recovered.append(task["id"])
+            return recovered
+
+        return self._mutate(change)
+
+    def run_one(self, task_id: str) -> dict[str, Any]:
+        """Roda uma tarefa.
+
+        Já SUCCEEDED devolve o registro: entrega duplicada não repete a execução.
+        """
+        claim = self._claim(task_id)
+        if claim["already_done"]:
+            return claim["task"]
+        kind = KINDS[claim["kind"]]
+        try:
+            outcome: tuple[str, dict[str, Any] | None, str | None] = (
+                "ok",
+                kind.execute(self.root, claim["args"]),
+                None,
+            )
+        except TaskError as exc:
+            outcome = ("fail", None, str(exc))
+        except OSError as exc:
+            outcome = ("transient", None, f"erro de leitura: {exc.strerror or exc}")
+        return self._finish(task_id, claim["attempts"], outcome)
+
+    def run_pending(self) -> list[dict[str, Any]]:
+        """Recupera o que ficou para trás e roda tudo que está na fila, em ordem de criação."""
+        self.recover()
+        finished: list[dict[str, Any]] = []
+        for task in self.list_tasks():
+            if task["state"] != QUEUED:
+                continue
+            try:
+                finished.append(self.run_one(task["id"]))
+            except TaskError:
+                continue  # outra execução pegou a tarefa primeiro
+        return finished
+
+    # ---- etapas internas de run_one ------------------------------------------------------------
+
+    def _claim(self, task_id: str) -> dict[str, Any]:
+        def change(data: dict[str, Any], now: datetime) -> dict[str, Any]:
+            task = _find(data, task_id)
+            if task["state"] == SUCCEEDED:
+                return {"already_done": True, "task": copy.deepcopy(task)}
+            if task["state"] != QUEUED:
+                raise TaskError(f"tarefa não está na fila; estado atual: {task['state']}")
+            kind = KINDS[task["kind"]]
+            _move(task, RUNNING, now, "reivindicada")
+            task["attempts"] += 1
+            task["owner"] = self.owner
+            task["lease_until"] = _iso(now + timedelta(seconds=kind.max_runtime_seconds))
+            return {
+                "already_done": False,
+                "kind": task["kind"],
+                "args": copy.deepcopy(task["args"]),
+                "attempts": task["attempts"],
+            }
+
+        return self._mutate(change)
+
+    def _finish(
+        self,
+        task_id: str,
+        attempt: int,
+        outcome: tuple[str, dict[str, Any] | None, str | None],
+    ) -> dict[str, Any]:
+        status, result, error = outcome
+
+        def change(data: dict[str, Any], now: datetime) -> dict[str, Any]:
+            task = _find(data, task_id)
+            if (
+                task["state"] != RUNNING
+                or task["attempts"] != attempt
+                or task["owner"] != self.owner
+            ):
+                raise TaskError(
+                    "reivindicação perdida (recuperada por outro processo): resultado descartado"
+                )
+            if (
+                task["lease_until"] is not None
+                and datetime.fromisoformat(task["lease_until"]) < now
+            ):
+                _move(task, FAILED, now, "lease vencido antes do fim")
+                task["error"] = "tempo esgotado: resultado descartado"
+            elif status == "ok":
+                _move(task, SUCCEEDED, now, "concluída")
+                task["result"] = result
+            elif status == "transient" and task["attempts"] < task["max_attempts"]:
+                _move(task, QUEUED, now, "falha transitória, nova tentativa")
+                task["error"] = error
+            else:
+                _move(task, FAILED, now, "falhou")
+                task["error"] = error
+            return copy.deepcopy(task)
+
+        return self._mutate(change)

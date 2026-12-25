@@ -90,7 +90,9 @@ def _rc_path(home: Path, raw: str) -> Path:
     elif Path(raw).is_absolute():
         candidate = Path(raw)
     else:
-        raise UserError(f"rc_files: {raw!r} precisa começar com ~/ (ou ser absoluto dentro do HOME)")
+        raise UserError(
+            f"rc_files: {raw!r} precisa começar com ~/ (ou ser absoluto dentro do HOME)"
+        )
     normal = Path(os.path.normpath(candidate))
     base = Path(os.path.normpath(home))
     if normal == base or base not in normal.parents:
