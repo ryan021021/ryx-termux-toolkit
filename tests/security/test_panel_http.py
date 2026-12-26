@@ -333,6 +333,9 @@ class LimitsTest(PanelServerCase):
                 self.assertRegex(found, rb"^HTTP/1\.0 [45]\d\d ")
                 self.assertNotIn(b"<script>", found)
 
+    def test_pedido_sem_versao_e_malformado_e_nao_erro_interno(self):
+        self.assertIn(b" 400 ", self.raw(b"GET /api/state\r\n\r\n").split(b"\r\n")[0])
+
     def test_cliente_lento_e_cortado_pelo_prazo_total(self):
         with mock.patch.object(panel, "REQUEST_TIMEOUT_S", 0.6):
             sock = socket.create_connection(("127.0.0.1", self.port), timeout=5)

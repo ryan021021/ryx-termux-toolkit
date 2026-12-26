@@ -84,6 +84,16 @@ class RpcCliTest(Base):
         names = sorted(f.name for f in self.log.parent.glob("rpc.log*"))
         self.assertEqual(names, ["rpc.log", "rpc.log.1"])
 
+    def test_texto_enorme_do_par_e_cortado_antes_da_mascara(self):
+        """A máscara custa segundos em 60 KB escolhidos a dedo, e o par manda quantos quiser."""
+        with mock.patch.object(rpclog, "redact", side_effect=lambda text: text) as mask:
+            rpclog.note(self.paths, "token" * 12000)
+        self.assertLessEqual(len(mask.call_args.args[0]), rpclog.MAX_RAW)
+        message = {**mesh.new_message("ping"), "v": "token" * 12000}
+        with self.assertRaises(mesh.MeshError) as caught:
+            mesh._validate_message(json.dumps(message).encode(), time.time())
+        self.assertLess(len(str(caught.exception)), 1000)
+
 
 if __name__ == "__main__":
     unittest.main()

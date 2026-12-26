@@ -17,12 +17,13 @@ from ryx.text import printable
 LOG_NAME = "rpc.log"
 MAX_LOG_BYTES = 256 * 1024
 MAX_NOTE = 600
+MAX_RAW = 4 * MAX_NOTE  # a máscara é cara em texto grande, e quem escolhe o tamanho é o par
 
 
 def note(paths: Paths, text: str) -> None:
     path = paths.state_dir / LOG_NAME
     stamp = datetime.now(UTC).isoformat(timespec="seconds")
-    line = f"{stamp} {printable(redact(text), MAX_NOTE)}\n".encode()
+    line = f"{stamp} {printable(redact(text[:MAX_RAW]), MAX_NOTE)}\n".encode()
     with suppress(OSError):
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.exists() and path.stat().st_size + len(line) > MAX_LOG_BYTES:

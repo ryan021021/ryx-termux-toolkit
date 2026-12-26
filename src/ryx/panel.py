@@ -214,6 +214,8 @@ class PanelHandler(BaseHTTPRequestHandler):
 
     def _check_source(self, writing: bool) -> None:
         """Host contra DNS rebinding; Origin e Sec-Fetch-Site contra página de outra origem."""
+        if len(self.requestline.split()) != 3:  # HTTP/0.9: não tem cabeçalho a conferir
+            raise Refused(HTTPStatus.BAD_REQUEST, "pedido inválido")
         if self.headers.get_all("Host", []) != [self.server.authority]:
             raise Refused(HTTPStatus.FORBIDDEN, "endereço não aceito")
         origins = self.headers.get_all("Origin", [])

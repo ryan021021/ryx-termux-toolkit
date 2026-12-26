@@ -289,3 +289,15 @@ novo ou revogar. Ela protege contra registro desatualizado, não contra quem já
 3. A3, A5 e B1: identidade do par e da chave.
 4. A6 antes do primeiro uso em celular.
 5. B5 e B4 antes da primeira tarefa com efeito.
+
+## 9. Segunda passada (26/12/2026)
+
+Quem achou os problemas conferiu as correções no commit `63b541b`, com sshd real em loopback. A1 a A6, B1 a B4 e B7 a B9
+não se repetiram. O resto:
+
+| # | Resultado | O que ficou |
+|---|---|---|
+| B5 | **PARCIAL, aceito** | tarefa já reivindicada quando a revogação chega termina de rodar. Em 25 pedidos disputando com a revogação, 22 rodaram e 3 foram cancelados. Só tarefa de leitura é aceita de outro nó |
+| B6 | corrigido depois | bloco `Match` que religa a senha passava como "desligado"; agora avisa. Conferido com o `sshd -T` |
+| N1 (novo) | corrigido | mensagem de 60 KB feita para isso gastava 2 a 3 s de CPU na máscara do log; o texto é cortado antes |
+| N2 (novo) | corrigido | pedido sem versão do HTTP dava 500 no painel; agora dá 400 |

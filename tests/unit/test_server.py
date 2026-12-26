@@ -284,6 +284,29 @@ class SshdConfigChecksTest(unittest.TestCase):
                 found = by_name(server.sshd_config_checks(settings, self.home))["sshd senha"]
                 self.assertEqual(found.status, expected, found)
 
+    def test_match_que_religa_a_senha_avisa(self):
+        usr = self.home / "usr"
+        ssh = usr / "etc" / "ssh"
+        (ssh / "sshd_config.d").mkdir(parents=True)
+        extra = ssh / "sshd_config.d" / "50-casa.conf"
+        off = "PasswordAuthentication no\n"
+        cases = {
+            off + "Match all\nPasswordAuthentication yes": WARN,
+            off + "Match User ana\nKbdInteractiveAuthentication yes": WARN,
+            off + "Match User ana\nPasswordAuthentication no": OK,
+            off + "Match User ana\nX11Forwarding no": OK,
+            off + "Include sshd_config.d/*.conf": WARN,
+            off + "Include sshd_config": OK,
+        }
+        extra.write_text("Match User ana\nPasswordAuthentication yes\n", encoding="utf-8")
+        for text, expected in cases.items():
+            (ssh / "sshd_config").write_text(text + "\n", encoding="utf-8")
+            for source in (None, "passwordauthentication no\nusepam no\n"):
+                with self.subTest(text=text, source=source):
+                    got = server.read_sshd_settings(usr, lambda _c, out=source: out)
+                    found = by_name(server.sshd_config_checks(got, self.home))["sshd senha"]
+                    self.assertEqual(found.status, expected, found)
+
     def test_teclado_interativo_com_pam_avisa_tambem_pelo_sshd_t(self):
         out = "passwordauthentication no\nkbdinteractiveauthentication yes\nusepam yes\n"
         settings = server.read_sshd_settings(None, lambda _c: out)

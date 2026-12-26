@@ -19,6 +19,9 @@ SPEC = ModuleSpec("server", "Estado do servidor no Termux: sshd, serviços, wake
 SERVICE_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 CONNECT_TIMEOUT_S = 1.0
 DIRECTIVE_RE = re.compile(r"\s*([A-Za-z][A-Za-z0-9]*)(?:\s*=\s*|\s+)(.*)")
+MATCH_RELAXES = "match religa"  # chave interna: nenhuma diretiva do sshd tem espaço
+PASSWORD_KEYS = ("passwordauthentication", "kbdinteractiveauthentication")
+MAX_INCLUDE_DEPTH = 16  # o mesmo teto do sshd
 TOKEN_RE = re.compile(r"\"[^\"]*\"|'[^']*'|\S+")
 
 
@@ -110,13 +113,45 @@ def _include_files(main: Path, patterns: list[str]) -> list[Path]:
     return found
 
 
+def _match_password(path: Path, inside: bool = False, depth: int = 0) -> bool:
+    """Algum bloco `Match` religa a senha? O `sshd -T` só mostra a parte global."""
+    if depth > MAX_INCLUDE_DEPTH:
+        return False
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return False
+    for line in lines:
+        key, values = _directive(line) or ("", [])
+        if key == "match":
+            inside = True
+        elif key == "include":
+            files = _include_files(path, values)
+            if any(_match_password(item, inside, depth + 1) for item in files):
+                return True
+        elif inside and key in PASSWORD_KEYS and values[0].lower() != "no":
+            return True
+    return False
+
+
 def read_sshd_settings(
     prefix: Path | None, runner: Callable[[list[str]], str | None] = run_text
 ) -> dict[str, str] | None:
     """Config efetiva do sshd: `sshd -T` e, se não der, os arquivos.
 
-    Nos arquivos, a primeira ocorrência vale e `Match` é ignorado. Só leitura.
+    Nos arquivos, a primeira ocorrência vale. `Match` não vira global: se algum bloco religa a
+    senha, sai em `MATCH_RELAXES`. Só leitura.
     """
+    settings = _global_settings(prefix, runner)
+    etc = (prefix or Path("/")) / "etc" / "ssh" / "sshd_config"
+    if settings is not None and _match_password(etc):
+        settings[MATCH_RELAXES] = "yes"
+    return settings
+
+
+def _global_settings(
+    prefix: Path | None, runner: Callable[[list[str]], str | None]
+) -> dict[str, str] | None:
     settings: dict[str, str] = {}
     _first_wins((runner(["sshd", "-T"]) or "").splitlines(), settings)
     if "passwordauthentication" in settings:
@@ -202,6 +237,15 @@ def sshd_config_checks(settings: dict[str, str] | None, home: Path) -> list[Chec
                 WARN,
                 "a senha ainda pode entrar pelo teclado interativo (UsePAM ligado)",
                 "ponha KbdInteractiveAuthentication no na config do sshd",
+            )
+        )
+    elif MATCH_RELAXES in settings:
+        checks.append(
+            Check(
+                "sshd senha",
+                WARN,
+                "desligada no geral, mas um bloco Match religa a senha",
+                "confira os blocos Match da config do sshd",
             )
         )
     else:

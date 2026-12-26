@@ -734,7 +734,7 @@ def _validate_message(raw: bytes, now: float) -> dict[str, Any]:
     if not isinstance(message, dict) or set(message) - {"body"} != {"v", "id", "ts", "type"}:
         raise MeshError("mensagem precisa ter exatamente: v, id, ts, type (e body, se o tipo usa)")
     if message["v"] != MESH_VERSION or isinstance(message["v"], bool):
-        raise MeshError(f"versão de protocolo não suportada: {message['v']!r}")
+        raise MeshError(f"versão de protocolo não suportada: {printable(repr(message['v']))}")
     if not isinstance(message["id"], str) or not NONCE_RE.fullmatch(message["id"]):
         raise MeshError("id da mensagem inválido (32 caracteres hexadecimais)")
     ts = message["ts"]
