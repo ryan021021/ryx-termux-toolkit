@@ -44,6 +44,7 @@ MAX_TEXT_BYTES = 8 * 1024  # medido no JSON que viaja, não no arquivo
 HISTORY_LIMIT = 20
 LOCK_NAME = "tasks.lock"
 QUEUE_FILE = "tasks.json"
+FINISH_WAIT_S = 5.0  # quem já executou espera a trava: desistir jogaria o resultado fora
 # Por par: tarefas remotas ainda abertas (contrapressão) e já terminadas que ficam guardadas.
 REMOTE_ACTIVE = 10
 REMOTE_HISTORY = 50
@@ -221,6 +222,52 @@ def _move(task: dict[str, Any], to: str, now: datetime, why: str) -> None:
         task["owner"] = None
 
 
+def _aware(raw: object) -> datetime:
+    """Data gravada pela fila; sem fuso não dá para comparar com o relógio."""
+    moment = datetime.fromisoformat(raw) if isinstance(raw, str) else None
+    if moment is None or moment.tzinfo is None:
+        raise ValueError(f"data inválida: {raw!r}")
+    return moment
+
+
+def _well_formed(task: object) -> bool:
+    if not isinstance(task, dict):
+        return False
+    origin = task.get("origin")
+    try:
+        for name in ("created_at", "updated_at"):
+            _aware(task.get(name))
+        if task.get("state") == RUNNING:
+            _aware(task.get("lease_until"))
+    except ValueError:
+        return False
+    return (
+        all(isinstance(task.get(name), str) for name in ("id", "kind"))
+        and task.get("state") in STATES
+        and isinstance(task.get("args"), dict)
+        and isinstance(task.get("history"), list)
+        and all(isinstance(task.get(name), int) for name in ("attempts", "max_attempts"))
+        and all(name in task for name in ("lease_until", "owner", "result", "error"))
+        and (
+            origin is None
+            or (
+                isinstance(origin, dict)
+                and all(isinstance(origin.get(name), str) for name in ("peer", "key"))
+            )
+        )
+    )
+
+
+def _lease_over(task: Mapping[str, Any], now: datetime) -> bool:
+    """O prazo venceu, ou o relógio voltou tanto que ele não venceria tão cedo.
+
+    `updated_at` de tarefa RUNNING é a hora da reivindicação. Relógio que volta menos que um prazo
+    é tolerado: o dono pode estar vivo, e a espera cresce no máximo esse tanto.
+    """
+    lease, claimed = _aware(task["lease_until"]), _aware(task["updated_at"])
+    return lease < now or claimed - now > lease - claimed
+
+
 def _find(data: dict[str, Any], task_id: str) -> dict[str, Any]:
     for task in data["tasks"]:
         if task["id"] == task_id:
@@ -302,24 +349,23 @@ class TaskQueue:
                 f"{self.path}: fila de versão {data['version']} é mais nova que este ryx"
             )
         tasks = data.get("tasks")
-        if not isinstance(tasks, list) or not all(
-            isinstance(t, dict) and isinstance(t.get("id"), str) and t.get("state") in STATES
-            for t in tasks
-        ):
+        if not isinstance(tasks, list) or not all(map(_well_formed, tasks)):
             raise StateError(f"{self.path}: lista de tarefas inválida")
         return data
 
     @contextmanager
-    def _locked(self) -> Iterator[None]:
+    def _locked(self, wait_s: float) -> Iterator[None]:
         try:
-            with exclusive(self.path.with_name(LOCK_NAME)):
+            with exclusive(self.path.with_name(LOCK_NAME), wait_s):
                 yield
         except LockBusy as exc:
             raise TaskBusy(f"outra operação da fila está em andamento; {exc}") from exc
 
-    def _mutate(self, change: Callable[[dict[str, Any], datetime], Any]) -> Any:
+    def _mutate(
+        self, change: Callable[[dict[str, Any], datetime], Any], wait_s: float = 0.0
+    ) -> Any:
         """Lê, aplica `change` e grava. Se `change` levantar, nada é gravado."""
-        with self._locked():
+        with self._locked(wait_s):
             data = self._read()
             result = change(data, self.now())
             save_state(self.path, data)
@@ -363,8 +409,8 @@ class TaskQueue:
                 raise TaskBusy(f"fila cheia para este par (máximo {REMOTE_ACTIVE} abertas)")
             task = _append(data, kind, raw_args, now)
             task["origin"] = {"peer": peer, "key": key, "digest": digest}
+            # Na ordem de chegada, não pela data: relógio que volta faria sair a chave mais nova.
             done = [t for t in mine if t["state"] in FINAL_STATES]
-            done.sort(key=lambda t: t["updated_at"])
             extra = {t["id"] for t in done[: max(0, len(done) + 1 - REMOTE_HISTORY)]}
             data["tasks"] = [t for t in data["tasks"] if t["id"] not in extra]
             return copy.deepcopy(task)
@@ -398,7 +444,7 @@ class TaskQueue:
         return self._mutate(change)
 
     def recover(self) -> list[str]:
-        """Devolve à fila (ou marca FAILED) as tarefas RUNNING com lease vencido.
+        """Devolve à fila (ou marca FAILED) as tarefas RUNNING com lease vencido (`_lease_over`).
 
         Lease vivo não é tocado.
         """
@@ -406,9 +452,7 @@ class TaskQueue:
         def change(data: dict[str, Any], now: datetime) -> list[str]:
             recovered: list[str] = []
             for task in data["tasks"]:
-                if task["state"] != RUNNING or task["lease_until"] is None:
-                    continue
-                if datetime.fromisoformat(task["lease_until"]) >= now:
+                if task["state"] != RUNNING or not _lease_over(task, now):
                     continue
                 if task["attempts"] < task["max_attempts"]:
                     _move(task, QUEUED, now, "interrompida: lease vencido, nova tentativa")
@@ -457,7 +501,7 @@ class TaskQueue:
             try:
                 finished.append(self.run_one(task["id"]))
             except TaskError:
-                continue  # outra execução pegou a tarefa primeiro
+                continue  # outra execução pegou primeiro, ou o tipo não existe neste ryx
         return finished
 
     # ---- etapas internas de run_one ------------------------------------------------------------
@@ -469,7 +513,7 @@ class TaskQueue:
                 return {"already_done": True, "task": copy.deepcopy(task)}
             if task["state"] != QUEUED:
                 raise TaskError(f"tarefa não está na fila; estado atual: {task['state']}")
-            kind = KINDS[task["kind"]]
+            kind = _kind(task["kind"])
             _move(task, RUNNING, now, "reivindicada")
             task["attempts"] += 1
             task["owner"] = self.owner
@@ -501,10 +545,7 @@ class TaskQueue:
                 raise TaskError(
                     "reivindicação perdida (recuperada por outro processo): resultado descartado"
                 )
-            if (
-                task["lease_until"] is not None
-                and datetime.fromisoformat(task["lease_until"]) < now
-            ):
+            if _aware(task["lease_until"]) < now:
                 _move(task, FAILED, now, "lease vencido antes do fim")
                 task["error"] = "tempo esgotado: resultado descartado"
             elif status == "ok":
@@ -518,7 +559,7 @@ class TaskQueue:
                 task["error"] = error
             return copy.deepcopy(task)
 
-        return self._mutate(change)
+        return self._mutate(change, FINISH_WAIT_S)
 
 
 def open_queue(paths: Paths) -> TaskQueue:
