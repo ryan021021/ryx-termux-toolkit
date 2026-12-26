@@ -35,7 +35,7 @@ def run_text(command: list[str], timeout: float = 5.0) -> str | None:
         return None
     try:
         done = subprocess.run(  # noqa: S603
-            command, capture_output=True, text=True, timeout=timeout, check=False
+            command, capture_output=True, text=True, errors="replace", timeout=timeout, check=False
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -51,7 +51,7 @@ def run_status(command: list[str], timeout: float = 5.0) -> tuple[int, str] | No
         return None
     try:
         done = subprocess.run(  # noqa: S603
-            command, capture_output=True, text=True, timeout=timeout, check=False
+            command, capture_output=True, text=True, errors="replace", timeout=timeout, check=False
         )
     except (OSError, subprocess.SubprocessError):
         return None

@@ -23,6 +23,8 @@ from typing import IO
 from ryx.mesh import mesh_files
 from ryx.paths import Paths
 from ryx.permissions import inside, safe_relative
+from ryx.state import flush_folder, flush_to_disk
+from ryx.text import printable
 
 MANIFEST = "manifest.json"
 MANIFEST_VERSION = 1
@@ -34,6 +36,7 @@ MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 MAX_FILES = 50_000
 MAX_RUN_BYTES = 32 * 1024 * 1024  # cabem o manifesto e 50 mil cabeçalhos de 512 bytes seguidos
 MAX_SIDECAR_BYTES = 4096
+MAX_MESSAGE = 8000
 READ_ERRORS = (tarfile.TarError, EOFError, zlib.error, gzip.BadGzipFile)
 # Com dir_fd dá para gravar sem seguir link que apareça no meio do caminho. O Windows não tem.
 FOLLOWS_NO_LINK = (
@@ -51,7 +54,13 @@ PRIVATE_DIR = 0o700
 
 
 class BackupError(RuntimeError):
-    """Backup impossível, corrompido ou inseguro; a mensagem diz o motivo."""
+    """Backup impossível, corrompido ou inseguro; a mensagem diz o motivo.
+
+    O motivo pode citar nome vindo do próprio backup, então sai limpo para o terminal.
+    """
+
+    def __init__(self, message: str) -> None:
+        super().__init__(printable(message, MAX_MESSAGE))
 
 
 @dataclass(frozen=True)
@@ -121,14 +130,14 @@ def _sha256_file(path: Path) -> str:
 def _logical_name(path: Path, home: Path) -> str:
     """Caminho relativo e portátil para guardar no manifesto.
 
-    Nunca absoluto, nunca `..`, nunca `:`.
+    Nunca absoluto, nunca `..`, nunca `:` nem barra invertida: a restauração recusaria.
     """
     resolved = path.resolve()
     try:
         prefix, parts = "home", resolved.relative_to(home.resolve()).parts
     except ValueError:
         prefix, parts = "abs", tuple(p for p in resolved.parts if p not in (resolved.anchor, ""))
-    return str(PurePosixPath(prefix, *[p.replace(":", "_") for p in parts]))
+    return str(PurePosixPath(prefix, *[re.sub(r"[:\\]", "_", p) for p in parts]))
 
 
 def _collect(sources: list[Path], node_key: Path) -> tuple[list[Path], list[str]]:
@@ -152,13 +161,17 @@ def _collect(sources: list[Path], node_key: Path) -> tuple[list[Path], list[str]
         elif source.is_file():
             add(source)
         elif source.is_dir():
-            for item in sorted(source.rglob("*")):
+            for item in [source, *sorted(source.rglob("*"))]:
                 if item.is_symlink():
                     skipped.append(f"{item}: link simbólico")
                 elif item.resolve() == node_key:
                     skipped.append(f"{item}: chave privada do nó (só entra pedida pelo nome)")
                 elif item.is_file():
                     add(item)
+                elif not item.is_dir():
+                    skipped.append(f"{item}: não é arquivo comum")
+                elif not os.access(item, os.R_OK | os.X_OK):  # o rglob pula calado
+                    skipped.append(f"{item}: sem permissão de leitura; o que há dentro ficou fora")
         else:
             skipped.append(f"{source}: não existe")
     return files, skipped
@@ -214,14 +227,19 @@ def _add_file(tar: tarfile.TarFile, file: Path, member: str, home: Path) -> dict
 
 
 def _write_archive(fd: int, files: list[Path], home: Path) -> None:
-    with os.fdopen(fd, "wb") as raw, tarfile.open(fileobj=raw, mode="w:gz") as tar:
-        entries = [_add_file(tar, file, f"files/{index}", home) for index, file in enumerate(files)]
-        manifest = json.dumps({"version": MANIFEST_VERSION, "files": entries}, indent=2).encode()
-        if len(manifest) > MAX_MANIFEST_BYTES:
-            raise BackupError("arquivos demais para um backup só: o manifesto passou do limite")
-        info = tarfile.TarInfo(MANIFEST)
-        info.size = len(manifest)
-        tar.addfile(info, io.BytesIO(manifest))
+    with os.fdopen(fd, "wb") as raw:
+        with tarfile.open(fileobj=raw, mode="w:gz") as tar:
+            entries = [
+                _add_file(tar, file, f"files/{index}", home) for index, file in enumerate(files)
+            ]
+            manifest = {"version": MANIFEST_VERSION, "files": entries}
+            data = json.dumps(manifest, indent=2).encode()
+            if len(data) > MAX_MANIFEST_BYTES:
+                raise BackupError("arquivos demais para um backup só: o manifesto passou do limite")
+            info = tarfile.TarInfo(MANIFEST)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+        flush_to_disk(raw)
 
 
 def create_backup(paths: Paths, sources: list[Path], now: datetime | None = None) -> BackupResult:
@@ -230,6 +248,10 @@ def create_backup(paths: Paths, sources: list[Path], now: datetime | None = None
         raise BackupError("nada para salvar: nenhuma das origens tem arquivo")
     if len(files) > MAX_FILES:
         raise BackupError(f"{len(files)} arquivos: o máximo por backup é {MAX_FILES}")
+    try:
+        _check_overlaps([PurePosixPath(_logical_name(file, paths.home)) for file in files])
+    except BackupError as exc:  # a:b e a_b viram o mesmo nome portátil
+        raise BackupError(f"não daria para restaurar; renomeie um dos arquivos: {exc}") from exc
     _private_dir(paths.backup_dir)
     stamp = (now or datetime.now()).strftime("%Y%m%d-%H%M%S")
     fd, tmp = tempfile.mkstemp(dir=paths.backup_dir, prefix=".backup-", suffix=".tmp")
@@ -241,6 +263,7 @@ def create_backup(paths: Paths, sources: list[Path], now: datetime | None = None
         os.replace(tmp, archive)
         sidecar = archive.with_name(archive.name + ".sha256")
         _write_private(sidecar, f"{_sha256_file(archive)}  {archive.name}\n")
+        flush_folder(paths.backup_dir)
         problems = verify_backup(archive)
         if problems:
             raise BackupError("verificação final do backup falhou: " + "; ".join(problems))
@@ -250,7 +273,7 @@ def create_backup(paths: Paths, sources: list[Path], now: datetime | None = None
             archive.unlink(missing_ok=True)
             archive.with_name(archive.name + ".sha256").unlink(missing_ok=True)
         raise
-    return BackupResult(archive, len(files), skipped)
+    return BackupResult(archive, len(files), [printable(note, MAX_MESSAGE) for note in skipped])
 
 
 def _read_manifest(tar: tarfile.TarFile) -> list[dict]:
@@ -273,9 +296,13 @@ def _member_hash(tar: tarfile.TarFile, member: str) -> str | None:
     if not MEMBER_RE.match(member):
         return None
     try:
-        handle = tar.extractfile(member)
+        info = tar.getmember(member)
     except KeyError:
         return None
+    # O ryx só grava arquivo comum. Um esparso de poucos bytes seria lido como terabytes de zeros.
+    if not info.isreg() or info.issparse():
+        return None
+    handle = tar.extractfile(info)
     return None if handle is None else _sha256(handle)
 
 
@@ -300,16 +327,19 @@ def _verify_open(archive: Path, raw: IO[bytes]) -> tuple[list[str], list[dict]]:
     try:
         with _open_archive(raw) as tar:
             entries = _read_manifest(tar)
+            hashes: dict[str, str | None] = {}  # citar o mesmo membro mil vezes não lê mil vezes
             for entry in entries:
                 member = str(entry.get("member", ""))
-                actual = _member_hash(tar, member)
+                if member not in hashes:
+                    hashes[member] = _member_hash(tar, member)
+                actual = hashes[member]
                 if actual is None:
                     problems.append(f"{member}: ausente ou nome inválido")
                 elif actual != entry.get("sha256"):
                     problems.append(f"{member}: conteúdo difere do manifesto")
     except (*READ_ERRORS, OSError, ValueError, RecursionError, BackupError) as exc:
         problems.append(f"arquivo ilegível: {exc}")
-    return problems, entries
+    return [printable(problem, MAX_MESSAGE) for problem in problems], entries
 
 
 def verify_backup(archive: Path) -> list[str]:
@@ -326,7 +356,7 @@ def verify_backup(archive: Path) -> list[str]:
 def _entry_mode(entry: dict) -> int:
     try:
         return int(entry.get("mode", 0o600)) & 0o777
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise BackupError(f"modo inválido no manifesto: {entry.get('mode')!r}") from exc
 
 
@@ -432,11 +462,22 @@ def _restore_one(root: Path, target: Path, source: IO[bytes], entry: dict, overw
         os.close(fd)
 
 
+def _obstacle(target: Path) -> Path | None:
+    """O que nem `--overwrite` tira do caminho: pasta no lugar do arquivo, ou arquivo como pasta."""
+    if target.is_dir():
+        return target
+    nearest = next(parent for parent in target.parents if parent.exists())
+    return None if nearest.is_dir() else nearest
+
+
 def _restore_all(
     tar: tarfile.TarFile, entries: list[dict], dest: Path, overwrite: bool
 ) -> list[Path]:
     plan = _plan_restore(entries, dest)
-    conflicts = [str(t) for _, t in plan if t.exists()]
+    blocked = [str(path) for _, t in plan if (path := _obstacle(t)) is not None]
+    if blocked:
+        raise BackupError("arquivo e pasta se chocam no destino: " + ", ".join(blocked))
+    conflicts = [str(t) for _, t in plan if os.path.lexists(t)]
     if conflicts and not overwrite:
         raise BackupError("já existe (use --overwrite): " + ", ".join(conflicts))
     dest.mkdir(parents=True, exist_ok=True)
@@ -484,14 +525,21 @@ def list_backups(paths: Paths) -> list[Path]:
     """Do mais antigo para o mais novo."""
     if not paths.backup_dir.is_dir():
         return []
-    found = (p for p in paths.backup_dir.iterdir() if NAME_RE.match(p.name))
+    found = (p for p in paths.backup_dir.iterdir() if NAME_RE.match(p.name) and p.is_file())
     return sorted(found, key=_archive_key)
 
 
 def prune_backups(paths: Paths, keep: int) -> list[Path]:
-    """Remove os mais antigos além de `keep` (e os .sha256 deles). Devolve o que removeu."""
+    """Remove os mais antigos além de `keep` (e os .sha256 deles). Devolve o que removeu.
+
+    Arquivo vazio é nome reservado por um backup em curso ou morto no meio: não conta em `keep`.
+    """
     archives = list_backups(paths)
-    old = archives[: max(0, len(archives) - keep)]
+    cut, kept = len(archives), 0
+    while cut and kept < keep:
+        cut -= 1
+        kept += archives[cut].stat().st_size > 0
+    old = archives[:cut]
     for archive in old:
         archive.unlink(missing_ok=True)
         archive.with_name(archive.name + ".sha256").unlink(missing_ok=True)

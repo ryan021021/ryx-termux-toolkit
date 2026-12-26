@@ -46,7 +46,8 @@ const ADAPTER = {
 const FACT_PROFILE = { personal: "Pessoal", worker: "Trabalho (worker)", dedicated: "Dedicado" };
 
 const $ = (id) => document.getElementById(id);
-const VIEWS = ["geral", "tarefas", "mesh", "sistema", "registro"];
+const VIEWS = ["geral", "tarefas", "mesh", "sistema", "politicas", "compatibilidade", "registro"];
+const PARTS = ["sistema", "politicas", "compatibilidade"]; // três páginas dentro da aba Sistema
 const FILTERS = [["", "Todas"], ["QUEUED", "Na fila"], ["RUNNING", "Rodando"], ["SUCCEEDED", "Concluídas"], ["FAILED", "Com falha"], ["CANCELLED", "Canceladas"]];
 const RECENT = 5;
 const MAP_PEERS = 8;
@@ -285,6 +286,21 @@ function drawOutbox(outbox, names) {
     el("ul", { class: "rows" }, rows)];
 }
 
+/** Liberação que deixou de valer: o par fica sem rodar até a pessoa decidir. */
+function drawWaiting(items) {
+  if (!items.length) return null;
+  const rows = items.map((item) => {
+    const queued = !known(item.queued) ? "Tarefas dele na fila: desconhecido."
+      : item.queued ? `Na fila: ${plural(item.queued, "tarefa dele", "tarefas dele")}. Se a fila rodar antes da nova liberação, o ryx cancela.` : null;
+    return el("li", {}, status(["warn", "!", "Liberação sem valor"]),
+      el("p", { class: "why", text: `${item.name} não pode mais rodar ${item.kind} aqui: a liberação gravada não corresponde mais a este par.` }),
+      queued ? el("p", { class: "meta", text: queued }) : null,
+      item.can_renew ? el("p", { class: "meta" }, "Para liberar de novo: ", command(`ryx node grant ${item.peer} ${item.kind} --apply --yes`))
+        : el("p", { class: "meta", text: "Este tipo de tarefa não pode ser liberado nesta versão do ryx." }));
+  });
+  return el("div", {}, el("h2", { text: "Esperando sua decisão" }), el("ul", { class: "rows waiting" }, rows));
+}
+
 function drawMesh(mesh) {
   if (!mesh.node_id) return [empty("Este nó ainda não tem identidade. Para criar:", "ryx node init --apply")];
   const own = el("div", { class: "own" }, el("p", { class: "meta", text: "Identidade deste nó" }), el("p", {}, el("code", { text: mesh.node_id })),
@@ -302,7 +318,7 @@ function drawMesh(mesh) {
         line("Id", el("code", { text: peer.id }))));
   });
   const stale = mesh.peers.some((peer) => peer.state === "AUTHORIZED" && peer.address && !peer.presence);
-  return [own, stale ? empty("O painel não chama os pares. Para medir a presença:", "ryx node check") : null, el("ul", { class: "peers" }, cards)];
+  return [drawWaiting(mesh.waiting), own, stale ? empty("O painel não chama os pares. Para medir a presença:", "ryx node check") : null, el("ul", { class: "peers" }, cards)];
 }
 
 const lines = (items) => el("ul", { class: "rows lines" }, items);
@@ -326,6 +342,77 @@ const drawCapabilities = (health) => [lines(health.capabilities.map((item) => el
   el("span", { class: "what", text: CAPABILITY_NAME[item.id] || item.id }),
   el("p", { class: "meta", text: item.evidence }),
   status(item.stale ? UNKNOWN : CAPABILITY[item.state] || UNKNOWN))))];
+
+function tiles(items) {
+  return el("dl", { class: "facts" }, items.map(([name, value, note]) => el("div", {}, el("dt", { text: name }),
+    el("dd", { class: known(value) ? null : "unknown", text: known(value) ? value : "desconhecido" }),
+    note ? el("dd", { class: "meta", text: note }) : null)));
+}
+
+const money = (value) => value.toLocaleString("pt-BR", { style: "currency", currency: "USD", maximumFractionDigits: 4 });
+
+function drawPolicy(policy) {
+  const { limits } = policy;
+  const mobile = policy.mobile === false ? "não vale aqui: aparelho fixo" : "fora da tomada";
+  const small = policy.tightened === null ? " Memória total desconhecida: o aperto para pouca memória não foi aplicado."
+    : policy.tightened ? " Apertados porque este aparelho tem pouca memória." : "";
+  return [el("p", { class: "quiet small", text: `Limites do perfil para tarefa que vem de outro nó ou do agendador.${small}` }),
+    tiles([
+      ["Perfil", FACT_PROFILE[policy.profile]],
+      ["Tarefa pesada", limits.heavy ? "Aceita" : "Não aceita"],
+      ["Tarefas abertas", `Até ${number(limits.max_open_tasks)}`],
+      ["Memória reservada", size(limits.reserve_memory_mb), "livre além da tarefa"],
+      ["Bateria mínima", `${limits.min_battery_percent}%`, mobile],
+      ["Temperatura máxima", `${number(limits.max_temperature_c, 1)} °C`, policy.mobile === false ? mobile : "da bateria"],
+      ["Teto de gasto da IA", money(policy.ai_max_usd),
+        !policy.ai_enabled ? "módulo ai desligado" : policy.ai_max_usd > 0 ? "por pergunta, no claude" : "adaptador claude desligado"],
+    ]),
+    el("p", { class: "meta" }, "Para mudar, edite o config.toml. A pasta aparece em ", command("ryx info"))];
+}
+
+const yesNo = (value) => (value ? "sim" : "não");
+const lasting = (seconds) => (seconds % 60 ? `${number(seconds)} s` : `${number(seconds / 60)} min`);
+
+function drawRoutines(routines) {
+  return [el("ul", { class: "rows routines" }, routines.items.map((item) => {
+    const look = !item.enabled ? ["off", "–", "Desligada"] : item.refusal ? ["warn", "!", "Não roda agora"] : ["ok", "✓", "Ligada"];
+    const rule = (name, value) => el("div", {}, el("dt", { text: name }), el("dd", { text: value }));
+    return el("li", {}, el("p", { class: "what", text: item.name }), status(look),
+      el("p", { class: "meta", text: `${item.summary}${item.uses_network ? "" : " · não usa rede"}` }),
+      item.enabled && item.refusal ? el("p", { class: "why", text: item.refusal }) : null,
+      el("dl", {},
+        rule("Tentativas", number(item.max_attempts)),
+        rule("Tempo máximo", lasting(item.max_runtime_seconds)),
+        rule("Pausa", item.cooldown_seconds ? lasting(item.cooldown_seconds) : "nenhuma"),
+        rule("Exige tomada", yesNo(item.require_charging)),
+        rule("Dados móveis", item.allow_cellular_data ? "permite" : "não permite"),
+        rule("Exige confirmação", item.needs_yes ? "sim, com --yes" : "não")));
+  }))];
+}
+
+function drawModules(modules) {
+  const group = (look, items) => (items.length
+    ? el("li", {}, status(look), el("p", { class: "why", text: items.map((item) => item.name).join(", ") })) : null);
+  const on = modules.items.filter((item) => item.enabled);
+  const off = modules.items.filter((item) => !item.enabled);
+  return [el("ul", { class: "rows" }, group(["off", "–", plural(off.length, "desligado", "desligados")], off), group(["ok", "✓", plural(on.length, "ligado", "ligados")], on)),
+    el("details", { "data-key": "modulos" }, el("summary", { id: "h-modulos", text: "O que cada um faz" }),
+      lines(modules.items.map((item) => el("li", {}, el("span", { class: "what", text: item.name }), el("p", { class: "meta", text: item.summary }),
+        status(item.enabled ? ["ok", "✓", "Ligado"] : ["off", "–", "Desligado"])))))];
+}
+
+function drawPlatform(info) {
+  const android = info.is_termux ? [
+    ["Android", info.android_release, known(info.android_sdk) ? `API ${info.android_sdk}` : "API desconhecida"],
+  ] : [];
+  return [el("p", { class: "quiet small", text: "Detectado neste aparelho quando o painel abriu. Não quer dizer que esta plataforma foi testada." }),
+    tiles([["Sistema", info.system], ["Arquitetura", info.machine], ["Python", info.python, `mínimo ${info.min_python}`],
+      ["Termux", info.is_termux ? "Sim" : "Não", info.is_termux ? (known(info.termux_version) ? `versão ${info.termux_version}` : "versão desconhecida") : null], ...android])];
+}
+
+const drawGates = (gates) => [lines(gates.items.map((item) => el("li", {}, el("span", { class: "what", text: item.name }),
+  el("p", { class: "meta", text: item.detail }),
+  status(!item.enabled ? ["off", "–", "Módulo desligado"] : !known(item.ok) ? UNKNOWN : item.ok ? ["ok", "✓", "Liberado"] : ["off", "–", "Bloqueado"]))))];
 
 const LOG_LINE = /^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\S* ([A-Z]+) (.*)$/;
 const LOG_TONE = { WARNING: "warn", ERROR: "bad", CRITICAL: "bad" };
@@ -397,9 +484,16 @@ function paint() {
   draw("ia", [latest.ai], drawAi);
   draw("checagens", [health], drawChecks);
   draw("capacidades", [health], drawCapabilities);
+  draw("limites", [latest.policy], drawPolicy);
+  draw("rotinas", [latest.routines], drawRoutines);
+  draw("modulos", [latest.modules], drawModules);
+  draw("plataforma", [latest.platform], drawPlatform);
+  draw("efeitos", [latest.gates], drawGates);
   draw("registro", [latest.log], drawLog);
   const open = (tasks.counts && (tasks.counts.QUEUED || 0) + (tasks.counts.RUNNING || 0)) || 0;
   badge("n-tarefas", open, "", plural(open, "aberta", "abertas"));
+  const waiting = (mesh.waiting || []).length;
+  badge("n-mesh", waiting, "warn", plural(waiting, "decisão esperando você", "decisões esperando você"));
   const wrong = (health.checks || []).filter((check) => check.status !== "ok");
   badge("n-sistema", wrong.length, wrong.some((check) => check.status === "fail") ? "bad" : "warn", plural(wrong.length, "aviso", "avisos"));
 }
@@ -419,8 +513,10 @@ function route() {
   const name = location.hash.slice(1) || "geral";
   if (!VIEWS.includes(name)) return;
   for (const view of VIEWS) $(`v-${view}`).hidden = view !== name;
-  for (const link of document.querySelectorAll(".tabs a")) {
-    if (link.hash === `#${name}`) link.setAttribute("aria-current", "page");
+  const part = PARTS.includes(name);
+  $("partes").hidden = !part;
+  for (const link of document.querySelectorAll(".tabs a, .parts a")) {
+    if (link.hash === `#${name}` || (part && link.hash === "#sistema" && link.closest(".tabs"))) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
   window.scrollTo(0, 0);

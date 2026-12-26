@@ -5,6 +5,15 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 ## [Unreleased]
 
 ### Adicionado
+- `install.sh` mostra o plano e pergunta antes de mudar qualquer coisa; `--yes` dispensa a pergunta e, sem terminal na
+  entrada, ele avisa e segue. **Script que chama o `install.sh` num terminal precisa de `--yes`.** O manifesto guarda a
+  versão e o commit de origem, e a atualização diz para onde voltar.
+- `uninstall.sh --purge --dry-run` lista cada arquivo; `verify-install.sh` acusa pacote e recursos de versões diferentes.
+- Marca KRAKEN MESH só de texto (ADR-0013, proposta): faixa e logo novos, `assets/tokens.json`, `assets/manifest.json` e
+  `scripts/validate-assets.py`. A imagem do terminal agora é a saída real de `ryx ai status`; a anterior era inventada.
+- Painel: páginas Políticas e Compatibilidade na aba Sistema, e aviso na aba Mesh de liberação de par que deixou de valer.
+  Só leitura.
+- Passos 5 a 12 do MVP testados entre duas redes virtuais do Linux (`tests/integration/test_mvp_lan.py`, precisa de root).
 - Painel local (ADR-0012, v2.1 fase 7, só no Linux por enquanto): `ryx panel` abre uma página em `127.0.0.1` enquanto o
   comando estiver aberto, com saúde do nó, tarefas e histórico, pares e presença, fila de saída, capacidades, adaptadores de
   IA e o fim do log. O que não foi medido aparece como "desconhecido", e abrir não chama par nem modelo. A única ação é
@@ -61,6 +70,22 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 - `docs/COMPATIBILITY.md`: matriz de compatibilidade com PASS, FAIL, BLOCKED, NOT RUN e NOT VERIFIED.
 
 ### Corrigido
+- Backup: nome com barra invertida ou nomes que colidem não geram mais backup impossível de restaurar; o `prune` não conta
+  arquivo vazio; a restauração confere choques de arquivo e pasta antes de gravar; o que ficou de fora é avisado, também em
+  `automation run backup-config`; o arquivo vai ao disco antes de ganhar o nome.
+- Backup hostil: membro esparso ou repetido não gasta processador sem limite.
+- `state.json`: trava entre processos (`state.lock`). A pausa de uma rotina é gravada antes de rodar e não se estende se o
+  relógio voltar.
+- IA: prazo ou Ctrl-C encerra o `claude` e os filhos dele; o teto nunca arredonda para cima, e abaixo de 0.0001 fica
+  desligado; o prazo do `llama` vale também para o cabeçalho.
+- Fila: tarefa com registro estragado falha sozinha e não para as outras.
+- Shell: `uninstall` devolve as linhas em branco do fim do arquivo; link em círculo é recusado.
+- Ferramenta externa que responde fora do UTF-8 não derruba `ryx ai check` nem `ryx packages check`; texto de backup, config
+  ou versão de ferramenta não mexe mais no terminal.
+- No Termux, o `install.sh` usava `pip --user` por não reconhecer `TERMUX_VERSION`.
+- Origem incompleta, pasta de dados inviável ou trocada por link param o `install.sh` antes do pip, e não depois.
+- `pip` interrompido não deixa pastas temporárias, e senha em `RYX_REPO_URL` ou `RYX_PIP_ARGS` não aparece mais nas
+  mensagens do ryx.
 - Mesh: trava pelo kernel (processo morto com sinal 9 ou relógio que volta não param o mesh); arquivo ilegível deixa o
   pedido pendente e o par não vê caminhos deste nó; `ryx node revoke` repetido termina uma revogação cortada; `ryx node
   pair` que falha não deixa o par autorizado; `authorized_keys` fora do UTF-8 é preservado byte a byte.

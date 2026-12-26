@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import tarfile
 import tempfile
 import unittest
@@ -166,6 +167,21 @@ class BackupTest(unittest.TestCase):
         self.assertFalse(archives[0].with_name(archives[0].name + ".sha256").exists())
         self.assertTrue(archives[2].with_name(archives[2].name + ".sha256").exists())
 
+    def test_prune_nao_conta_nome_reservado_vazio_como_backup(self):
+        # Sinal 9 entre reservar o nome e pôr o arquivo no lugar deixa um .tar.gz de 0 byte.
+        good = create_backup(self.paths, [self.a], datetime(2026, 1, 2)).archive
+        for stamp in ("20260101-000000", "20260103-000000"):
+            backup_module._reserve_archive(self.paths.backup_dir, stamp)
+        removed = [p.name for p in prune_backups(self.paths, keep=1)]
+        self.assertEqual(verify_backup(good), [])
+        self.assertEqual(removed, ["ryx-20260101-000000.tar.gz"])
+
+    def test_pasta_com_nome_de_backup_nao_trava_o_prune(self):
+        (self.paths.backup_dir / "ryx-20200101-000000.tar.gz").mkdir(parents=True)
+        for day in (1, 2):
+            create_backup(self.paths, [self.a], datetime(2026, 1, day))
+        self.assertEqual(len(prune_backups(self.paths, keep=1)), 1)
+
     def test_prune_com_keep_maior_que_o_total_nao_remove(self):
         create_backup(self.paths, [self.a], NOW)
         self.assertEqual(prune_backups(self.paths, keep=5), [])
@@ -278,9 +294,52 @@ class BackupTest(unittest.TestCase):
                 create_backup(self.paths, [self.a], NOW)
         self.assertEqual(list(self.paths.backup_dir.iterdir()), [])
 
+    def test_backup_vai_ao_disco_antes_de_ganhar_o_nome(self):
+        steps = []
+        real_sync, real_replace = os.fsync, os.replace
+
+        def sync(fd):
+            steps.append("fsync")
+            real_sync(fd)
+
+        def swap(src, dst):
+            steps.append("replace")
+            real_replace(src, dst)
+
+        with (
+            mock.patch.object(backup_module.os, "fsync", sync),
+            mock.patch.object(backup_module.os, "replace", swap),
+        ):
+            create_backup(self.paths, [self.a], NOW)
+        self.assertEqual(steps[:2], ["fsync", "replace"])
+
     def test_verificacao_de_arquivo_que_sumiu_nao_levanta_excecao(self):
         problems = verify_backup(self.root / "nao-existe.tar.gz")
         self.assertTrue(any("não existe" in p for p in problems), problems)
+
+    def test_subpasta_que_nao_da_para_ler_e_avisada(self):
+        # Como root a permissão não vale, então a recusa é simulada.
+        locked, real = self.home / "dir" / "sub", os.access
+
+        def access(path, mode, **kwargs):
+            return Path(path) != locked and real(path, mode, **kwargs)
+
+        with mock.patch.object(backup_module.os, "access", access):
+            skipped = create_backup(self.paths, [self.home / "dir"], NOW).skipped
+        self.assertTrue(any("sub: sem permissão de leitura" in s for s in skipped), skipped)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "sem FIFO nesta plataforma")
+    def test_o_que_nao_e_arquivo_comum_e_avisado(self):
+        os.mkfifo(self.home / "dir" / "cano")
+        skipped = create_backup(self.paths, [self.home / "dir"], NOW).skipped
+        self.assertTrue(any("cano: não é arquivo comum" in s for s in skipped), skipped)
+
+    @unittest.skipIf(IS_WINDOWS, "nome com escape só existe em POSIX")
+    def test_nome_de_arquivo_ignorado_nao_mexe_no_terminal(self):
+        (self.home / "dir" / "\x1b[2Jlink").symlink_to(self.a)
+        skipped = create_backup(self.paths, [self.home / "dir"], NOW).skipped
+        self.assertEqual(len(skipped), 1)
+        self.assertTrue(skipped[0].isprintable(), skipped)
 
     @unittest.skipIf(IS_WINDOWS, "permissão POSIX")
     def test_sidecar_0600_e_pasta_de_backups_0700(self):
@@ -302,6 +361,21 @@ class BackupTest(unittest.TestCase):
         archive = create_backup(self.paths, [odd], NOW).archive
         restored = restore_backup(archive, self.root / "out")
         self.assertEqual(restored[0].read_text(), "estranho")
+
+    @unittest.skipIf(IS_WINDOWS, "nome com contrabarra só existe em POSIX")
+    def test_contrabarra_no_nome_nao_gera_backup_irrestauravel(self):
+        write(self.home / "dir" / "x\\y.txt", "estranho")
+        archive = create_backup(self.paths, [self.home / "dir"], NOW).archive
+        restored = restore_backup(archive, self.root / "out")
+        self.assertIn("estranho", [p.read_text() for p in restored])
+
+    @unittest.skipIf(IS_WINDOWS, "nome com dois pontos só existe em POSIX")
+    def test_nomes_que_colidem_no_backup_sao_recusados_na_criacao(self):
+        write(self.home / "dir" / "a:b", "1")
+        write(self.home / "dir" / "a_b", "2")
+        with self.assertRaisesRegex(BackupError, "não daria para restaurar.*a_b"):
+            create_backup(self.paths, [self.home / "dir"], NOW)
+        self.assertEqual(list_backups(self.paths), [])
 
     def test_backup_de_arquivo_fora_do_home_usa_prefixo_abs(self):
         ext = write(self.root / "externo" / "cfg.txt", "dados_externos")

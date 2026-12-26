@@ -4,8 +4,8 @@
 portões passando" ([v2.1 §18](specs/KRAKEN_MESH_v2.1.md)). O checklist não está completo: nada da versão atual rodou em
 aparelho, e só há um aparelho. O preparo que cabe no Linux está feito.
 
-- Commit conferido: `1b455f3`. Depois dele só mudou documentação. Os ensaios de instalar, remover e recuperar à mão são
-  anteriores: `ce15256` e `1d2575a`.
+- Commit conferido: `bd9e616`. Depois dele só mudou documentação. Instalar do pacote, conferir e remover foram refeitos nele;
+  os ensaios de recuperação à mão são anteriores: `ce15256` e `1d2575a`.
 - Máquina: Linux x86_64, Python 3.13.18, git 2.43.0. Onde diz "ensaio", foi uma pasta temporária com venv e `pip` de verdade.
 - **PASS** só com comando rodado nesse commit. **FAIL**: rodou e achou defeito. **BLOCKED**: falta algo fora do código.
   **NOT RUN**: existe e não foi rodado. **NOT VERIFIED**: sem prova neste commit.
@@ -20,6 +20,7 @@ aparelho, e só há um aparelho. O preparo que cabe no Linux está feito.
 | CI verde no commit que vai sair, com os três jobs do macOS | push e execução da CI |
 | Ligar o relato privado de vulnerabilidade no GitHub (*Settings* → *Security*): o [SECURITY.md](../SECURITY.md) manda usar, e está desligado | mantenedor |
 | Escolher a versão, fechar a seção do `CHANGELOG.md` e criar a tag | mantenedor |
+| Conferir a marca KRAKEN MESH no INPI, EUIPO e USPTO antes de divulgar ([ADR-0013](adr/0013-marca-kraken-mesh.md)) | mantenedor |
 | Decidir se o pacote será assinado, e com qual chave | mantenedor |
 
 ## Entregas da fase 8
@@ -42,32 +43,34 @@ aparelho, e só há um aparelho. O preparo que cabe no Linux está feito.
 
 ```text
 ryx-termux-toolkit-0.1.0.tar.gz
-sha256:                      b8f2e9200bc84dfef599f2103f25a05418c2888289a3d85978d59ff09813c071
-tar sem compressão, sha256:  cffe88d2f5dd81bc4025fb83ceead1099be82f2abcf3828df249cfcb72c61955
+sha256:                      cc1f1a399c25ff275dc1722ee09277001405ebfe28cf131fd32e248f74ea790b
+tar sem compressão, sha256:  053f4a1e5f94d9f8d46c5fd4f1bc91986a3369fcd1b87ff07fca31c8b995f2ea
 ```
 
-Para repetir: `python scripts/build-release.py --ref 1b455f3`. É um ensaio, não um lançamento: o commit não tem tag.
+Para repetir: `python scripts/build-release.py --ref bd9e616`. É um ensaio, não um lançamento: o commit não tem tag.
 
 ## Portões
 
 | Portão | Comando | Estado | Resultado |
 |---|---|---|---|
-| Testes unitários | `python3 -m unittest discover -s tests/unit -t .` | **PASS** | 609 testes, nenhum pulado; também no Python 3.11 |
-| Segurança | o mesmo com `tests/security` | **PASS** | 70 testes, nenhum pulado; também no Python 3.11 |
-| Integração | o mesmo com `tests/integration` | **PASS** | 60 testes, 4 pulados |
-| `llama-server` real | `tests/integration/test_llama_server.py` | **PASS** | os 4 pulados acima, rodados com `RYX_TEST_LLAMA_SERVER` e `RYX_TEST_GGUF` |
-| Instaladores e pacote | o mesmo com `tests/installer` | **PASS** | 81 testes, nenhum pulado; `pip` falso |
+| Testes unitários | `python3 -m unittest discover -s tests/unit -t .` | **PASS** | 678 testes, nenhum pulado; também no Python 3.11 |
+| Segurança | o mesmo com `tests/security` | **PASS** | 78 testes, nenhum pulado; também no Python 3.11 |
+| Integração | o mesmo com `tests/integration` | **PASS** | 65 testes, nenhum pulado, como root e com o `llama-server`; sem os dois, 9 são pulados |
+| `llama-server` real | `tests/integration/test_llama_server.py` | **PASS** | os 4 testes, dentro dos 65 acima, com `RYX_TEST_LLAMA_SERVER` e `RYX_TEST_GGUF` |
+| Instaladores e pacote | o mesmo com `tests/installer` | **PASS** | 101 testes, nenhum pulado; `pip` falso |
 | Perfil simulado do A15 | o mesmo com `tests/compatibility` | **PASS** | 5 testes; não vale como aparelho |
 | Lint | `ruff check .`, `ruff format --check .`, `ruff check --select S src` | **PASS** | sem achados |
 | Scripts de shell | `shellcheck -s sh install.sh uninstall.sh bootstrap.sh scripts/*.sh` | **PASS** | sem achados |
+| Arquivos da marca | `python scripts/validate-assets.py` | **PASS** | 3 arquivos, nenhum problema |
 | CI neste commit | `tests`, `lint` e `security` | **NOT RUN** | sem resultado quando esta página foi escrita |
 | `pip install --user` fora de venv | job "Instalação isolada" da CI | **NOT RUN** | localmente o `pip` só rodou dentro de venv |
 | macOS neste commit | CI | **NOT RUN** | no `4ae9659` os três passaram; no `2b7197f` dois não acharam máquina e foram cancelados |
 
 ## MVP em 16 passos (§26)
 
-"Linux" é uma máquina só; nos passos do mesh, dois nós nela, falando por um `sshd` real em 127.0.0.1. Isso **não**
-conta como aparelho real.
+"Linux" é uma máquina só. Os passos 5 a 12 rodam entre dois network namespaces ligados por um cabo virtual, cada nó com IP,
+HOME e `sshd` próprios (`tests/integration/test_mvp_lan.py`, precisa de root; a CI pula). Isso **não** conta como aparelho
+real. Abaixo, "LAN" é esse arquivo.
 
 | # | Passo | Linux | Aparelho | Evidência no Linux |
 |---|---|---|---|---|
@@ -75,14 +78,14 @@ conta como aparelho real.
 | 2 | Diagnóstico e capacidades | **PASS** | **NOT RUN** | `ryx doctor` e `ryx scheduler facts`; o que não foi medido aparece como `não medido` |
 | 3 | Tarefa local limitada | **PASS** | **NOT RUN** | ensaio: `ryx tasks submit checksum` e `run`, `SUCCEEDED` |
 | 4 | Reiniciar e recuperar o histórico | **PASS** | **NOT RUN** | `test_envio_fica_na_fila_e_sobrevive_a_reinicio`; reinício do processo, não do sistema |
-| 5 | Parear o segundo aparelho | **PASS** | **BLOCKED** | `test_ping_e_status_pelo_ssh` |
-| 6 | Conferir identidade e permissões | **PASS** | **BLOCKED** | `test_impressao_digital_errada_nao_pareia`, `test_chave_de_host_diferente_nao_conecta` |
-| 7 | Enviar tarefa pela LAN | **NOT RUN** | **BLOCKED** | só pela interface local: `test_tarefa_remota_pelo_ssh` |
-| 8 | Receber e validar o resultado | **PASS** | **BLOCKED** | `test_tarefa_remota_pelo_ssh` |
-| 9 | Desligar o worker no meio | **NOT RUN** | **BLOCKED** | testados em separado: `sshd` fora do ar antes do envio e processo morto no meio de tarefa local |
-| 10 | Estado correto e retry seguro | **PASS** | **BLOCKED** | `test_sshd_fora_do_ar_guarda_o_pedido_e_entrega_depois`, `test_sinal_9_no_meio_da_tarefa_espera_o_prazo_sem_rodar_em_dobro` |
-| 11 | Tarefa incompatível rejeitada | **PASS** | **BLOCKED** | `test_no_incompativel_sai_pelo_que_anunciou` |
-| 12 | Par revogado não reconecta | **PASS** | **BLOCKED** | `test_revogado_nao_entra_nem_com_a_linha_de_volta` |
+| 5 | Parear o segundo aparelho | **PASS** | **BLOCKED** | `test_ping_e_status_pelo_ssh`; LAN: `test_passos_5_a_8_parear_conferir_enviar_e_receber` |
+| 6 | Conferir identidade e permissões | **PASS** | **BLOCKED** | `test_impressao_digital_errada_nao_pareia`, `test_chave_de_host_diferente_nao_conecta`; LAN: o mesmo do passo 5 |
+| 7 | Enviar tarefa pela LAN | **PASS** | **BLOCKED** | LAN: o mesmo do passo 5; rede virtual, não Wi-Fi |
+| 8 | Receber e validar o resultado | **PASS** | **BLOCKED** | `test_tarefa_remota_pelo_ssh`; LAN: o mesmo do passo 5 |
+| 9 | Desligar o worker no meio | **PASS** | **BLOCKED** | LAN: `test_passos_9_e_10_worker_morto_no_meio_da_tarefa` e `test_passos_9_e_10_cabo_solto_no_meio_da_tarefa`; sinal 9 e link derrubado, não corte de energia |
+| 10 | Estado correto e retry seguro | **PASS** | **BLOCKED** | `test_sshd_fora_do_ar_guarda_o_pedido_e_entrega_depois`, `test_sinal_9_no_meio_da_tarefa_espera_o_prazo_sem_rodar_em_dobro`; LAN: os dois do passo 9 |
+| 11 | Tarefa incompatível rejeitada | **PASS** | **BLOCKED** | `test_no_incompativel_sai_pelo_que_anunciou`; LAN: `test_passo_11_tarefa_incompativel_e_rejeitada`, com exigência posta pelo teste |
+| 12 | Par revogado não reconecta | **PASS** | **BLOCKED** | `test_revogado_nao_entra_nem_com_a_linha_de_volta`; LAN: `test_passo_12_par_revogado_nao_reconecta` |
 | 13 | Modelo externo desligado é rejeitado | **PASS** | **NOT RUN** | `test_claude_so_com_teto_e_share`, `test_teto_zero_desliga_e_nem_chama` |
 | 14 | Logs sem segredo | **PASS** | **NOT RUN** | `test_arquivo_de_log_nao_leva_segredo`, `test_json_formatter_mascara_segredos_no_json` |
 | 15 | Instalar e remover | **PASS** | **NOT RUN** | `tests/installer` e o ensaio |
@@ -92,7 +95,7 @@ conta como aparelho real.
 
 - Experimental. Medido em aparelho só no `5597d76`, em 21/10/2026, antes da fila, do mesh, do agendador e da IA
   ([COMPATIBILITY.md](COMPATIBILITY.md)).
-- Mesh testado só com dois nós na mesma máquina. Sem processo em segundo plano: quem reenvia é o `ryx node sync`.
+- Mesh testado só com dois nós na mesma máquina, em duas redes virtuais separadas. Sem processo em segundo plano: quem reenvia é o `ryx node sync`.
 - Tarefas remotas só de leitura (`checksum` e `validate-config`).
 - Instalar precisa de internet, porque o `pip` baixa o `setuptools`.
 - O pacote não é assinado.

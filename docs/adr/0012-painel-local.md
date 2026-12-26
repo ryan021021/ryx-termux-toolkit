@@ -14,7 +14,8 @@ saída, que exige aparelho real. Elas seguem **não concluídas**.
 
 1. **`ryx panel` sobe um servidor HTTP da biblioteca padrão em primeiro plano.** Só em `127.0.0.1`, sem opção de endereço.
    A porta é sorteada; `--port` fixa uma. Nada liga sozinho, e fechar o comando encerra tudo.
-2. **Cada seção chama a função que o comando da CLI usa** (`doctor`, `scheduler facts`, `tasks`, `node`, `ai`). O que não foi
+2. **Cada seção chama a função que o comando da CLI usa** (`doctor`, `scheduler facts`, `tasks`, `node`,
+   `ai`, `automation`, `modules`, `info`). O que não foi
    medido vai como nulo e a tela escreve "desconhecido". Seção ilegível aparece como erro, nunca como vazia.
 3. **Abrir o painel não fala com ninguém.** Presença é a última resposta anotada. Adaptador de IA que só dá para conferir
    abrindo conexão ou processo fica desconhecido, com o comando que confere.
@@ -30,6 +31,10 @@ saída, que exige aparelho real. Elas seguem **não concluídas**.
    inline e o servidor mascara segredo e caractere de controle. A marca é só texto: o Kraken aprovado não está no repositório.
 8. **Os arquivos vão dentro do pacote pip**, ao contrário de `templates/` e `config/`: são código da mesma versão do servidor, e
    uma cópia editável na pasta de dados mudaria o que roda com a sessão aberta.
+9. **Políticas, compatibilidade e o que espera a pessoa são só leitura.** Limites vêm de `scheduler.limits`; rotinas, do
+   orçamento e da mesma recusa de `ryx automation run`; módulos, de `ryx modules`. A compatibilidade mostra o que foi detectado
+   neste nó e o que isso libera ou bloqueia, sem afirmar que a plataforma foi testada. Espera decisão a liberação de par
+   gravada que não vale mais; renovar continua na CLI.
 
 ## Riscos e limites
 
@@ -42,6 +47,6 @@ saída, que exige aparelho real. Elas seguem **não concluídas**.
 - O painel mostra caminhos, nome de arquivo, endereço dos pares e o fim do log. Não mostra chave nem conteúdo ou resultado
   de tarefa. A máscara de segredo pega os formatos conhecidos, não todos.
 - O token vale um acesso: para outro navegador, rode o comando de novo.
-- Fora desta versão: rodar a fila, reenviar, parear, liberar, revogar, aprovações, matriz de compatibilidade e acesso de outro
-  aparelho. Continuam só na CLI.
+- Fora desta versão: rodar a fila, reenviar, parear, liberar, revogar, aprovar ou renovar liberação, matriz de plataformas
+  testadas e acesso de outro aparelho. Continuam só na CLI.
 - Sem teste automático de navegador na suíte (exigiria dependência). A tela foi conferida à mão no Chromium.

@@ -19,6 +19,7 @@ from ryx.permissions import inside
 from ryx.platform import run_text
 from ryx.providers import Provider, ProviderError
 from ryx.registry import Context, ModuleSpec
+from ryx.text import printable
 
 SPEC = ModuleSpec("ai", "IA opcional: detecta ferramentas, pergunta e propõe tarefas")
 NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
@@ -43,7 +44,8 @@ def check_provider(
         return Check(
             name, WARN, "não instalado", "instale o CLI do provider (veja docs/MODULES.md)"
         )
-    version = (runner([path, "--version"]) or "versão desconhecida").splitlines()[0][:VERSION_MAX]
+    first = (runner([path, "--version"]) or "versão desconhecida").splitlines()[0]
+    version = printable(first, VERSION_MAX)
     names = KEY_VARS.get(name, ())
     has_key = any(env.get(var) for var in names)
     key_note = (

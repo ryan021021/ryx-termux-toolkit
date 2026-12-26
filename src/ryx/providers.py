@@ -14,11 +14,16 @@ import http.client
 import json
 import os
 import shutil
+import signal
+import socket
 import subprocess
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
+from decimal import ROUND_DOWN, Decimal
 from typing import Any, Protocol
 
 from ryx.config import is_local_url
@@ -208,6 +213,8 @@ class LlamaServer:
     def _request(self, method: str, path: str, body: object, timeout: float) -> tuple[int, Any]:
         host, port = parse_local_url(self._url)
         deadline = self._clock() + timeout
+        expired = threading.Event()
+        guard: threading.Timer | None = None
         # http.client não lê HTTP_PROXY nem segue redirecionamento: o pedido fica no aparelho.
         connection = http.client.HTTPConnection(host, port, timeout=timeout)
         headers = {"Content-Type": "application/json", "Connection": "close"}
@@ -218,6 +225,16 @@ class LlamaServer:
         try:
             connection.request(method, path, payload, headers)
             sock = connection.sock
+
+            def cut() -> None:
+                expired.set()
+                with suppress(OSError):
+                    sock.shutdown(socket.SHUT_RDWR)
+
+            # O timeout do socket vale por leitura: cabeçalho que pinga passaria do prazo.
+            guard = threading.Timer(max(0, deadline - self._clock()), cut)
+            guard.daemon = True
+            guard.start()
             response = connection.getresponse()
             raw = b""
             while not response.isclosed():  # fecha sozinha ao ler o último byte
@@ -231,6 +248,8 @@ class LlamaServer:
                 raw += chunk
                 if len(raw) > MAX_REPLY_BYTES:
                     raise ProviderError("bad_response", "resposta grande demais")
+            if expired.is_set():
+                raise TimeoutError
             status = response.status
         except TimeoutError as exc:
             # Fechar a conexão faz o llama-server cancelar a geração.
@@ -239,9 +258,13 @@ class LlamaServer:
             why = "nenhum llama-server nesse endereço"
             raise ProviderError("unavailable", why, True) from exc
         except (OSError, http.client.HTTPException, ValueError) as exc:
+            if expired.is_set():
+                raise ProviderError("timeout", f"sem resposta em {timeout:g} s", True) from exc
             why = f"falha na conversa com o llama-server ({type(exc).__name__})"
             raise ProviderError("unavailable", why, True) from exc
         finally:
+            if guard is not None:
+                guard.cancel()
             if response is not None:  # com "Connection: close" a conexão já largou a resposta
                 response.close()
             connection.close()
@@ -324,6 +347,14 @@ class LlamaServer:
 # ---------------------------------------------------------------- Claude Code
 
 
+def _stop_group(process: subprocess.Popen[bytes]) -> None:
+    """Encerra o processo e os filhos dele, que seguiriam gastando depois do prazo ou do Ctrl-C."""
+    if hasattr(os, "killpg"):
+        with suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGKILL)
+    process.kill()
+
+
 class ClaudeCode:
     """Claude Code (`claude -p`), com a conta que a pessoa já conectou. Só texto: sem ferramentas.
 
@@ -336,7 +367,9 @@ class ClaudeCode:
     external = True
 
     def __init__(self, max_usd: float, timeout_s: float, env: Mapping[str, str]) -> None:
-        self._max_usd, self._timeout = max_usd, timeout_s
+        # Quatro casas, sempre para baixo: o teto mandado nunca passa do pedido nem vira 0 calado.
+        limit = Decimal(str(max_usd)).quantize(Decimal("0.0001"), ROUND_DOWN)
+        self._max_usd, self._timeout = limit, timeout_s
         self._env = {name: value for name, value in env.items() if name != KEY_VAR}
 
     def _run(self, args: list[str], text: str, timeout: float) -> tuple[int, Any]:
@@ -344,16 +377,23 @@ class ClaudeCode:
         if binary is None:
             raise ProviderError("unavailable", "Claude Code não instalado")
         try:
-            with tempfile.TemporaryDirectory(prefix="ryx-ai-") as empty:
-                done = subprocess.run(  # noqa: S603
+            with (
+                tempfile.TemporaryDirectory(prefix="ryx-ai-") as empty,
+                subprocess.Popen(  # noqa: S603
                     [binary, *args],
-                    input=text.encode("utf-8"),
-                    capture_output=True,
-                    check=False,
-                    timeout=timeout,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
                     env=self._env,
                     cwd=empty,
-                )
+                    start_new_session=True,  # grupo próprio, para encerrar os filhos junto
+                ) as process,
+            ):
+                try:
+                    stdout, _ = process.communicate(text.encode("utf-8"), timeout)
+                except BaseException:
+                    _stop_group(process)
+                    raise
         except subprocess.TimeoutExpired as exc:
             why = f"sem resposta em {timeout:g} s (o que já foi gerado pode ter custado)"
             raise ProviderError("timeout", why) from exc
@@ -361,17 +401,18 @@ class ClaudeCode:
             why = f"não consegui rodar o Claude Code ({type(exc).__name__})"
             raise ProviderError("unavailable", why) from exc
         try:
-            if len(done.stdout) > MAX_REPLY_BYTES:
+            if len(stdout) > MAX_REPLY_BYTES:
                 raise ValueError
-            return done.returncode, json.loads(done.stdout)
+            return process.returncode, json.loads(stdout)
         except (ValueError, RecursionError) as exc:
-            why = f"o Claude Code não respondeu em JSON (saída {done.returncode})"
+            why = f"o Claude Code não respondeu em JSON (saída {process.returncode})"
             raise ProviderError("bad_response", why) from exc
 
     def probe(self) -> Status:
         """Não faz pergunta nenhuma, então não gasta."""
         if self._max_usd <= 0:
-            return Status(DISABLED, "gasta a sua conta; para ligar, defina ai.claude_max_usd")
+            why = "gasta a sua conta; ligue com ai.claude_max_usd (mínimo 0.0001)"
+            return Status(DISABLED, why)
         try:
             _code, data = self._run(["auth", "status", "--json"], "", PROBE_TIMEOUT_S * 3)
         except ProviderError as exc:
@@ -389,7 +430,7 @@ class ClaudeCode:
             raise ProviderError("disabled", "claude está desligado: defina ai.claude_max_usd")
         args = ["-p", "--output-format", "json", "--safe-mode", "--strict-mcp-config"]
         args += ["--tools", "", "--no-session-persistence", "--system-prompt", system]
-        args += ["--max-budget-usd", f"{self._max_usd:.4f}", *extra]
+        args += ["--max-budget-usd", f"{self._max_usd:f}", *extra]
         code, data = self._run(args, text, self._timeout)
         if not isinstance(data, dict):
             raise ProviderError("bad_response", "resposta com formato inesperado")
@@ -414,7 +455,7 @@ class ClaudeCode:
         read = [_count(usage.get(part)) for part in parts]
         known = [value for value in read if value is not None]
         cost = data.get("total_cost_usd")
-        valid = isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost >= 0
+        valid = isinstance(cost, (int, float)) and not isinstance(cost, bool) and 0 <= cost < 1e6
         stop = {"end_turn": "end", "max_tokens": "limit"}.get(
             str(data.get("stop_reason")), "unknown"
         )

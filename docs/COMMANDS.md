@@ -163,7 +163,10 @@ Mostra o mesmo que `doctor`, `scheduler facts`, `tasks list`, `node list`, `node
 para medir a presença use `ryx node check`; para o estado dos adaptadores, `ryx ai status`.
 
 A página tem cinco abas: Geral (avisos, mapa dos pares, medidas e últimas tarefas), Tarefas (com filtro por estado), Mesh,
-Sistema e Registro (do mais novo para o mais antigo).
+Sistema e Registro (do mais novo para o mais antigo). A aba Sistema tem três páginas: Checagens, Políticas (limites do
+perfil, teto de gasto da IA, rotinas e módulos) e Compatibilidade (o que foi detectado neste nó e o que isso libera ou
+bloqueia). A aba Mesh avisa quando a liberação de um par deixou de valer e mostra o comando para liberar de novo. Nada disso
+se muda pelo painel.
 
 A única ação é cancelar tarefa em `QUEUED`: a tela simula, pede confirmação e faz o mesmo que
 `ryx tasks cancel ID --apply`. Módulo desligado em `modules.toml` some do painel também.

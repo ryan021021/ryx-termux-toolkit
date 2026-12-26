@@ -124,6 +124,8 @@ def _backup_config(ctx: Context) -> int:
     except BackupError as exc:
         raise UserError(str(exc)) from exc
     ctx.out(f"backup criado: {result.archive} ({result.files} arquivo(s))")
+    for note in result.skipped:
+        ctx.out(f"ignorado: {note}")
     return 0
 
 
@@ -206,21 +208,60 @@ def _history(ctx: Context) -> dict[str, Any]:
         raise UserError(str(exc)) from exc
 
 
+def _pause_left(routine: Routine, runs: Mapping[str, Any]) -> float:
+    """Segundos de pausa que faltam, nunca mais que o próprio cooldown."""
+    cooldown = routine.budget.cooldown_seconds
+    last = runs.get(routine.name, {}).get("last_run_at")
+    if not cooldown or isinstance(last, bool) or not isinstance(last, (int, float)):
+        return 0
+    return min(last + cooldown - _now(), cooldown)
+
+
+def _refuse_paused(routine: Routine, wait: float) -> None:
+    if wait > 0:
+        raise UserError(
+            f"rotina em pausa: {routine.name} rodou há pouco; espere {math.ceil(wait)}s "
+            f"(cooldown_seconds={routine.budget.cooldown_seconds})"
+        )
+
+
+def refuse_now(ctx: Context, routine: Routine) -> None:
+    """Tudo o que faria `run` recusar agora, com a pausa. Só lê: é o que o painel mostra."""
+    _guard(ctx, routine)
+    if routine.budget.cooldown_seconds:
+        _refuse_paused(routine, _pause_left(routine, _history(ctx)))
+
+
+def _start_pause(ctx: Context, routine: Routine) -> None:
+    """Confere e grava a pausa antes de rodar, numa trava só.
+
+    Gravar só no fim deixaria passar o segundo processo e o que morreu no meio.
+    """
+    waits: list[float] = []
+
+    def change(data: dict[str, Any]) -> None:
+        runs, now = data["automation"], _now()
+        waits.append(_pause_left(routine, runs))
+        if waits[0] > 0:
+            # Relógio que voltou: a pausa recomeça agora, em vez de durar até a hora antiga.
+            entry = runs[routine.name]
+            entry["last_run_at"] = min(entry["last_run_at"], now)
+        else:
+            runs[routine.name] = {"last_run_at": now, "last_result": "em andamento", "attempts": 0}
+
+    try:
+        update_state(ctx.paths.state_file, change)
+    except (StateError, OSError) as exc:
+        why = f"não gravei o início de {routine.name}, e sem isso a pausa não vale: {exc}"
+        raise UserError(why) from exc
+    _refuse_paused(routine, waits[0])
+
+
 def _guard(ctx: Context, routine: Routine) -> None:
-    """Recusa, explicando o motivo, o que o orçamento não deixa rodar agora."""
+    """Recusa, explicando o motivo, o que o orçamento não deixa rodar agora (fora a pausa)."""
     budget = routine.budget
     if not budget.enabled:
         raise UserError(f"rotina desligada no orçamento: {routine.name} (enabled=false)")
-    if budget.cooldown_seconds:
-        last = _history(ctx).get(routine.name, {}).get("last_run_at")
-        if isinstance(last, (int, float)) and not isinstance(last, bool):
-            # Relógio que voltou no tempo não estica a pausa além do próprio cooldown.
-            wait = min(last + budget.cooldown_seconds - _now(), budget.cooldown_seconds)
-            if wait > 0:
-                raise UserError(
-                    f"rotina em pausa: {routine.name} rodou há pouco; espere {math.ceil(wait)}s "
-                    f"(cooldown_seconds={budget.cooldown_seconds})"
-                )
     if budget.require_charging:
         charging, evidence = capabilities.read_charging(ctx.platform.is_termux)
         if charging is not True:
@@ -300,6 +341,11 @@ def _run(ctx: Context, args: argparse.Namespace) -> int:
         raise UserError(f"rotina desconhecida: {args.name} (veja: ryx automation list)")
     _guard(ctx, routine)
     decision = decide(_effective_risk(routine), args.apply, args.yes)
+    if routine.budget.cooldown_seconds:
+        if decision.execute and routine.risk is not Risk.READ:
+            _start_pause(ctx, routine)
+        else:
+            _refuse_paused(routine, _pause_left(routine, _history(ctx)))
     if not decision.execute:
         ctx.out(f"[simulação] {routine.name}: {routine.summary} ({decision.reason})")
         return 0

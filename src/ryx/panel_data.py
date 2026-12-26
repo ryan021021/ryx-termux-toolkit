@@ -13,26 +13,28 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
+import signal
 import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Mapping
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from ryx import __version__, capabilities, mesh, mesh_tasks, providers
+from ryx import __version__, boot, capabilities, locks, mesh, mesh_tasks, providers, scheduler
 
 # O painel precisa ler a config e os módulos exatamente como a CLI lê.
 from ryx.cli import _load as load_settings
 from ryx.config import AI_ADAPTERS, ConfigError
 from ryx.facts import measure_facts
 from ryx.logger import redact
-from ryx.modules import UserError, diagnostics, tasks, worst
-from ryx.permissions import Plan
+from ryx.modules import UserError, automation, diagnostics, server, tasks, worst
+from ryx.permissions import Plan, Risk
 from ryx.providers import ProviderError
-from ryx.registry import Context
+from ryx.registry import Context, build_registry
 from ryx.state import StateError
 from ryx.taskqueue import QUEUED, RUNNING, TaskError, describe_args, open_queue
 
@@ -110,6 +112,39 @@ def _peer(ctx: Context, peer_id: str, peer: Mapping[str, Any]) -> Section:
     }
 
 
+def _queued_from(ctx: Context, peer_id: str, kind: str) -> int | None:
+    try:
+        found = open_queue(ctx.paths).list_tasks()
+    except StateError:
+        return None
+    return sum(
+        task["state"] == QUEUED
+        and task["kind"] == kind
+        and (task.get("origin") or {}).get("peer") == peer_id
+        for task in found
+    )
+
+
+def _lapsed(ctx: Context, peer_id: str, peer: Mapping[str, Any]) -> list[Section]:
+    """Liberação gravada que `granted` não aceita mais: só a pessoa pode liberar de novo."""
+    grants = peer.get("grants", {})
+    if peer["state"] != "AUTHORIZED":
+        return []
+    if not isinstance(grants, dict):
+        raise mesh.MeshError(f"liberações do par {peer_id} com formato inválido")
+    known = mesh_tasks.remote_kinds()
+    return [
+        {
+            "peer": peer_id,
+            "name": peer["name"],
+            "kind": kind,
+            "can_renew": kind in known,
+            "queued": _queued_from(ctx, peer_id, kind),
+        }
+        for kind in sorted(set(grants) - set(mesh_tasks.granted(peer_id, peer)))
+    ]
+
+
 def read_mesh(ctx: Context) -> Section:
     identity = mesh.load_identity(ctx.paths)
     peers = mesh.load_peers(ctx.paths)
@@ -117,6 +152,9 @@ def read_mesh(ctx: Context) -> Section:
         "node_id": identity.node_id if identity else None,
         "fingerprint": identity.key.fingerprint if identity else None,
         "peers": [_peer(ctx, peer_id, peers[peer_id]) for peer_id in sorted(peers)],
+        "waiting": [
+            item for peer_id in sorted(peers) for item in _lapsed(ctx, peer_id, peers[peer_id])
+        ],
     }
 
 
@@ -167,6 +205,134 @@ def _adapter(ctx: Context, name: str, env: Mapping[str, str]) -> Section:
 
 def read_ai(ctx: Context, env: Mapping[str, str]) -> Section:
     return {"adapters": [_adapter(ctx, name, env) for name in AI_ADAPTERS]}
+
+
+def read_modules(flags: dict[str, bool]) -> Section:
+    """O mesmo que `ryx modules`."""
+    return {
+        "items": [
+            {"name": spec.name, "summary": spec.summary, "enabled": enabled}
+            for spec, enabled in build_registry(flags).specs()
+        ]
+    }
+
+
+def read_policy(ctx: Context, measured: Section, ai_enabled: bool) -> Section:
+    """Limites que o agendador aplica agora, já apertados em aparelho de pouca memória."""
+    # O perfil vem da config de agora; a medida guardada pode ter até MEASURE_TTL_S segundos.
+    profile = ctx.config.get("worker", "profile")
+    facts = scheduler.read_facts({**measured, "profile": profile})
+    limits = scheduler.limits(facts)
+    if limits is None:
+        raise UserError("perfil do nó desconhecido")
+    return {
+        "profile": facts.profile,
+        "limits": asdict(limits),
+        "tightened": (
+            None
+            if facts.mem_total_mb is None
+            else limits != scheduler.PROFILES[facts.profile or ""]
+        ),
+        "mobile": facts.mobile,
+        "ai_enabled": ai_enabled,
+        "ai_max_usd": ctx.config.get("ai", "claude_max_usd"),
+    }
+
+
+def _refusal(ctx: Context, routine: automation.Routine) -> str | None:
+    """Por que `ryx automation run` recusaria a rotina agora, antes de olhar --apply."""
+    try:
+        automation.refuse_now(ctx, routine)
+    except UserError as exc:
+        return str(exc)
+    return None
+
+
+def _routine(routine: automation.Routine, refusal: str | None) -> Section:
+    budget = routine.budget
+    return {
+        "name": routine.name,
+        "summary": routine.summary,
+        "enabled": budget.enabled,
+        "refusal": refusal,
+        "max_attempts": budget.max_attempts,
+        "cooldown_seconds": budget.cooldown_seconds,
+        "max_runtime_seconds": budget.max_runtime_seconds,
+        "require_charging": budget.require_charging,
+        "allow_cellular_data": budget.allow_cellular_data,
+        "uses_network": routine.uses_network,
+        # Rotina sensível pede --yes mesmo sem o orçamento exigir: vale o que a CLI faz.
+        "needs_yes": automation._effective_risk(routine) is Risk.SENSITIVE,
+    }
+
+
+def read_platform(ctx: Context) -> Section:
+    """O que `ryx info` detectou. Texto vazio quer dizer que o sistema não respondeu."""
+    info = ctx.platform
+    return {
+        "system": info.system or None,
+        "machine": info.machine or None,
+        "python": info.python or None,
+        "min_python": ".".join(str(part) for part in capabilities.MIN_PYTHON),
+        "is_termux": info.is_termux,
+        "termux_version": info.termux_version,
+        "android_release": info.android_release,
+        "android_sdk": info.android_sdk,
+    }
+
+
+def _boot_gate(ctx: Context) -> tuple[bool, str]:
+    """Pergunta à simulação de `ryx automation boot install`, que não grava nem abre processo."""
+    args = argparse.Namespace(action="boot", boot_action="install", apply=False, yes=False)
+    try:
+        automation.run(args, replace(ctx, out=lambda _line: None))
+    except UserError as exc:
+        return False, str(exc)
+    return True, f"script do Termux:Boot: {boot.inspect(ctx.paths.home)}"
+
+
+def _packages_gate(ctx: Context) -> tuple[bool, str]:
+    if ctx.platform.is_termux and shutil.which("pkg") is not None:
+        return True, "comando pkg encontrado"
+    return False, "só funciona no Termux, com o comando pkg"
+
+
+def _server_gate(ctx: Context) -> tuple[bool, str]:
+    if ctx.platform.is_termux:  # aqui a checagem abriria conexão: só o comando faz
+        return True, "para checar: ryx server status"
+    return False, server.run_checks(ctx)[0].detail
+
+
+def _time_limit_gate(_ctx: Context) -> tuple[bool, str]:
+    if hasattr(signal, "SIGALRM"):
+        return True, "rotina que passa do tempo é interrompida"
+    return False, "sem SIGALRM neste sistema: a rotina roda sem limite de tempo"
+
+
+def _lock_gate(_ctx: Context) -> tuple[bool, str]:
+    if locks.KERNEL_LOCK:
+        return True, "a trava some junto com o processo que morrer"
+    return False, "sem flock neste sistema: trava de processo morto precisa ser apagada à mão"
+
+
+# (nome na tela, módulo dono, quem responde)
+GATES: tuple[tuple[str, str | None, Callable[[Context], tuple[bool, str]]], ...] = (
+    ("Rodar a fila ao ligar o aparelho", "automation", _boot_gate),
+    ("Instalar pacotes", "packages", _packages_gate),
+    ("Checar o servidor SSH", "server", _server_gate),
+    ("Limite de tempo das rotinas", "automation", _time_limit_gate),
+    ("Trava da fila à prova de queda", None, _lock_gate),
+)
+
+
+def read_gates(ctx: Context, flags: Mapping[str, bool]) -> Section:
+    """O que este sistema libera ou bloqueia, pelas mesmas condições que os comandos conferem."""
+    items = []
+    for name, module, ask in GATES:
+        enabled = module is None or flags.get(module, False)
+        ok, detail = ask(ctx) if enabled else (None, f"módulo {module} desligado em modules.toml")
+        items.append({"name": name, "enabled": enabled, "ok": ok, "detail": detail})
+    return {"items": items}
 
 
 def read_log(path: Path) -> Section:
@@ -254,22 +420,44 @@ class Service:
                 return {"status": "off", "detail": f"módulo {module} desligado em modules.toml"}
             return self._read(read)
 
+        def always(problem: str | None, read: Callable[[], Section]) -> Section:
+            return {"status": "error", "detail": problem} if problem else self._read(read)
+
+        def node() -> Section:
+            return self._cached("node", lambda: measure_node(ctx))
+
         found = {
             "version": __version__,
             "system": ctx.platform.system,
             "is_termux": ctx.platform.is_termux,
             "health": section("diagnostics", lambda: self._cached("health", lambda: measure(ctx))),
-            "node": section(
-                "scheduler",
-                lambda: read_node(ctx, self._cached("node", lambda: measure_node(ctx))),
-            ),
+            "node": section("scheduler", lambda: read_node(ctx, node())),
             "tasks": section("tasks", lambda: read_tasks(ctx)),
             "mesh": section("node", lambda: read_mesh(ctx)),
             "outbox": section("node", lambda: read_outbox(ctx)),
             "ai": section("ai", lambda: read_ai(ctx, self._env)),
+            # `ryx modules` responde com config.toml inválido; só modules.toml inválido o derruba.
+            "modules": always(None if flags else error, lambda: read_modules(flags)),
+            "policy": always(error, lambda: read_policy(ctx, node(), flags["ai"])),
+            "routines": section("automation", lambda: self._routines(ctx)),
+            "platform": section("diagnostics", lambda: read_platform(ctx)),
+            "gates": always(error, lambda: read_gates(ctx, flags)),
             "log": self._read(lambda: read_log(ctx.paths.log_file)),
         }
         return clean(found)
+
+    def _routines(self, ctx: Context) -> Section:
+        items = []
+        for routine in automation.ROUTINES.values():
+
+            def ask(routine: automation.Routine = routine) -> Section:
+                return {"refusal": _refusal(ctx, routine)}
+
+            # Medir a tomada abre processo; o resto (pausa, desligada) é lido na hora.
+            slow = routine.budget.require_charging
+            found = self._cached(f"routine {routine.name}", ask) if slow else ask()
+            items.append(_routine(routine, found["refusal"]))
+        return {"items": items}
 
     def _read(self, read: Callable[[], Section]) -> Section:
         """Uma seção ilegível não derruba as outras, e nunca aparece como vazia."""

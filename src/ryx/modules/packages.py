@@ -20,7 +20,7 @@ DPKG_NOT_FOUND = 1  # dpkg-query -W sai com 1 quando nenhum pacote casa com o no
 
 
 def validate_names(names: list[str]) -> list[str]:
-    bad = [n for n in names if not PACKAGE_RE.match(n)]
+    bad = [n for n in names if not PACKAGE_RE.fullmatch(n)]
     if bad:
         raise UserError("nome de pacote inválido: " + ", ".join(repr(b) for b in bad))
     return names
@@ -89,7 +89,10 @@ def _install(ctx: Context, args: argparse.Namespace) -> int:
     try:
         done = subprocess.run(command, timeout=INSTALL_TIMEOUT_S, check=False)  # noqa: S603
     except subprocess.TimeoutExpired as exc:
-        raise UserError(f"pkg passou de {INSTALL_TIMEOUT_S}s e foi interrompido") from exc
+        raise UserError(
+            f"pkg passou de {INSTALL_TIMEOUT_S}s e foi interrompido, mas o apt pode continuar em "
+            "segundo plano; confira com ryx packages check antes de repetir"
+        ) from exc
     return done.returncode
 
 

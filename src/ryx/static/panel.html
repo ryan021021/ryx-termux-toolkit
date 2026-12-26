@@ -15,7 +15,7 @@
   <nav class="tabs" aria-label="Seções do painel">
     <a href="#geral" aria-current="page">Geral</a>
     <a href="#tarefas">Tarefas<span class="badge" id="n-tarefas"></span></a>
-    <a href="#mesh">Mesh</a>
+    <a href="#mesh">Mesh<span class="badge" id="n-mesh"></span></a>
     <a href="#sistema">Sistema<span class="badge" id="n-sistema"></span></a>
     <a href="#registro">Registro</a>
   </nav>
@@ -57,6 +57,11 @@
       <div data-body="pares"><p class="quiet">Carregando…</p></div>
     </section>
   </div>
+  <nav class="parts" id="partes" aria-label="Partes de Sistema" hidden>
+    <a href="#sistema">Checagens</a>
+    <a href="#politicas">Políticas</a>
+    <a href="#compatibilidade">Compatibilidade</a>
+  </nav>
   <div class="view" id="v-sistema" hidden>
     <section aria-labelledby="t-checagens">
       <h1 id="t-checagens">Checagens</h1>
@@ -72,6 +77,32 @@
         <div data-body="ia"><p class="quiet">Carregando…</p></div>
       </section>
     </div>
+  </div>
+  <div class="view" id="v-politicas" hidden>
+    <section aria-labelledby="t-politicas">
+      <h1 id="t-politicas">Políticas</h1>
+      <div data-body="limites"><p class="quiet">Carregando…</p></div>
+    </section>
+    <div class="pair">
+      <section aria-labelledby="t-rotinas">
+        <h2 id="t-rotinas">Rotinas de automação</h2>
+        <div data-body="rotinas"><p class="quiet">Carregando…</p></div>
+      </section>
+      <section aria-labelledby="t-modulos">
+        <h2 id="t-modulos">Módulos</h2>
+        <div data-body="modulos"><p class="quiet">Carregando…</p></div>
+      </section>
+    </div>
+  </div>
+  <div class="view" id="v-compatibilidade" hidden>
+    <section aria-labelledby="t-compatibilidade">
+      <h1 id="t-compatibilidade">Compatibilidade</h1>
+      <div data-body="plataforma"><p class="quiet">Carregando…</p></div>
+    </section>
+    <section aria-labelledby="t-efeitos">
+      <h2 id="t-efeitos">O que isso libera ou bloqueia</h2>
+      <div data-body="efeitos"><p class="quiet">Carregando…</p></div>
+    </section>
   </div>
   <div class="view" id="v-registro" hidden>
     <section aria-labelledby="t-registro">

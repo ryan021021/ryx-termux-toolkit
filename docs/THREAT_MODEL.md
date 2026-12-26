@@ -31,11 +31,12 @@ do celular pessoal.
 | T2 | Injeção pela CLI (argumento vira comando) | B1, B3 | subprocess só com lista, sem `shell=True` | `tests/security/test_cli_injection.py`, `test_static_scan.py` |
 | T3 | Chave de API vazando em log ou saída | B1, B3 | `logger` mascara, `ai check` nunca mostra a chave | `tests/unit/test_logger.py`, `test_ai.py` |
 | T4 | Bloco do shell estraga o `.bashrc` ou age num symlink | B2 | bloco gerenciado com backup e remoção byte a byte; **rc que é link é seguido de propósito** (`shell.py:148`, dotfiles): grava no alvo com backup do conteúdo. **Lacuna aberta:** alvo fora do `$HOME` não é recusado | `tests/unit/test_shell.py::test_rc_symlink_grava_no_alvo_e_faz_backup_do_conteudo` (prova que segue o link; não há teste de recusa) |
-| T5 | Simulação que grava (`--apply` ausente e algo muda) | B1 | `decide()` | `tests/integration/test_cli.py` (falta prova por varredura do disco antes/depois) |
-| T6 | `state.json` ou config corrompidos derrubam ou enganam o ryx | B4 | validação de tipos e erro claro | `tests/unit/test_state.py`, `test_config.py` |
+| T5 | Simulação que grava (`--apply` ausente e algo muda) | B1 | `decide()` | `tests/integration/test_cli.py`; `tests/security/test_dry_run.py` compara o disco antes e depois de 18 comandos |
+| T6 | `state.json` ou config corrompidos derrubam ou enganam o ryx | B4 | validação de tipos e erro claro; mudança do `state.json` com trava entre processos | `tests/unit/test_state.py` (com `test_mudancas_simultaneas_nao_se_perdem`), `test_config.py` |
 | T7 | Corrida entre conferir e restaurar (TOCTOU) | B2 | backup aberto uma vez só, gravado contra o manifesto já conferido e com o hash refeito; pastas do destino percorridas com `dir_fd` sem seguir link; sem `--overwrite`, arquivo que aparece no meio não é apagado. No Windows não há `dir_fd`: resta uma janela curta para trocar uma pasta por link | `test_hostile_backup.py::CorridaTest` |
-| T8 | Manifesto de backup gigante esgota memória | B2 | tetos: manifesto de 16 MiB, 50 mil arquivos, 32 MiB de cabeçalho seguido, 4 KiB do `.sha256`; restauração confere o espaço livre antes. Sem teto de tempo: um `.tar.gz` que expande muito ainda gasta processador na verificação | `test_hostile_backup.py::TamanhoTest` |
+| T8 | Manifesto de backup gigante esgota memória | B2 | tetos: manifesto de 16 MiB, 50 mil arquivos, 32 MiB de cabeçalho seguido, 4 KiB do `.sha256`; restauração confere o espaço livre antes; membro esparso ou link é recusado sem ler, e membro repetido é lido uma vez. Sem teto de tempo: um `.tar.gz` que expande muito ainda gasta processador na verificação | `test_hostile_backup.py::TamanhoTest` |
 | T9 | Ferramenta externa trava | B3 | `timeout=` obrigatório (checado por AST) | `tests/security/test_static_scan.py::SubprocessTimeoutTest` (desde 90ba62e); mutante que tira o `timeout` do `run_text` reprova (21/10) |
+| T10 | Texto de backup, config ou versão de ferramenta mexe no terminal | B2, B3 | `printable` nas mensagens | `test_texto_do_manifesto_nao_mexe_no_terminal`, `test_erro_nao_leva_escape_do_arquivo_ao_terminal`, `test_versao_nao_mexe_no_terminal` |
 
 ## Ameaças do mesh
 
@@ -73,7 +74,7 @@ As correções da revisão de 26/12/2026 têm ainda 36 mutantes próprios (S1 a 
 | # | Ameaça | Controle exigido | Teste |
 |---|---|---|---|
 | A1 | Saída de modelo vira comando | `ryx ai propose` só aceita tipo da lista e caminho da pasta de config, mostra o comando e não executa (ADR-0009) | `tests/unit/test_providers.py` (`AcaoTest`, `CliTest`) |
-| A2 | Fallback silencioso para provedor pago | o único adaptador que gasta (`claude`) nasce com teto 0, exige `--share` e tem teto por pergunta; falha não troca de adaptador; o `llama` só fala com o loopback (ADR-0009) | `tests/unit/test_providers.py` (`LlamaTest`, `ClaudeTest`, `CliTest`), `test_config.py` |
+| A2 | Fallback silencioso para provedor pago | o único adaptador que gasta (`claude`) nasce com teto 0, exige `--share` e tem teto por pergunta; falha não troca de adaptador; teto arredondado para baixo; prazo ou interrupção encerra o processo e os filhos (se o ryx morrer com o sinal 9, a pergunta em curso pode seguir); o `llama` só fala com o loopback (ADR-0009) | `tests/unit/test_providers.py` (`LlamaTest`, `ClaudeTest`, `CliTest`), `test_config.py` |
 | A3 | Prompt de repositório baixado manda o agente agir | parcial: nenhum comando manda arquivo ou repositório ao modelo, e a saída cai no controle da A1; marcar conteúdo externo é exigido antes do primeiro que mandar | — |
 
 ## Fora do escopo
@@ -86,6 +87,8 @@ serviços do projeto `celular` (só os achados que afetam o ryx entram aqui).
 T7 e T8 foram corrigidos em 25/12/2026, com o que ainda resta escrito na linha de cada um. Sem prazo, propostos em
 26/12/2026 e à espera do mantenedor:
 
+- Relógio atrasado: a ordem dos backups vem da data no nome, então um backup feito com o relógio atrasado parece o mais
+  velho e o `prune` pode apagá-lo.
 - P7: o cookie do painel é visível a outro servidor em `127.0.0.1` aberto no mesmo navegador.
 - Par autorizado pode repetir `capabilities` e gastar bateria: cada pedido mede o aparelho.
 - Par que mente medidas ótimas atrai tarefas enviadas com `--share`. Ele só vê o que o dono aceitou compartilhar, e o
