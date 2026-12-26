@@ -8,7 +8,7 @@ devolve a tarefa à fila (retry limitado) ou a marca FAILED. Resultado que chega
 ou depois de uma recuperação é descartado: nunca é gravado por cima do estado de quem a
 recuperou.
 
-Garantia: no máximo uma reivindicação por vez (lock `tasks.lock` com O_EXCL em cada alteração).
+Garantia: no máximo uma reivindicação por vez (trava `tasks.lock` em cada alteração).
 Execução é pelo menos uma vez; as tarefas embutidas são só leitura, então repetir não muda nada.
 
 Tarefa vinda de outro nó (`submit_remote`) traz uma chave escolhida por quem envia: a mesma chave do
@@ -24,13 +24,14 @@ import os
 import tomllib
 import uuid
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from ryx import capabilities, config
+from ryx.locks import LockBusy, exclusive
 from ryx.paths import Paths
 from ryx.permissions import inside, safe_relative
 from ryx.scheduler import LIGHT, Requirements
@@ -310,21 +311,11 @@ class TaskQueue:
 
     @contextmanager
     def _locked(self) -> Iterator[None]:
-        lock = self.path.with_name(LOCK_NAME)
-        lock.parent.mkdir(parents=True, exist_ok=True)
         try:
-            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        except FileExistsError as exc:
-            raise TaskBusy(
-                "outra operação da fila está em andamento; se nenhuma estiver rodando, apague "
-                f"{lock}"
-            ) from exc
-        try:
-            os.write(fd, str(os.getpid()).encode("ascii"))
-            yield
-        finally:
-            os.close(fd)
-            lock.unlink(missing_ok=True)
+            with exclusive(self.path.with_name(LOCK_NAME)):
+                yield
+        except LockBusy as exc:
+            raise TaskBusy(f"outra operação da fila está em andamento; {exc}") from exc
 
     def _mutate(self, change: Callable[[dict[str, Any], datetime], Any]) -> Any:
         """Lê, aplica `change` e grava. Se `change` levantar, nada é gravado."""
@@ -448,6 +439,12 @@ class TaskQueue:
             outcome = ("fail", None, str(exc))
         except OSError as exc:
             outcome = ("transient", None, f"erro de leitura: {exc.strerror or exc}")
+        except KeyboardInterrupt:
+            # Volta para a fila já, sem esperar o lease. Se nem isso der, o lease resolve depois.
+            why = "interrompida antes de terminar"
+            with suppress(TaskError, StateError, OSError):
+                self._finish(task_id, claim["attempts"], ("transient", None, why))
+            raise
         return self._finish(task_id, claim["attempts"], outcome)
 
     def run_pending(self) -> list[dict[str, Any]]:
