@@ -45,6 +45,31 @@ ter chegado.
    respondia "já revogado". O RPC já recusava o par nesse intervalo.
 8. **A chave privada do nó não entra no backup de carona numa pasta.** Só se `--path` apontar para o próprio arquivo.
 
+## Nota: par hostil ou revogado
+
+A revisão de segurança de 26/12/2026 mostrou que um par autorizado podia parar ou enganar o outro nó. A ADR-0004 não muda:
+o transporte continua sendo o OpenSSH com comando forçado. O que se acrescentou:
+
+1. **A linha diz qual chave entrou** (`--key SHA256:...`), e o RPC confere contra o registro. Sem isso, uma linha antiga que
+   voltasse valia pela chave nova. Linha sem `--key` só existe em instalação de desenvolvimento: ela é **recusada**, com
+   mensagem que manda parear de novo. Aceitá-la deixaria aberto o caso que a conferência fecha. Qualquer `pair` ou `revoke`
+   regrava o bloco inteiro no formato novo.
+2. **Cada par tem nome próprio no `known_hosts`** (`HostKeyAlias=ryx-peer-ID`). Por endereço, um par que herdasse o IP de
+   outro respondia por ele. Arquivo no formato antigo é refeito a partir do `peers.json`, onde a chave já estava fixada.
+3. **Limites do par:** 10 s para a mensagem chegar, 4 conexões por par, 64 KiB por resposta, contados durante a leitura. As
+   vagas são travas do kernel, que se soltam se o processo morrer; no Windows não há teto. No `sync`, um par que não responde
+   ou que passou de 10 s fica para a próxima rodada; no pior caso segura os outros por esses 10 s mais uma chamada.
+4. **A liberação é relida logo antes de executar**, e `revoke` e `deny` cancelam o que estava na fila. Tarefa que já está
+   rodando termina: são segundos, e só de leitura.
+5. **No `pair`, o registro é gravado por último; no `revoke`, primeiro.** Corte no meio sempre deixa o par sem acesso.
+6. **Chave de par revogado pede confirmação própria**, porque o `node_id` é escolhido por quem se apresenta.
+7. **O par recebe só motivo escrito para ele.** O detalhe vai para `state/rpc.log`, com no máximo 256 KiB mais uma cópia.
+
+Limites: o ryx procura chave solta em `authorized_keys` e `authorized_keys2` da pasta pessoal, não em outro
+`AuthorizedKeysFile`. Ele avisa e não apaga linha que não escreveu. As 4 vagas limitam as mensagens, não as conexões: cada
+uma ainda custa um `sshd` e um Python até ser recusada. Quem falha antes do RPC (config inválida neste nó) não deixa linha
+no `rpc.log`.
+
 ## Backup e recuperação do coordenador
 
 `ryx backup create` guarda a pasta de config e o `state.json`. **Não guarda** a fila (`tasks.json`), a fila de saída
@@ -81,4 +106,5 @@ pode devolver acesso; (b) se a chave privada do nó pode ter backup, e protegida
 
 `tests/integration/test_failures.py` (processos reais, sinal 9, sshd local e gravação recusada pelo kernel),
 `test_mesh_ssh.py` (sshd fora do ar e de volta), `tests/unit/test_mesh_tasks.py::FalhaTest`, `test_taskqueue.py`,
-`test_mesh.py`, `test_state.py` e `test_backup.py`.
+`test_mesh.py`, `test_state.py` e `test_backup.py`. A nota: `test_rpc_cli.py`, `RevogaTest`, `ParHostilTest`,
+`test_dispatch.py` e os dois arquivos com sshd real.
