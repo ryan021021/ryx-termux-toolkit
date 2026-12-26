@@ -53,6 +53,11 @@ class DetectTest(unittest.TestCase):
 
 
 class RunTextTest(unittest.TestCase):
+    def test_saida_fora_do_utf8_nao_derruba(self):
+        code = "import sys; sys.stdout.buffer.write(b'v1 \\xff')"
+        self.assertEqual(run_text([sys.executable, "-c", code]), "v1 \ufffd")
+        self.assertEqual(run_status([sys.executable, "-c", code]), (0, "v1 \ufffd"))
+
     def test_comando_inexistente_devolve_none(self):
         self.assertIsNone(run_text(["comando-que-nao-existe-ryx"]))
 
