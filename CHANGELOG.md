@@ -70,6 +70,18 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 - `docs/COMPATIBILITY.md`: matriz de compatibilidade com PASS, FAIL, BLOCKED, NOT RUN e NOT VERIFIED.
 
 ### Corrigido
+- Backup: nome com barra invertida ou nomes que colidem não geram mais backup impossível de restaurar; o `prune` não conta
+  arquivo vazio; a restauração confere choques de arquivo e pasta antes de gravar; o que ficou de fora é avisado, também em
+  `automation run backup-config`; o arquivo vai ao disco antes de ganhar o nome.
+- Backup hostil: membro esparso ou repetido não gasta processador sem limite.
+- `state.json`: trava entre processos (`state.lock`). A pausa de uma rotina é gravada antes de rodar e não se estende se o
+  relógio voltar.
+- IA: prazo ou Ctrl-C encerra o `claude` e os filhos dele; o teto nunca arredonda para cima, e abaixo de 0.0001 fica
+  desligado; o prazo do `llama` vale também para o cabeçalho.
+- Fila: tarefa com registro estragado falha sozinha e não para as outras.
+- Shell: `uninstall` devolve as linhas em branco do fim do arquivo; link em círculo é recusado.
+- Ferramenta externa que responde fora do UTF-8 não derruba `ryx ai check` nem `ryx packages check`; texto de backup, config
+  ou versão de ferramenta não mexe mais no terminal.
 - No Termux, o `install.sh` usava `pip --user` por não reconhecer `TERMUX_VERSION`.
 - Origem incompleta, pasta de dados inviável ou trocada por link param o `install.sh` antes do pip, e não depois.
 - `pip` interrompido não deixa pastas temporárias, e senha em `RYX_REPO_URL` ou `RYX_PIP_ARGS` não aparece mais nas

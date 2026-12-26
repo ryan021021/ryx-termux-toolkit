@@ -37,7 +37,8 @@ ter chegado.
    trabalho feito e prendia a tarefa até o prazo.
 4. **Relógio que volta não prende a tarefa.** Se a hora ficar mais de um prazo antes da reivindicação, o lease é dado por
    vencido. Recuo menor é tolerado, porque o dono pode estar vivo.
-5. **O conteúdo vai ao disco (`fsync`) antes da troca do arquivo**, no estado, nas filas e no `authorized_keys`.
+5. **O conteúdo vai ao disco (`fsync`) antes da troca do arquivo**, no estado, nas filas, no `authorized_keys`, no
+   arquivo do shell e no backup.
 6. **Autocura só do que se refaz sozinho.** O registro de presença, que vale 2 minutos, recomeça vazio se estragar. Filas,
    pares e nonces nunca são apagados nem consertados pelo ryx: ele recusa, diz qual arquivo e o deixa intacto. Começar
    nonces do zero aceitaria mensagens repetidas.
