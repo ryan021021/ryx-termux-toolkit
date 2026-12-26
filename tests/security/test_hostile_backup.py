@@ -378,6 +378,36 @@ class CorridaTest(unittest.TestCase):
         restore_backup(self.archive, self.dest)
         self.assertEqual((self.dest / "real" / "a.txt").read_bytes(), b"bom")
 
+    def test_o_que_impede_um_item_impede_todos(self):
+        entries = [entry("home/a"), entry("home/b/c", member="files/1")]
+        archive = forge(self.root, entries, {"files/0": b"conteudo", "files/1": b"conteudo"})
+
+        def folder(base):
+            (base / "home" / "b" / "c").mkdir(parents=True)
+
+        def file(base):
+            (base / "home").mkdir(parents=True)
+            (base / "home" / "b").write_text("do usuario")
+
+        def link(base):
+            (base / "home" / "b").mkdir(parents=True)
+            (base / "home" / "b" / "c").symlink_to("nada")
+
+        for index, (block, overwrite) in enumerate(
+            ((folder, True), (folder, False), (file, True), (file, False), (link, False))
+        ):
+            with self.subTest(block=block.__name__, overwrite=overwrite):
+                dest = self.root / f"d{index}"
+                block(dest)
+                if overwrite:
+                    (dest / "home" / "a").write_text("do usuario")
+                before = sorted(dest.rglob("*"))
+                with self.assertRaises(BackupError):
+                    restore_backup(archive, dest, overwrite)
+                self.assertEqual(sorted(dest.rglob("*")), before)
+                if overwrite:
+                    self.assertEqual((dest / "home" / "a").read_text(), "do usuario")
+
     def test_falha_ao_mover_nao_deixa_nome_reservado(self):
         with mock.patch("os.replace", side_effect=OSError("disco cheio")):
             with self.assertRaises(OSError):

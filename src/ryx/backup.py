@@ -432,11 +432,22 @@ def _restore_one(root: Path, target: Path, source: IO[bytes], entry: dict, overw
         os.close(fd)
 
 
+def _obstacle(target: Path) -> Path | None:
+    """O que nem `--overwrite` tira do caminho: pasta no lugar do arquivo, ou arquivo como pasta."""
+    if target.is_dir():
+        return target
+    nearest = next(parent for parent in target.parents if parent.exists())
+    return None if nearest.is_dir() else nearest
+
+
 def _restore_all(
     tar: tarfile.TarFile, entries: list[dict], dest: Path, overwrite: bool
 ) -> list[Path]:
     plan = _plan_restore(entries, dest)
-    conflicts = [str(t) for _, t in plan if t.exists()]
+    blocked = [str(path) for _, t in plan if (path := _obstacle(t)) is not None]
+    if blocked:
+        raise BackupError("arquivo e pasta se chocam no destino: " + ", ".join(blocked))
+    conflicts = [str(t) for _, t in plan if os.path.lexists(t)]
     if conflicts and not overwrite:
         raise BackupError("já existe (use --overwrite): " + ", ".join(conflicts))
     dest.mkdir(parents=True, exist_ok=True)
