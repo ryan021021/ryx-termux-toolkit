@@ -8,7 +8,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 - Painel local (ADR-0012, v2.1 fase 7, só no Linux por enquanto): `ryx panel` abre uma página em `127.0.0.1` enquanto o
   comando estiver aberto, com saúde do nó, tarefas e histórico, pares e presença, fila de saída, capacidades, adaptadores de
   IA e o fim do log. O que não foi medido aparece como "desconhecido", e abrir não chama par nem modelo. A única ação é
-  cancelar tarefa na fila, com simulação e confirmação, pela mesma função da CLI. O `verify-install.sh` confere os arquivos.
+  cancelar tarefa na fila, com simulação e confirmação, pela mesma função da CLI. A página tem cinco abas, com avisos e
+  mapa dos pares na primeira e filtro de tarefas por estado. O `verify-install.sh` confere os arquivos.
 - Confiabilidade (ADR-0011, v2.1 fase 6, no Linux): testes de falha com processos reais em
   `tests/integration/test_failures.py`.
 - `scripts/build-release.py`: pacote de código reproduzível a partir de um commit, com `SHA256SUMS`; `--check` recusa

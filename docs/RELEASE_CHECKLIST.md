@@ -4,7 +4,8 @@
 portões passando" ([v2.1 §18](specs/KRAKEN_MESH_v2.1.md)). O checklist não está completo: nada da versão atual rodou em
 aparelho, e só há um aparelho. O preparo que cabe no Linux está feito.
 
-- Commit conferido: `ce15256`. O commit que grava esta página só acrescenta esta página.
+- Commit conferido: `1b455f3`. Depois dele só mudou documentação. Os ensaios de instalar, remover e recuperar à mão são
+  anteriores: `ce15256` e `1d2575a`.
 - Máquina: Linux x86_64, Python 3.13.18, git 2.43.0. Onde diz "ensaio", foi uma pasta temporária com venv e `pip` de verdade.
 - **PASS** só com comando rodado nesse commit. **FAIL**: rodou e achou defeito. **BLOCKED**: falta algo fora do código.
   **NOT RUN**: existe e não foi rodado. **NOT VERIFIED**: sem prova neste commit.
@@ -27,8 +28,8 @@ aparelho, e só há um aparelho. O preparo que cabe no Linux está feito.
 |---|---|---|---|
 | Docs de instalação | **PASS** | os comandos de [INSTALLATION.md](INSTALLATION.md) rodaram no ensaio e em `RYX_HOME` temporário | no Termux, NOT RUN |
 | SECURITY | **FAIL** | `gh api repos/.../private-vulnerability-reporting` responde `{"enabled":false}` | o texto existe; o canal principal que ele indica, não |
-| Modelo de ameaças | **FAIL** | [THREAT_MODEL.md](THREAT_MODEL.md) ainda diz que o mesh "não existe" na abertura | as ameaças do mesh (M1 a M8) estão lá |
-| Arquitetura | **FAIL** | [ARCHITECTURE.md](ARCHITECTURE.md) fala em seis módulos; `ryx modules` lista nove | — |
+| Modelo de ameaças | **PASS** | [THREAT_MODEL.md](THREAT_MODEL.md) cobre mesh (M1 a M12) e painel (P1 a P7) | revisão feita por agente de IA; revisão humana, NOT RUN |
+| Arquitetura | **PASS** | [ARCHITECTURE.md](ARCHITECTURE.md) descreve os módulos que `ryx modules` lista | — |
 | CONTRIBUTING | **PASS** | venv, `pip install -e ".[dev]"`, testes e lint, na ordem do arquivo | no ensaio, com internet |
 | Licença | **PASS** | `LICENSE` MIT, igual ao `pyproject.toml`; vai no pacote | nenhuma dependência a conferir |
 | CHANGELOG | **BLOCKED** | `generate-release-notes.py 0.1.0` funciona | tudo o que veio depois está em `[Unreleased]`; falta escolher a versão |
@@ -41,25 +42,25 @@ aparelho, e só há um aparelho. O preparo que cabe no Linux está feito.
 
 ```text
 ryx-termux-toolkit-0.1.0.tar.gz
-sha256:                      b2af75f3f13f1d839d7351daedf000cccee66265e3b9a3b1b88f9303b8253286
-tar sem compressão, sha256:  007ef4becfdd7d8083269837362c05d09baa27ddb86c1636c28ca0d66283b6f2
+sha256:                      b8f2e9200bc84dfef599f2103f25a05418c2888289a3d85978d59ff09813c071
+tar sem compressão, sha256:  cffe88d2f5dd81bc4025fb83ceead1099be82f2abcf3828df249cfcb72c61955
 ```
 
-Para repetir: `python scripts/build-release.py --ref ce15256`. É um ensaio, não um lançamento: o commit não tem tag.
+Para repetir: `python scripts/build-release.py --ref 1b455f3`. É um ensaio, não um lançamento: o commit não tem tag.
 
 ## Portões
 
 | Portão | Comando | Estado | Resultado |
 |---|---|---|---|
-| Testes unitários | `python3 -m unittest discover -s tests/unit -t .` | **PASS** | 525 testes, nenhum pulado |
-| Segurança | o mesmo com `tests/security` | **PASS** | 47 testes, nenhum pulado |
-| Integração | o mesmo com `tests/integration` | **PASS** | 44 testes, 4 pulados |
-| `llama-server` real | `tests/integration/test_llama_server.py` | **NOT RUN** | são os 4 pulados: faltam `RYX_TEST_LLAMA_SERVER` e `RYX_TEST_GGUF` |
-| Instaladores e pacote | o mesmo com `tests/installer` | **PASS** | 79 testes, nenhum pulado; `pip` falso |
+| Testes unitários | `python3 -m unittest discover -s tests/unit -t .` | **PASS** | 609 testes, nenhum pulado; também no Python 3.11 |
+| Segurança | o mesmo com `tests/security` | **PASS** | 70 testes, nenhum pulado; também no Python 3.11 |
+| Integração | o mesmo com `tests/integration` | **PASS** | 60 testes, 4 pulados |
+| `llama-server` real | `tests/integration/test_llama_server.py` | **PASS** | os 4 pulados acima, rodados com `RYX_TEST_LLAMA_SERVER` e `RYX_TEST_GGUF` |
+| Instaladores e pacote | o mesmo com `tests/installer` | **PASS** | 81 testes, nenhum pulado; `pip` falso |
 | Perfil simulado do A15 | o mesmo com `tests/compatibility` | **PASS** | 5 testes; não vale como aparelho |
 | Lint | `ruff check .`, `ruff format --check .`, `ruff check --select S src` | **PASS** | sem achados |
 | Scripts de shell | `shellcheck -s sh install.sh uninstall.sh bootstrap.sh scripts/*.sh` | **PASS** | sem achados |
-| CI neste commit | `tests`, `lint` e `security` | **NOT RUN** | o commit ainda não foi enviado |
+| CI neste commit | `tests`, `lint` e `security` | **NOT RUN** | sem resultado quando esta página foi escrita |
 | `pip install --user` fora de venv | job "Instalação isolada" da CI | **NOT RUN** | localmente o `pip` só rodou dentro de venv |
 | macOS neste commit | CI | **NOT RUN** | no `4ae9659` os três passaram; no `2b7197f` dois não acharam máquina e foram cancelados |
 

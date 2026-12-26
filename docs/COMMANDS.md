@@ -162,6 +162,9 @@ Mostra o mesmo que `doctor`, `scheduler facts`, `tasks list`, `node list`, `node
 `ryx.log`, se existir. O que não foi medido aparece como "desconhecido". Abrir não chama par pela rede nem modelo de IA:
 para medir a presença use `ryx node check`; para o estado dos adaptadores, `ryx ai status`.
 
+A página tem cinco abas: Geral (avisos, mapa dos pares, medidas e últimas tarefas), Tarefas (com filtro por estado), Mesh,
+Sistema e Registro (do mais novo para o mais antigo).
+
 A única ação é cancelar tarefa em `QUEUED`: a tela simula, pede confirmação e faz o mesmo que
 `ryx tasks cancel ID --apply`. Módulo desligado em `modules.toml` some do painel também.
 
