@@ -4,7 +4,7 @@
 portões passando" ([v2.1 §18](specs/KRAKEN_MESH_v2.1.md)). O checklist não está completo: nada da versão atual rodou em
 aparelho, e só há um aparelho. O preparo que cabe no Linux está feito.
 
-- Commit conferido: `bd9e616`. Depois dele só mudou documentação. Instalar do pacote, conferir e remover foram refeitos nele;
+- Commit conferido: `d1eee0b`. Depois dele só mudou documentação. Instalar do pacote, conferir e remover: `bd9e616`;
   os ensaios de recuperação à mão são anteriores: `ce15256` e `1d2575a`.
 - Máquina: Linux x86_64, Python 3.13.18, git 2.43.0. Onde diz "ensaio", foi uma pasta temporária com venv e `pip` de verdade.
 - **PASS** só com comando rodado nesse commit. **FAIL**: rodou e achou defeito. **BLOCKED**: falta algo fora do código.
@@ -42,17 +42,17 @@ aparelho, e só há um aparelho. O preparo que cabe no Linux está feito.
 
 ```text
 ryx-termux-toolkit-0.1.0.tar.gz
-sha256:                      cc1f1a399c25ff275dc1722ee09277001405ebfe28cf131fd32e248f74ea790b
-tar sem compressão, sha256:  053f4a1e5f94d9f8d46c5fd4f1bc91986a3369fcd1b87ff07fca31c8b995f2ea
+sha256:                      143aae74c1a57880ea2e6a60d0071fd9e3714f9f8105e3de23e68f9d91e9bd4d
+tar sem compressão, sha256:  2b569eaed44acfe4ec4d03225dc08b1221495e1faf0171f7bf5d9b3b778cf03e
 ```
 
-Para repetir: `python scripts/build-release.py --ref bd9e616`. É um ensaio, não um lançamento: o commit não tem tag.
+Para repetir: `python scripts/build-release.py --ref d1eee0b`. É um ensaio, não um lançamento: o commit não tem tag.
 
 ## Portões
 
 | Portão | Comando | Estado | Resultado |
 |---|---|---|---|
-| Testes unitários | `python3 -m unittest discover -s tests/unit -t .` | **PASS** | 678 testes, nenhum pulado; também no Python 3.11 |
+| Testes unitários | `python3 -m unittest discover -s tests/unit -t .` | **PASS** | 680 testes, nenhum pulado; também no Python 3.11 |
 | Segurança | o mesmo com `tests/security` | **PASS** | 78 testes, nenhum pulado; também no Python 3.11 |
 | Integração | o mesmo com `tests/integration` | **PASS** | 65 testes, nenhum pulado, como root e com o `llama-server`; sem os dois, 9 são pulados |
 | `llama-server` real | `tests/integration/test_llama_server.py` | **PASS** | os 4 testes, dentro dos 65 acima, com `RYX_TEST_LLAMA_SERVER` e `RYX_TEST_GGUF` |
