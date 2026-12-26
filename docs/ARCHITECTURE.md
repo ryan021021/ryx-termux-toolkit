@@ -1,7 +1,7 @@
 # Arquitetura
 
 O `ryx` é um pacote Python só com biblioteca padrão. Um núcleo pequeno (config, caminhos, permissões, backup,
-estado, log) e seis módulos que plugam subcomandos na CLI.
+estado, log) e módulos que plugam subcomandos na CLI.
 
 ```
 cli.main ─► resolve_paths ─► _load(config + modules.toml) ─► build_registry ─► argparse ─► módulo.run(args, ctx)
@@ -22,6 +22,9 @@ cli.main ─► resolve_paths ─► _load(config + modules.toml) ─► build_r
 | `logger.py` | log com máscara de segredos (`redact`) |
 | `platform.py` | detecta Termux, Android e shell; `run_text` executa comando com *timeout* |
 | `registry.py` | `ModuleSpec`, `Registry`, `Context` e a lista `MODULE_NAMES` |
+| `panel.py` | servidor HTTP do painel, só em `127.0.0.1`: sessão, `Host`, `Origin`, CSRF e limites (ADR-0012) |
+| `panel_data.py` | o que o painel lê, pelas funções da CLI, e a ação de cancelar tarefa |
+| `static/` | HTML, CSS e JS do painel, dentro do pacote |
 
 ## Módulos (`src/ryx/modules/`)
 
@@ -38,6 +41,7 @@ deixa tudo testável com `tests/helpers.make_ctx`. Funções puras e dependênci
 3. **Rotinas fechadas.** `automation` executa só funções embutidas; config não vira comando.
 4. **Recursos fora do pacote.** `templates/` e `config/` são copiados para a pasta de dados pelo `install.sh`
    (ou achados via `RYX_RESOURCES`, ou na árvore do código). O pacote pip não os carrega.
+   A exceção são os arquivos do painel (`static/`), que vão no pacote por serem código da mesma versão.
 5. **Escrita atômica.** Estado, `.bashrc` e arquivos restaurados usam arquivo temporário + `os.replace`.
 
 ## Pastas em disco
