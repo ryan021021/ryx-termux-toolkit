@@ -166,6 +166,21 @@ class BackupTest(unittest.TestCase):
         self.assertFalse(archives[0].with_name(archives[0].name + ".sha256").exists())
         self.assertTrue(archives[2].with_name(archives[2].name + ".sha256").exists())
 
+    def test_prune_nao_conta_nome_reservado_vazio_como_backup(self):
+        # Sinal 9 entre reservar o nome e pôr o arquivo no lugar deixa um .tar.gz de 0 byte.
+        good = create_backup(self.paths, [self.a], datetime(2026, 1, 2)).archive
+        for stamp in ("20260101-000000", "20260103-000000"):
+            backup_module._reserve_archive(self.paths.backup_dir, stamp)
+        removed = [p.name for p in prune_backups(self.paths, keep=1)]
+        self.assertEqual(verify_backup(good), [])
+        self.assertEqual(removed, ["ryx-20260101-000000.tar.gz"])
+
+    def test_pasta_com_nome_de_backup_nao_trava_o_prune(self):
+        (self.paths.backup_dir / "ryx-20200101-000000.tar.gz").mkdir(parents=True)
+        for day in (1, 2):
+            create_backup(self.paths, [self.a], datetime(2026, 1, day))
+        self.assertEqual(len(prune_backups(self.paths, keep=1)), 1)
+
     def test_prune_com_keep_maior_que_o_total_nao_remove(self):
         create_backup(self.paths, [self.a], NOW)
         self.assertEqual(prune_backups(self.paths, keep=5), [])

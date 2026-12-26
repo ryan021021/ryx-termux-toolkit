@@ -484,14 +484,21 @@ def list_backups(paths: Paths) -> list[Path]:
     """Do mais antigo para o mais novo."""
     if not paths.backup_dir.is_dir():
         return []
-    found = (p for p in paths.backup_dir.iterdir() if NAME_RE.match(p.name))
+    found = (p for p in paths.backup_dir.iterdir() if NAME_RE.match(p.name) and p.is_file())
     return sorted(found, key=_archive_key)
 
 
 def prune_backups(paths: Paths, keep: int) -> list[Path]:
-    """Remove os mais antigos além de `keep` (e os .sha256 deles). Devolve o que removeu."""
+    """Remove os mais antigos além de `keep` (e os .sha256 deles). Devolve o que removeu.
+
+    Arquivo vazio é nome reservado por um backup em curso ou morto no meio: não conta em `keep`.
+    """
     archives = list_backups(paths)
-    old = archives[: max(0, len(archives) - keep)]
+    cut, kept = len(archives), 0
+    while cut and kept < keep:
+        cut -= 1
+        kept += archives[cut].stat().st_size > 0
+    old = archives[:cut]
     for archive in old:
         archive.unlink(missing_ok=True)
         archive.with_name(archive.name + ".sha256").unlink(missing_ok=True)
