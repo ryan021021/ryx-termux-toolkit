@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from ryx.scheduler import PROFILES
+from ryx.text import printable
 
 BUILTIN_DEFAULTS: dict[str, dict[str, Any]] = {
     "core": {"log_level": "info"},
@@ -36,7 +37,10 @@ LOG_LEVELS_TEXT = ", ".join(LOG_LEVELS)
 
 
 class ConfigError(ValueError):
-    """Configuração inválida; a mensagem diz o arquivo, a chave e o motivo."""
+    """Configuração inválida; a mensagem diz o arquivo, a chave e o motivo, sem controle."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(printable(message, 4000))
 
 
 @dataclass(frozen=True)

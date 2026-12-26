@@ -36,6 +36,17 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(config.get("server", "services"), ["sshd"])
         self.assertEqual(config.get("backup", "keep"), 10)
 
+    def test_erro_nao_leva_escape_do_arquivo_ao_terminal(self):
+        evil = '"\\u001b]0;PWN\\u0007" = true\n'
+        path = write(self.root / "evil.toml", "[core]\n" + evil)
+        with self.assertRaisesRegex(ConfigError, "chave desconhecida") as caught:
+            load_config([path])
+        self.assertTrue(str(caught.exception).isprintable())
+        write(path, "[modules]\n" + evil)
+        with self.assertRaisesRegex(ConfigError, "módulo desconhecido") as caught:
+            load_modules_flags(path, MODULE_NAMES)
+        self.assertTrue(str(caught.exception).isprintable())
+
     def test_arquivo_inexistente_e_ignorado(self):
         self.assertEqual(load_config([self.root / "nada.toml"]).values, BUILTIN_DEFAULTS)
 
