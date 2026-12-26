@@ -196,6 +196,9 @@ if not dry:
         for root, _dirs, _files in os.walk(base, topdown=False):
             if not os.listdir(root):
                 os.rmdir(root)
+if dry:
+    for rel in removed:
+        print(f"{tag}apagar {rel}")
 print(f"{tag}apagados {len(removed)} arquivo(s) de templates/ e config/, pelo manifesto")
 for rel in kept:
     print(f"mantido (mudou depois da instalação): {rel}")
