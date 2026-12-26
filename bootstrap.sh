@@ -17,9 +17,9 @@ command -v git >/dev/null 2>&1 || die "git não encontrado (no Termux: pkg insta
 
 # Modelo explícito: no macOS, `mktemp -d` sem modelo ignora $TMPDIR (usa a pasta do usuário).
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/ryx.XXXXXX")
-# Ctrl-C/kill: sai com 130 (e o trap de EXIT limpa); só o trap de EXIT apaga a pasta.
+# Ctrl-C, kill ou terminal fechado: sai com 130 (e o trap de EXIT limpa); só o trap de EXIT apaga a pasta.
 trap 'rm -rf -- "$WORK"' EXIT
-trap 'exit 130' INT TERM
+trap 'exit 130' HUP INT TERM
 
 say "baixando $RYX_REPO_URL ($RYX_REF)"
 git clone --quiet --depth 1 --branch "$RYX_REF" -- "$RYX_REPO_URL" "$WORK/ryx"

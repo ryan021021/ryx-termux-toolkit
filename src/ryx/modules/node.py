@@ -18,7 +18,9 @@ from ryx.mesh import MeshError
 from ryx.modules import UserError, add_apply_flags
 from ryx.permissions import Risk, decide
 from ryx.registry import Context, ModuleSpec
-from ryx.taskqueue import KINDS, TaskError, describe_args
+from ryx.rpclog import note
+from ryx.taskqueue import KINDS, MAX_LINE, TaskError, describe_args
+from ryx.text import printable
 
 SPEC = ModuleSpec("node", "mesh pelo OpenSSH: identidade, pareamento, RPC tipado e tarefa remota")
 
@@ -100,13 +102,20 @@ def _pair(args: argparse.Namespace, ctx: Context) -> int:
     command = mesh.forced_command()
     target = mesh.authorized_keys_path(ctx.paths.home)
     verb = "reautorizar" if plan.replaces else "autorizar"
+    if plan.revoked_key:
+        ctx.out(
+            f"ATENÇÃO: esta chave é do par revogado {plan.revoked_key}. Para devolver o acesso, "
+            "além de --apply --yes, acrescente --accept-revoked-key"
+        )
     if not decision.execute:
         ctx.out(f"[simulação] {verb} {plan.name} ({plan.peer_id}, {plan.key.fingerprint})")
         ctx.out(f"[simulação] linha em {target}:")
         ctx.out("  " + mesh.authorized_line(plan.peer_id, plan.key, command))
         ctx.out(f"[simulação] nada gravado ({decision.reason})")
         return 0
-    backup = mesh.apply_pair(ctx.paths, ctx.paths.home, plan, command)
+    backup = mesh.apply_pair(
+        ctx.paths, ctx.paths.home, plan, command, accept_revoked=args.accept_revoked_key
+    )
     ctx.out(f"par {plan.name} ({plan.peer_id}) autorizado; só pode rodar: ryx node rpc")
     if backup is not None:
         ctx.out(f"cópia do authorized_keys anterior: {backup}")
@@ -121,10 +130,20 @@ def _revoke(args: argparse.Namespace, ctx: Context) -> int:
     if not decision.execute:
         ctx.out(f"[simulação] revogar {args.peer_id} e tirar a linha dele ({decision.reason})")
         return 0
-    backup = mesh.revoke(ctx.paths, ctx.paths.home, args.peer_id, mesh.forced_command())
-    ctx.out(f"par {args.peer_id} revogado; a chave dele saiu do authorized_keys")
-    if backup is not None:
-        ctx.out(f"cópia do authorized_keys anterior: {backup}")
+    done = mesh_tasks.revoke(ctx.paths, ctx.paths.home, args.peer_id, mesh.forced_command())
+    ctx.out(f"par {args.peer_id} revogado; a linha dele saiu do bloco do ryx no authorized_keys")
+    if done.cancelled:
+        ctx.out(f"{done.cancelled} tarefa(s) dele cancelada(s) na fila")
+    if done.problem:
+        ctx.out(f"aviso: {done.problem}")
+    if done.backup is not None:
+        ctx.out(f"cópia do authorized_keys anterior: {done.backup}")
+    if done.loose:
+        ctx.out(
+            "ATENÇÃO: a chave dele CONTINUA valendo fora do bloco do ryx: "
+            f"{'; '.join(done.loose)}. Lá ela dá shell livre. "
+            "O ryx não apaga linha que não escreveu: tire à mão."
+        )
     return 0
 
 
@@ -153,16 +172,34 @@ def _list(_args: argparse.Namespace, ctx: Context) -> int:
 
 
 def _rpc(args: argparse.Namespace, ctx: Context) -> int:
-    """Lado que recebe: o sshd roda isto pelo command= da linha do par. Ignora o comando pedido."""
-    raw = sys.stdin.buffer.read(mesh.MAX_MESSAGE_BYTES + 1)
-    handlers = mesh_tasks.handlers(
-        ctx.paths, __version__, ctx.platform.is_termux, ctx.config.get("worker", "profile")
-    )
-    reply = mesh.handle_rpc(ctx.paths, args.peer, raw, __version__, handlers=handlers)
+    """Lado que recebe: o sshd roda isto pelo command= da linha do par. Ignora o comando pedido.
+
+    O par só vê a resposta em JSON. O motivo completo vai para o log deste nó, nunca para o stderr
+    da conexão.
+    """
+    caught: list[Exception] = []
+    try:
+        if args.key is None:
+            raise MeshError(
+                "linha antiga no authorized_keys, sem a chave: no nó que recebe, pareie de novo"
+            )
+        with mesh.rpc_slot(ctx.paths, args.peer):
+            raw = mesh.read_message(sys.stdin.buffer)
+            handlers = mesh_tasks.handlers(
+                ctx.paths, __version__, ctx.platform.is_termux, ctx.config.get("worker", "profile")
+            )
+            reply = mesh.handle_rpc(
+                ctx.paths, args.peer, raw, __version__,
+                handlers=handlers, key=args.key, on_error=caught.append,
+            )  # fmt: skip
+    except Exception as exc:
+        caught.append(exc)
+        reply = mesh.refusal(exc)
     ctx.out(json.dumps(reply, ensure_ascii=False, sort_keys=True))
     if not reply["ok"]:
         origin = os.environ.get("SSH_CONNECTION", "local").split(" ")[0]
-        ctx.logger.warning("mesh rpc recusado: par %s de %s: %s", args.peer, origin, reply["error"])
+        why = f"{type(caught[0]).__name__}: {caught[0]}" if caught else reply["error"]
+        note(ctx.paths, f"recusado: par {args.peer} de {origin}: {why}")
     return 0 if reply["ok"] else 1
 
 
@@ -245,9 +282,9 @@ def _show_item(ctx: Context, item: dict[str, Any]) -> None:
         f"envios {item['attempts']}"
     )
     if item.get("error"):
-        ctx.out(f"  motivo: {item['error']}")
+        ctx.out(f"  motivo: {printable(item['error'], MAX_LINE)}")
     for name, value in (item.get("result") or {}).items():
-        ctx.out(f"  {name}: {value}")
+        ctx.out(printable(f"  {name}: {value}", MAX_LINE))
 
 
 def _report(ctx: Context, items: list[dict[str, Any]]) -> int:
@@ -318,6 +355,11 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     pair.add_argument("--host", help="endereço do par, para ryx node call")
     pair.add_argument("--port", type=int, default=22, help="porta do sshd do par (padrão 22)")
     pair.add_argument("--user", help="usuário do sshd do par")
+    pair.add_argument(
+        "--accept-revoked-key",
+        action="store_true",
+        help="confirma que a chave de um par revogado pode voltar",
+    )
     host_keys = pair.add_mutually_exclusive_group()
     host_keys.add_argument("--host-key", help="chave de host do sshd do par")
     host_keys.add_argument("--host-key-file", help="arquivo com a chave de host do sshd do par")
@@ -328,6 +370,7 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     actions.add_parser("list", help="lista os pares e o estado de cada um")
     rpc = actions.add_parser("rpc", help="uso interno: comando forçado do sshd para um par")
     rpc.add_argument("--peer", required=True)
+    rpc.add_argument("--key", help="impressão digital da chave que abriu a conexão")
     call = actions.add_parser("call", help="manda uma mensagem tipada a um par")
     call.add_argument("peer_id")
     call.add_argument("type", choices=mesh.READ_TYPES)

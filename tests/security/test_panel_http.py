@@ -1,0 +1,373 @@
+"""Servidor do painel de verdade, numa porta livre, atacado por HTTP e por socket cru."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import re
+import socket
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from ryx import panel
+from ryx.panel import PanelServer
+from ryx.panel_data import Service
+from ryx.taskqueue import open_queue
+from tests.helpers import REPO, make_ctx, write
+
+HOSTILE = '<img src=x onerror=alert(1)>"\u202e\x1b[2J'
+STATIC = REPO / "src" / "ryx" / "static"
+
+
+class PanelServerCase(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.ctx, _ = make_ctx(Path(self._tmp.name))
+        write(self.ctx.paths.config_dir / "a.txt", "oi")
+        self.queue = open_queue(self.ctx.paths)
+        self.server = PanelServer(Service(self.ctx, {"PATH": ""}))
+        thread = threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.port = self.server.server_port
+        self.cookie = f"ryx_painel_{self.port}={self.server.session}"
+
+    def ask(self, method, path, body=None, headers=None, session=True):
+        base = {"Host": f"127.0.0.1:{self.port}"}
+        if session:
+            base["Cookie"] = self.cookie
+        merged = {k: v for k, v in {**base, **(headers or {})}.items() if v is not None}
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+        try:
+            conn.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
+            for name, value in merged.items():
+                conn.putheader(name, value)
+            if body is not None:
+                conn.putheader("Content-Length", str(len(body)))
+            conn.endheaders(body)
+            reply = conn.getresponse()
+            return reply.status, dict(reply.getheaders()), reply.read()
+        finally:
+            conn.close()
+
+    def raw(self, data, wait=10.0):
+        """Manda bytes crus e devolve tudo o que voltar até fechar."""
+        with socket.create_connection(("127.0.0.1", self.port), timeout=wait) as sock:
+            sock.sendall(data)
+            found = b""
+            while chunk := sock.recv(65536):
+                found += chunk
+            return found
+
+    def post(self, data, headers=None, session=True, path="/api/tasks/cancel"):
+        body = data if isinstance(data, bytes) else json.dumps(data).encode()
+        base = {
+            "Origin": f"http://127.0.0.1:{self.port}",
+            "X-Ryx-CSRF": self.server.csrf,
+            "Content-Type": "application/json",
+        }
+        return self.ask("POST", path, body, {**base, **(headers or {})}, session)
+
+    def queued(self):
+        return self.queue.submit("checksum", {"path": "a.txt"})["id"]
+
+
+class SessionTest(PanelServerCase):
+    def test_so_escuta_no_loopback(self):
+        self.assertEqual(self.server.server_address[0], "127.0.0.1")
+        for host in ("0.0.0.0", "", "::", "localhost", "192.168.0.2"):  # noqa: S104
+            with self.subTest(host), self.assertRaises(ValueError):
+                PanelServer(Service(self.ctx, {}), 0, host)
+
+    def test_sem_sessao_nada_aparece(self):
+        for path in ("/", "/panel.js", "/panel.css", "/api/state", "/nada"):
+            for cookie in (None, f"ryx_painel_{self.port}=", f"ryx_painel_{self.port}=errado"):
+                with self.subTest(path, cookie=cookie):
+                    status, _, body = self.ask(
+                        "GET", path, headers={"Cookie": cookie}, session=False
+                    )
+                    self.assertEqual(status, 401)
+                    self.assertNotIn(self.server.csrf.encode(), body)
+
+    def test_token_errado_nao_entra_nem_gasta_o_certo(self):
+        entry = self.server.entry_url.split("?", 1)[1]
+        wrong = ("token=errado", "token=", "x=1", "token=%ff%00", "&".join(["a=1"] * 50))
+        for query in wrong:
+            with self.subTest(query):
+                status, headers, _ = self.ask("GET", f"/?{query}", session=False)
+                self.assertEqual(status, 401)
+                self.assertNotIn("Set-Cookie", headers)
+        self.assertEqual(self.ask("GET", f"/?{entry}", session=False)[0], 303)
+
+    def test_token_vale_uma_vez_e_sai_do_endereco(self):
+        path = self.server.entry_url.removeprefix(self.server.origin)
+        status, headers, body = self.ask("GET", path, session=False)
+        self.assertEqual((status, headers["Location"], body), (303, "/", b""))
+        cookie = headers["Set-Cookie"]
+        for flag in ("HttpOnly", "SameSite=Strict", "Path=/"):
+            self.assertIn(flag, cookie.split("; "))
+        self.assertNotIn(path.split("=", 1)[1], cookie)
+        jar = {"Cookie": cookie.split(";")[0]}
+        self.assertEqual(self.ask("GET", "/api/state", headers=jar, session=False)[0], 200)
+        self.assertEqual(self.ask("GET", path, session=False)[0], 401)
+        self.assertEqual(self.ask("GET", path, headers=jar, session=False)[0], 303)
+
+    def test_segredos_mudam_a_cada_execucao(self):
+        with PanelServer(Service(self.ctx, {})) as other:
+            pairs = (
+                (other.session, self.server.session),
+                (other.csrf, self.server.csrf),
+                (other.entry_url.split("=")[1], self.server.entry_url.split("=")[1]),
+            )
+            values = [value for pair in pairs for value in pair]
+        self.assertEqual(len(set(values)), 6)
+        self.assertTrue(all(len(value) >= 43 for value in values))
+
+    def test_host_que_nao_e_o_do_painel_e_recusado(self):
+        for host in (
+            None,
+            "",
+            "evil.example",
+            f"evil.example:{self.port}",
+            f"localhost:{self.port}",
+            "127.0.0.1",
+            f"127.0.0.1:{self.port}.evil.example",
+        ):
+            with self.subTest(host):
+                self.assertEqual(self.ask("GET", "/api/state", headers={"Host": host})[0], 403)
+
+    def test_dois_hosts_sao_recusados(self):
+        good = f"Host: 127.0.0.1:{self.port}\r\n"
+        data = f"GET /api/state HTTP/1.1\r\n{good}Host: evil\r\nCookie: {self.cookie}\r\n\r\n"
+        self.assertIn(b" 403 ", self.raw(data.encode()).splitlines()[0])
+
+    def test_origem_de_fora_e_recusada_ate_na_leitura(self):
+        other = f"http://127.0.0.1:{self.port + 1 if self.port < 65535 else 1024}"
+        for origin in ("http://evil.example", "null", f"https://127.0.0.1:{self.port}", other):
+            with self.subTest(origin):
+                status, headers, _ = self.ask("GET", "/api/state", headers={"Origin": origin})
+                self.assertEqual(status, 403)
+                self.assertNotIn("Access-Control-Allow-Origin", headers)
+        for site in ("cross-site", "same-site"):
+            headers = {"Sec-Fetch-Site": site}
+            self.assertEqual(self.ask("GET", "/api/state", headers=headers)[0], 403)
+
+
+class HeadersTest(PanelServerCase):
+    def test_toda_resposta_leva_os_cabecalhos_de_seguranca(self):
+        cases = [
+            ("GET", "/", True),
+            ("GET", "/panel.js", True),
+            ("GET", "/api/state", True),
+            ("GET", "/nada", True),
+            ("GET", "/", False),
+            ("PUT", "/", True),
+        ]
+        for method, path, session in cases:
+            with self.subTest(method, path=path):
+                _, headers, _ = self.ask(method, path, session=session)
+                self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+                self.assertEqual(headers["Cache-Control"], "no-store")
+                self.assertEqual(headers["X-Frame-Options"], "DENY")
+                self.assertEqual(headers["Cross-Origin-Resource-Policy"], "same-origin")
+                self.assertEqual(headers["Server"], "ryx")
+                self.assertFalse([h for h in headers if h.lower().startswith("access-control")])
+                policy = headers["Content-Security-Policy"]
+                self.assertIn("default-src 'none'", policy)
+                self.assertIn("frame-ancestors 'none'", policy)
+                self.assertNotIn("unsafe", policy)
+                self.assertNotIn("http", policy)
+
+    def test_arquivos_sem_nada_inline_nem_de_fora(self):
+        page = (STATIC / "panel.html").read_text(encoding="utf-8")
+        self.assertNotRegex(page, r"(?i)\son\w+=|style=|<style|javascript:")
+        self.assertEqual(re.findall(r"<script[^>]*>(.*?)</script>", page, re.S), [""])
+        for file in STATIC.iterdir():
+            self.assertNotRegex(file.read_text(encoding="utf-8"), r"(?i)https?://|url\(|@import")
+        script = (STATIC / "panel.js").read_text(encoding="utf-8")
+        for sink in ("innerHTML", "outerHTML", "insertAdjacent", "document.write", "eval("):
+            self.assertNotIn(sink, script)
+
+    def test_metodo_nao_suportado(self):
+        for method in ("PUT", "DELETE", "HEAD", "OPTIONS", "TRACE", "XYZZY"):
+            with self.subTest(method):
+                status, headers, _ = self.ask(method, "/api/state")
+                self.assertEqual((status, headers["Allow"]), (405, "GET, POST"))
+        self.assertEqual(self.ask("GET", "/api/tasks/cancel")[0], 405)
+        self.assertEqual(self.post({}, path="/api/state")[0], 405)
+
+    def test_caminho_so_da_lista(self):
+        for path in ("/../panel.py", "/static/panel.js", "/panel.js/", "//x", "/%2e%2e/x"):
+            with self.subTest(path):
+                self.assertEqual(self.ask("GET", path)[0], 404)
+
+    def test_texto_hostil_sai_so_como_dado(self):
+        task_id = self.queued()
+        data = json.loads(self.queue.path.read_text())
+        data["tasks"][0]["error"] = HOSTILE + " password=segredo1"
+        self.queue.path.write_text(json.dumps(data))
+        write(self.ctx.paths.log_file, HOSTILE + "\n")
+        status, headers, body = self.ask("GET", "/api/state")
+        self.assertEqual(
+            (status, headers["Content-Type"]), (200, "application/json; charset=utf-8")
+        )
+        error = json.loads(body)["tasks"]["items"][0]["error"]
+        self.assertTrue(error.startswith('<img src=x onerror=alert(1)>"??[2J'), error)
+        self.assertNotIn(b"segredo1", body)
+        self.assertNotIn(task_id.encode(), self.ask("GET", "/")[2])
+
+    def test_erro_interno_sem_detalhe(self):
+        with (
+            mock.patch.object(self.server.service, "snapshot", side_effect=KeyError("/segredo")),
+            mock.patch.object(self.ctx.logger, "error") as log,
+        ):
+            status, _, body = self.ask("GET", "/api/state")
+        self.assertEqual((status, json.loads(body)), (500, {"error": "erro interno do painel"}))
+        self.assertNotIn("segredo", str(log.call_args))
+
+
+class WriteTest(PanelServerCase):
+    def setUp(self):
+        super().setUp()
+        self.task = self.queued()
+
+    def state(self):
+        return self.queue.get(self.task)["state"]
+
+    def test_simula_e_depois_cancela(self):
+        status, _, body = self.post({"id": self.task})
+        self.assertEqual((status, self.state()), (200, "QUEUED"))
+        plan = json.loads(body)["plan"]
+        status, _, body = self.post({"id": self.task, "plan": plan})
+        self.assertEqual((status, self.state()), (200, "CANCELLED"))
+        status, _, body = self.post({"id": self.task, "plan": plan})
+        self.assertEqual(status, 409)
+        self.assertIn("CANCELLED", json.loads(body)["error"])
+
+    def test_post_sem_cada_prova_nao_cancela(self):
+        plan = json.loads(self.post({"id": self.task})[2])["plan"]
+        good = {"id": self.task, "plan": plan}
+        cases = {
+            "sem csrf": ({"X-Ryx-CSRF": None}, True, 403),
+            "csrf errado": ({"X-Ryx-CSRF": "x"}, True, 403),
+            "csrf da sessão": ({"X-Ryx-CSRF": self.server.session}, True, 403),
+            "sem origem": ({"Origin": None}, True, 403),
+            "outra origem": ({"Origin": "http://evil.example"}, True, 403),
+            "outro host": ({"Host": f"evil.example:{self.port}"}, True, 403),
+            "outra porta": ({"Sec-Fetch-Site": "same-site"}, True, 403),
+            "sem sessão": ({}, False, 401),
+            "formulário": ({"Content-Type": "text/plain"}, True, 415),
+        }
+        for name, (headers, session, expected) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.post(good, headers, session)[0], expected)
+                self.assertEqual(self.state(), "QUEUED")
+        self.assertEqual(self.post(good)[0], 200)
+
+    def test_corpo_malformado(self):
+        bad = [
+            b"",
+            b"{",
+            b"[" * 900,
+            b"\xff",
+            [],
+            {},
+            {"id": 1},
+            {"id": "../../x"},
+            {"id": self.task + "\n"},
+            {"id": self.task, "plan": None},
+            {"id": self.task, "plan": "x"},
+            {"id": self.task, "apply": True},
+        ]
+        for body in bad:
+            with self.subTest(body):
+                self.assertEqual(self.post(body)[0], 400)
+        self.assertEqual(self.state(), "QUEUED")
+
+
+class LimitsTest(PanelServerCase):
+    def head(self, *lines):
+        base = [
+            "POST /api/tasks/cancel HTTP/1.1",
+            f"Host: 127.0.0.1:{self.port}",
+            f"Origin: http://127.0.0.1:{self.port}",
+            f"Cookie: {self.cookie}",
+        ]
+        return "\r\n".join([*base, *lines, "", ""]).encode()
+
+    def status(self, data):
+        return int(self.raw(data).split(b" ", 2)[1])
+
+    def test_corpo_grande_e_recusado_sem_esperar_por_ele(self):
+        started = time.monotonic()
+        self.assertEqual(self.status(self.head("Content-Length: 999999999")), 413)
+        self.assertEqual(self.status(self.head("Content-Length: 1025")), 413)
+        self.assertLess(time.monotonic() - started, 3)
+
+    def test_tamanho_ausente_ou_estranho(self):
+        for lines in (
+            (),
+            ("Content-Length: -1",),
+            ("Content-Length: abc",),
+            ("Content-Length: 1", "Content-Length: 2"),
+            ("Transfer-Encoding: chunked", "Content-Length: 2"),
+        ):
+            with self.subTest(lines):
+                self.assertEqual(self.status(self.head(*lines)), 411)
+
+    def test_pedido_malformado_nao_e_repetido_na_resposta(self):
+        for data in (
+            b"GET /<script> HTTP/9.9\r\n\r\n",
+            b"<script>\r\n\r\n",
+            b"GET /" + b"a" * 70000 + b" HTTP/1.1\r\n\r\n",
+        ):
+            with self.subTest(data[:20]):
+                found = self.raw(data)
+                self.assertRegex(found, rb"^HTTP/1\.0 [45]\d\d ")
+                self.assertNotIn(b"<script>", found)
+
+    def test_pedido_sem_versao_e_malformado_e_nao_erro_interno(self):
+        self.assertIn(b" 400 ", self.raw(b"GET /api/state\r\n\r\n").split(b"\r\n")[0])
+
+    def test_cliente_lento_e_cortado_pelo_prazo_total(self):
+        with mock.patch.object(panel, "REQUEST_TIMEOUT_S", 0.6):
+            sock = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+            self.addCleanup(sock.close)
+            started = time.monotonic()
+            closed = False
+            while not closed and time.monotonic() - started < 5:
+                try:  # um byte de cada vez, sempre dentro de um prazo por leitura
+                    sock.sendall(b"G")
+                    sock.settimeout(0.1)
+                    closed = sock.recv(10) == b""
+                except TimeoutError:
+                    continue
+                except ConnectionError:
+                    closed = True
+        self.assertTrue(closed)
+        self.assertLess(time.monotonic() - started, 3)
+        self.assertEqual(self.ask("GET", "/")[0], 200)
+
+    def test_conexoes_simultaneas_tem_teto_e_a_vaga_volta(self):
+        held = []
+        for _ in range(panel.MAX_CONNECTIONS):
+            held.append(socket.create_connection(("127.0.0.1", self.port), timeout=5))
+        self.assertIn(b" 503 ", self.raw(b""))
+        for sock in held:
+            sock.close()
+        limit = time.monotonic() + 5
+        status = 503
+        while status == 503 and time.monotonic() < limit:
+            status = self.ask("GET", "/")[0]
+        self.assertEqual(status, 200)
+
+
+if __name__ == "__main__":
+    unittest.main()

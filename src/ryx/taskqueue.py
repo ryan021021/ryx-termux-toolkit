@@ -18,9 +18,11 @@ mesmo par devolve o registro que já existe, enquanto ele estiver entre os últi
 from __future__ import annotations
 
 import copy
+import errno
 import hashlib
 import json
 import os
+import stat
 import tomllib
 import uuid
 from collections.abc import Callable, Iterator, Mapping
@@ -28,7 +30,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from ryx import capabilities, config
 from ryx.locks import LockBusy, exclusive
@@ -36,6 +38,7 @@ from ryx.paths import Paths
 from ryx.permissions import inside, safe_relative
 from ryx.scheduler import LIGHT, Requirements
 from ryx.state import StateError, save_state
+from ryx.text import printable
 
 STATE_VERSION = 1
 MAX_CHECKSUM_BYTES = 16 * 1024 * 1024
@@ -44,9 +47,15 @@ MAX_TEXT_BYTES = 8 * 1024  # medido no JSON que viaja, não no arquivo
 HISTORY_LIMIT = 20
 LOCK_NAME = "tasks.lock"
 QUEUE_FILE = "tasks.json"
+MAX_LINE = 1000  # uma linha de tarefa no terminal
+# Repetir não muda: nome que não cabe no sistema de arquivos ou link em círculo.
+FINAL_ERRNOS = (errno.ENAMETOOLONG, errno.ELOOP)
+FINISH_WAIT_S = 5.0  # quem já executou espera a trava: desistir jogaria o resultado fora
 # Por par: tarefas remotas ainda abertas (contrapressão) e já terminadas que ficam guardadas.
 REMOTE_ACTIVE = 10
 REMOTE_HISTORY = 50
+
+NOT_ALLOWED = "o par não tem mais liberação para esta tarefa"
 
 CREATED = "CREATED"
 VALIDATED = "VALIDATED"
@@ -106,7 +115,9 @@ def _relative(kind: str, raw: object) -> str:
     if not isinstance(raw, str):
         raise TaskError(f"{kind}: 'path' precisa ser texto (caminho relativo à pasta de config)")
     try:
-        raw.encode("utf-8")  # texto que não vira nome de arquivo (surrogate solto) para aqui
+        # Controle, escape de terminal e surrogate solto param aqui; o nome vai para a tela.
+        if not raw.isprintable():
+            raise ValueError("caminho com caractere não imprimível")
         rel = safe_relative(raw)
     except ValueError as exc:
         raise TaskError(f"{kind}: {exc}") from exc
@@ -117,6 +128,18 @@ def _check_checksum_args(args: Mapping[str, Any]) -> dict[str, Any]:
     return {"path": _relative("checksum", args.get("path"))}
 
 
+def _open_regular(path: Path) -> IO[bytes]:
+    """Abre sem seguir link nem esperar FIFO, se trocarem o arquivo depois da conferência."""
+    flags = os.O_RDONLY
+    for name in ("O_NOFOLLOW", "O_NONBLOCK", "O_BINARY", "O_CLOEXEC"):
+        flags |= getattr(os, name, 0)
+    handle = os.fdopen(os.open(path, flags), "rb")
+    if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+        handle.close()
+        raise TaskError("checksum: não é um arquivo comum")
+    return handle
+
+
 def _execute_checksum(root: Path, args: Mapping[str, Any]) -> dict[str, Any]:
     target = root / str(args["path"])
     # Confere no momento da leitura: symlink criado depois da submissão não pode escapar da raiz.
@@ -124,11 +147,12 @@ def _execute_checksum(root: Path, args: Mapping[str, Any]) -> dict[str, Any]:
         raise TaskError(f"checksum: fora da raiz permitida: {args['path']}")
     if not target.is_file():
         raise TaskError(f"checksum: não é um arquivo existente: {args['path']}")
-    if target.stat().st_size > MAX_CHECKSUM_BYTES:
-        raise TaskError(f"checksum: arquivo maior que {MAX_CHECKSUM_BYTES // (1024 * 1024)} MiB")
     digest = hashlib.sha256()
     total = 0
-    with target.open("rb") as handle:
+    with _open_regular(target.resolve()) as handle:
+        if os.fstat(handle.fileno()).st_size > MAX_CHECKSUM_BYTES:
+            limit = MAX_CHECKSUM_BYTES // (1024 * 1024)
+            raise TaskError(f"checksum: arquivo maior que {limit} MiB")
         for chunk in iter(lambda: handle.read(CHUNK_BYTES), b""):
             total += len(chunk)
             if total > MAX_CHECKSUM_BYTES:
@@ -172,7 +196,7 @@ def describe_args(args: Mapping[str, Any]) -> str:
     """Uma linha sobre a entrada, sem despejar o conteúdo."""
     if "text" in args:
         return f"texto de {len(args['text'])} caracteres"
-    return str(args.get("path", ""))
+    return printable(args.get("path", ""))
 
 
 def request_digest(kind: str, args: Mapping[str, Any]) -> str:
@@ -219,6 +243,52 @@ def _move(task: dict[str, Any], to: str, now: datetime, why: str) -> None:
     if to != RUNNING:
         task["lease_until"] = None
         task["owner"] = None
+
+
+def _aware(raw: object) -> datetime:
+    """Data gravada pela fila; sem fuso não dá para comparar com o relógio."""
+    moment = datetime.fromisoformat(raw) if isinstance(raw, str) else None
+    if moment is None or moment.tzinfo is None:
+        raise ValueError(f"data inválida: {raw!r}")
+    return moment
+
+
+def _well_formed(task: object) -> bool:
+    if not isinstance(task, dict):
+        return False
+    origin = task.get("origin")
+    try:
+        for name in ("created_at", "updated_at"):
+            _aware(task.get(name))
+        if task.get("state") == RUNNING:
+            _aware(task.get("lease_until"))
+    except ValueError:
+        return False
+    return (
+        all(isinstance(task.get(name), str) for name in ("id", "kind"))
+        and task.get("state") in STATES
+        and isinstance(task.get("args"), dict)
+        and isinstance(task.get("history"), list)
+        and all(isinstance(task.get(name), int) for name in ("attempts", "max_attempts"))
+        and all(name in task for name in ("lease_until", "owner", "result", "error"))
+        and (
+            origin is None
+            or (
+                isinstance(origin, dict)
+                and all(isinstance(origin.get(name), str) for name in ("peer", "key"))
+            )
+        )
+    )
+
+
+def _lease_over(task: Mapping[str, Any], now: datetime) -> bool:
+    """O prazo venceu, ou o relógio voltou tanto que ele não venceria tão cedo.
+
+    `updated_at` de tarefa RUNNING é a hora da reivindicação. Relógio que volta menos que um prazo
+    é tolerado: o dono pode estar vivo, e a espera cresce no máximo esse tanto.
+    """
+    lease, claimed = _aware(task["lease_until"]), _aware(task["updated_at"])
+    return lease < now or claimed - now > lease - claimed
 
 
 def _find(data: dict[str, Any], task_id: str) -> dict[str, Any]:
@@ -269,7 +339,8 @@ def _append(
 class TaskQueue:
     """Fila em `path` (JSON, escrita atômica).
 
-    `root` é a única pasta que tarefas de arquivo podem ler.
+    `root` é a única pasta que tarefas de arquivo podem ler. `allow` diz se um par ainda pode rodar
+    um tipo aqui; é conferido logo antes de cada execução de tarefa que veio de outro nó.
     """
 
     def __init__(
@@ -278,11 +349,13 @@ class TaskQueue:
         root: Path,
         owner: str,
         now: Callable[[], datetime] = capabilities.utcnow,
+        allow: Callable[[str, str], bool] | None = None,
     ) -> None:
         self.path = path
         self.root = root
         self.owner = owner
         self.now = now
+        self.allow = allow
 
     # ---- armazenamento -------------------------------------------------------------------------
 
@@ -302,24 +375,23 @@ class TaskQueue:
                 f"{self.path}: fila de versão {data['version']} é mais nova que este ryx"
             )
         tasks = data.get("tasks")
-        if not isinstance(tasks, list) or not all(
-            isinstance(t, dict) and isinstance(t.get("id"), str) and t.get("state") in STATES
-            for t in tasks
-        ):
+        if not isinstance(tasks, list) or not all(map(_well_formed, tasks)):
             raise StateError(f"{self.path}: lista de tarefas inválida")
         return data
 
     @contextmanager
-    def _locked(self) -> Iterator[None]:
+    def _locked(self, wait_s: float) -> Iterator[None]:
         try:
-            with exclusive(self.path.with_name(LOCK_NAME)):
+            with exclusive(self.path.with_name(LOCK_NAME), wait_s):
                 yield
         except LockBusy as exc:
             raise TaskBusy(f"outra operação da fila está em andamento; {exc}") from exc
 
-    def _mutate(self, change: Callable[[dict[str, Any], datetime], Any]) -> Any:
+    def _mutate(
+        self, change: Callable[[dict[str, Any], datetime], Any], wait_s: float = 0.0
+    ) -> Any:
         """Lê, aplica `change` e grava. Se `change` levantar, nada é gravado."""
-        with self._locked():
+        with self._locked(wait_s):
             data = self._read()
             result = change(data, self.now())
             save_state(self.path, data)
@@ -363,8 +435,8 @@ class TaskQueue:
                 raise TaskBusy(f"fila cheia para este par (máximo {REMOTE_ACTIVE} abertas)")
             task = _append(data, kind, raw_args, now)
             task["origin"] = {"peer": peer, "key": key, "digest": digest}
+            # Na ordem de chegada, não pela data: relógio que volta faria sair a chave mais nova.
             done = [t for t in mine if t["state"] in FINAL_STATES]
-            done.sort(key=lambda t: t["updated_at"])
             extra = {t["id"] for t in done[: max(0, len(done) + 1 - REMOTE_HISTORY)]}
             data["tasks"] = [t for t in data["tasks"] if t["id"] not in extra]
             return copy.deepcopy(task)
@@ -397,8 +469,25 @@ class TaskQueue:
 
         return self._mutate(change)
 
+    def cancel_remote(self, peer: str, kind_name: str | None = None) -> int:
+        """Cancela o que esse par deixou na fila. O que já está rodando termina ou vence."""
+
+        def change(data: dict[str, Any], now: datetime) -> int:
+            count = 0
+            for task in data["tasks"]:
+                mine = (task.get("origin") or {}).get("peer") == peer
+                if mine and task["state"] == QUEUED and kind_name in (None, task["kind"]):
+                    _move(task, CANCELLED, now, "liberação do par retirada")
+                    task["error"] = NOT_ALLOWED
+                    count += 1
+            return count
+
+        if not self.path.exists():
+            return 0
+        return self._mutate(change, FINISH_WAIT_S)
+
     def recover(self) -> list[str]:
-        """Devolve à fila (ou marca FAILED) as tarefas RUNNING com lease vencido.
+        """Devolve à fila (ou marca FAILED) as tarefas RUNNING com lease vencido (`_lease_over`).
 
         Lease vivo não é tocado.
         """
@@ -406,9 +495,7 @@ class TaskQueue:
         def change(data: dict[str, Any], now: datetime) -> list[str]:
             recovered: list[str] = []
             for task in data["tasks"]:
-                if task["state"] != RUNNING or task["lease_until"] is None:
-                    continue
-                if datetime.fromisoformat(task["lease_until"]) >= now:
+                if task["state"] != RUNNING or not _lease_over(task, now):
                     continue
                 if task["attempts"] < task["max_attempts"]:
                     _move(task, QUEUED, now, "interrompida: lease vencido, nova tentativa")
@@ -423,7 +510,8 @@ class TaskQueue:
     def run_one(self, task_id: str) -> dict[str, Any]:
         """Roda uma tarefa.
 
-        Já SUCCEEDED devolve o registro: entrega duplicada não repete a execução.
+        Já SUCCEEDED devolve o registro: entrega duplicada não repete a execução. Tarefa de par que
+        perdeu a liberação vira CANCELLED sem rodar.
         """
         claim = self._claim(task_id)
         if claim["already_done"]:
@@ -438,7 +526,8 @@ class TaskQueue:
         except TaskError as exc:
             outcome = ("fail", None, str(exc))
         except OSError as exc:
-            outcome = ("transient", None, f"erro de leitura: {exc.strerror or exc}")
+            status = "fail" if exc.errno in FINAL_ERRNOS else "transient"
+            outcome = (status, None, f"erro de leitura: {exc.strerror or 'desconhecido'}")
         except KeyboardInterrupt:
             # Volta para a fila já, sem esperar o lease. Se nem isso der, o lease resolve depois.
             why = "interrompida antes de terminar"
@@ -457,7 +546,7 @@ class TaskQueue:
             try:
                 finished.append(self.run_one(task["id"]))
             except TaskError:
-                continue  # outra execução pegou a tarefa primeiro
+                continue  # outra execução pegou primeiro, ou o tipo não existe neste ryx
         return finished
 
     # ---- etapas internas de run_one ------------------------------------------------------------
@@ -469,7 +558,12 @@ class TaskQueue:
                 return {"already_done": True, "task": copy.deepcopy(task)}
             if task["state"] != QUEUED:
                 raise TaskError(f"tarefa não está na fila; estado atual: {task['state']}")
-            kind = KINDS[task["kind"]]
+            kind = _kind(task["kind"])
+            origin = task.get("origin")
+            if origin and self.allow is not None and not self.allow(origin["peer"], kind.name):
+                _move(task, CANCELLED, now, "liberação do par retirada")
+                task["error"] = NOT_ALLOWED
+                return {"already_done": True, "task": copy.deepcopy(task)}
             _move(task, RUNNING, now, "reivindicada")
             task["attempts"] += 1
             task["owner"] = self.owner
@@ -501,10 +595,7 @@ class TaskQueue:
                 raise TaskError(
                     "reivindicação perdida (recuperada por outro processo): resultado descartado"
                 )
-            if (
-                task["lease_until"] is not None
-                and datetime.fromisoformat(task["lease_until"]) < now
-            ):
+            if _aware(task["lease_until"]) < now:
                 _move(task, FAILED, now, "lease vencido antes do fim")
                 task["error"] = "tempo esgotado: resultado descartado"
             elif status == "ok":
@@ -518,11 +609,20 @@ class TaskQueue:
                 task["error"] = error
             return copy.deepcopy(task)
 
-        return self._mutate(change)
+        return self._mutate(change, FINISH_WAIT_S)
 
 
 def open_queue(paths: Paths) -> TaskQueue:
     """A fila deste nó. Tarefa de arquivo só lê a pasta de config."""
+
+    def allow(peer: str, kind: str) -> bool:
+        from ryx import mesh_tasks  # aqui dentro: mesh_tasks usa este módulo
+
+        return mesh_tasks.may_run(paths, peer, kind)
+
     return TaskQueue(
-        paths.state_dir / QUEUE_FILE, root=paths.config_dir, owner=f"pid-{os.getpid()}"
+        paths.state_dir / QUEUE_FILE,
+        root=paths.config_dir,
+        owner=f"pid-{os.getpid()}",
+        allow=allow,
     )

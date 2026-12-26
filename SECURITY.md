@@ -7,8 +7,8 @@ O projeto está em `0.1.x` (experimental). Só a versão mais recente recebe cor
 ## Como reportar uma vulnerabilidade
 
 **Não abra issue pública.** Use o relato privado de vulnerabilidade do GitHub
-(aba *Security* → *Report a vulnerability*) neste repositório. Enquanto o repositório for privado, avise a
-pessoa que o mantém diretamente. Inclua:
+(aba *Security* → *Report a vulnerability*) neste repositório. Se o botão não aparecer, abra uma issue só
+pedindo um canal privado, **sem nenhum detalhe da falha**, e espere a resposta. Inclua no relato:
 
 - versão (`ryx --version`) e sistema (`ryx info`);
 - passos mínimos para reproduzir e o impacto que você enxerga;

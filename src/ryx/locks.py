@@ -8,6 +8,7 @@ kernel: solta sozinho quando o processo morre, e o arquivo que sobra não quer d
 from __future__ import annotations
 
 import os
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -22,28 +23,44 @@ class LockBusy(RuntimeError):
     """Outro processo está com a trava."""
 
 
-@contextmanager
-def exclusive(path: Path) -> Iterator[None]:
-    """Entra sozinho ou levanta `LockBusy` na hora; não espera."""
-    path.parent.mkdir(parents=True, exist_ok=True)
+KERNEL_LOCK = fcntl is not None
+RETRY_S = 0.02
+
+
+def _acquire(path: Path) -> int:
     if fcntl is None:
         try:
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            return os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         except FileExistsError as exc:
             raise LockBusy(f"se nenhuma estiver rodando, apague {path}") from exc
-        try:
-            yield
-        finally:
-            os.close(fd)
-            path.unlink(missing_ok=True)
-        return
-    # O arquivo nunca é apagado: apagar abriria uma janela com dois donos em arquivos diferentes.
     fd = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BaseException as exc:
+        os.close(fd)
+        if isinstance(exc, BlockingIOError):
             raise LockBusy("tente de novo daqui a pouco") from exc
+        raise
+    return fd
+
+
+@contextmanager
+def exclusive(path: Path, wait_s: float = 0.0) -> Iterator[None]:
+    """Entra sozinho ou levanta `LockBusy`: na hora, ou depois de tentar por `wait_s` segundos."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + wait_s
+    while True:
+        try:
+            fd = _acquire(path)
+            break
+        except LockBusy:
+            if time.monotonic() >= deadline:
+                raise
+        time.sleep(RETRY_S)
+    try:
         yield
     finally:
         os.close(fd)
+        # Com flock o arquivo fica: apagar abriria uma janela com dois donos em arquivos diferentes.
+        if not KERNEL_LOCK:
+            path.unlink(missing_ok=True)

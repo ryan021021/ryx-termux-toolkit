@@ -12,7 +12,8 @@ from ryx.permissions import Risk, decide
 from ryx.registry import Context, ModuleSpec
 from ryx.scheduler import Candidate
 from ryx.state import StateError
-from ryx.taskqueue import FAILED, KINDS, TaskError, describe_args, open_queue
+from ryx.taskqueue import FAILED, KINDS, MAX_LINE, TaskError, describe_args, open_queue
+from ryx.text import printable
 
 SPEC = ModuleSpec("scheduler", "escolhe em que nó rodar uma tarefa e explica a escolha")
 
@@ -84,14 +85,18 @@ def _run(args: argparse.Namespace, ctx: Context) -> int:
         return 0
     outcome = dispatch.place(node, args.kind, body, ranked, args.priority)
     for reason in outcome.skipped:
-        ctx.out(f"pulou {reason}")
+        ctx.out(printable(f"pulou {reason}", MAX_LINE))
     record = outcome.record
-    ctx.out(f"{record['state']} em {outcome.chosen.name} ({outcome.chosen.node_id})")
-    ctx.out(f"escolha: {scheduler.explain(outcome.chosen)}")
+    ctx.out(
+        printable(
+            f"{record['state']} em {outcome.chosen.name} ({outcome.chosen.node_id})", MAX_LINE
+        )
+    )
+    ctx.out(printable(f"escolha: {scheduler.explain(outcome.chosen)}", MAX_LINE))
     if record.get("error"):
-        ctx.out(f"motivo: {record['error']}")
+        ctx.out(printable(f"motivo: {record['error']}", MAX_LINE))
     for name, value in (record.get("result") or {}).items():
-        ctx.out(f"{name}: {value}")
+        ctx.out(printable(f"{name}: {value}", MAX_LINE))
     if record["state"] == mesh_tasks.PENDING:
         ctx.out("pendente: reenvie com ryx node sync --apply")
     return 1 if record["state"] in (FAILED, mesh_tasks.EXPIRED) else 0

@@ -134,9 +134,12 @@ def safe_relative(raw: str) -> PurePosixPath:
 
 
 def inside(base: Path, target: Path) -> bool:
-    """True se `target` está dentro de `base` depois de resolver links e `..`."""
+    """True se `target` está dentro de `base` depois de resolver links e `..`.
+
+    Caminho que não dá para resolver (link em círculo, nome longo demais) não está dentro.
+    """
     try:
         target.resolve().relative_to(base.resolve())
-    except ValueError:
+    except (ValueError, OSError, RuntimeError):  # RuntimeError: link em círculo até o 3.12
         return False
     return True

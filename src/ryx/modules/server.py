@@ -18,6 +18,11 @@ from ryx.registry import Context, ModuleSpec
 SPEC = ModuleSpec("server", "Estado do servidor no Termux: sshd, serviços, wake-lock (só leitura)")
 SERVICE_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 CONNECT_TIMEOUT_S = 1.0
+DIRECTIVE_RE = re.compile(r"\s*([A-Za-z][A-Za-z0-9]*)(?:\s*=\s*|\s+)(.*)")
+MATCH_RELAXES = "match religa"  # chave interna: nenhuma diretiva do sshd tem espaço
+PASSWORD_KEYS = ("passwordauthentication", "kbdinteractiveauthentication")
+MAX_INCLUDE_DEPTH = 16  # o mesmo teto do sshd
+TOKEN_RE = re.compile(r"\"[^\"]*\"|'[^']*'|\S+")
 
 
 def port_open(port: int, connect: Callable[..., object] = socket.create_connection) -> bool:
@@ -37,7 +42,7 @@ def service_check(
     which: Callable[[str], str | None] = shutil.which,
     runner: Callable[[list[str]], str | None] = run_text,
 ) -> Check:
-    if not SERVICE_RE.match(name):
+    if not SERVICE_RE.fullmatch(name):
         raise UserError(f"nome de serviço inválido: {name!r}")
     label = f"serviço {name}"
     if which("sv") is None:
@@ -62,31 +67,44 @@ def service_check(
     return Check(label, WARN, out, f"sv up {name}")
 
 
+def _directive(line: str) -> tuple[str, list[str]] | None:
+    """(nome, valores) como o sshd lê: aceita `=`, tira aspas e para no comentário."""
+    match = DIRECTIVE_RE.match(line)
+    if match is None:
+        return None
+    values = []
+    for token in TOKEN_RE.findall(match[2]):
+        if token.startswith("#"):
+            break
+        values.append(token.strip("\"'"))
+    key = match[1].lower()
+    # Nome antigo da mesma opção.
+    key = "kbdinteractiveauthentication" if key == "challengeresponseauthentication" else key
+    return (key, values) if values else None
+
+
 def _first_wins(lines: list[str], settings: dict[str, str]) -> bool:
     """A primeira ocorrência vale, menos ListenAddress (junta todas).
 
     Para no `Match`: devolve False.
     """
     for raw in lines:
-        parts = raw.split(None, 1)
-        if len(parts) != 2 or parts[0].startswith("#"):
+        found = _directive(raw)
+        if found is None:
             continue
-        key = parts[0].lower()
+        key, value = found[0], " ".join(found[1])
         if key == "match":
             return False
         if key == "listenaddress":
-            settings["listenaddress"] = (
-                f"{settings.get('listenaddress', '')} {parts[1].strip()}".strip()
-            )
+            settings["listenaddress"] = f"{settings.get('listenaddress', '')} {value}".strip()
         else:
-            settings.setdefault(key, parts[1].strip())
+            settings.setdefault(key, value)
     return True
 
 
-def _include_files(main: Path, patterns: str) -> list[Path]:
+def _include_files(main: Path, patterns: list[str]) -> list[Path]:
     found: list[Path] = []
-    for pattern in patterns.split():
-        pattern = pattern.strip('"')
+    for pattern in patterns:
         base = Path(pattern) if Path(pattern).is_absolute() else main.parent / pattern
         try:
             found.extend(sorted(Path(m) for m in glob.glob(str(base))))
@@ -95,13 +113,45 @@ def _include_files(main: Path, patterns: str) -> list[Path]:
     return found
 
 
+def _match_password(path: Path, inside: bool = False, depth: int = 0) -> bool:
+    """Algum bloco `Match` religa a senha? O `sshd -T` só mostra a parte global."""
+    if depth > MAX_INCLUDE_DEPTH:
+        return False
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return False
+    for line in lines:
+        key, values = _directive(line) or ("", [])
+        if key == "match":
+            inside = True
+        elif key == "include":
+            files = _include_files(path, values)
+            if any(_match_password(item, inside, depth + 1) for item in files):
+                return True
+        elif inside and key in PASSWORD_KEYS and values[0].lower() != "no":
+            return True
+    return False
+
+
 def read_sshd_settings(
     prefix: Path | None, runner: Callable[[list[str]], str | None] = run_text
 ) -> dict[str, str] | None:
     """Config efetiva do sshd: `sshd -T` e, se não der, os arquivos.
 
-    Nos arquivos, a primeira ocorrência vale e `Match` é ignorado. Só leitura.
+    Nos arquivos, a primeira ocorrência vale. `Match` não vira global: se algum bloco religa a
+    senha, sai em `MATCH_RELAXES`. Só leitura.
     """
+    settings = _global_settings(prefix, runner)
+    etc = (prefix or Path("/")) / "etc" / "ssh" / "sshd_config"
+    if settings is not None and _match_password(etc):
+        settings[MATCH_RELAXES] = "yes"
+    return settings
+
+
+def _global_settings(
+    prefix: Path | None, runner: Callable[[list[str]], str | None]
+) -> dict[str, str] | None:
     settings: dict[str, str] = {}
     _first_wins((runner(["sshd", "-T"]) or "").splitlines(), settings)
     if "passwordauthentication" in settings:
@@ -111,15 +161,16 @@ def read_sshd_settings(
         return None
     main = prefix / "etc" / "ssh" / "sshd_config"
     try:
-        lines = main.read_text(encoding="utf-8").splitlines()
+        lines = main.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return None
     for line in lines:
-        parts = line.split(None, 1)
-        if len(parts) == 2 and parts[0].lower() == "include":
-            for inc in _include_files(main, parts[1]):
+        found = _directive(line)
+        if found is not None and found[0] == "include":
+            for inc in _include_files(main, found[1]):
                 try:
-                    if not _first_wins(inc.read_text(encoding="utf-8").splitlines(), settings):
+                    text = inc.read_text(encoding="utf-8", errors="replace")
+                    if not _first_wins(text.splitlines(), settings):
                         break
                 except OSError:
                     continue
@@ -161,19 +212,40 @@ def sshd_config_checks(settings: dict[str, str] | None, home: Path) -> list[Chec
     try:
         keys = [
             ln
-            for ln in keys_file.read_text(encoding="utf-8").splitlines()
+            for ln in keys_file.read_text(encoding="utf-8", errors="replace").splitlines()
             if ln.strip() and not ln.lstrip().startswith("#")
         ]
     except OSError:
         keys = []
     checks = []
-    if settings.get("passwordauthentication", "yes").lower() == "yes":
+    # Só o "no" desliga; o que não se entende conta como ligado. Sem a linha, os dois são "yes".
+    keyboard = settings.get("kbdinteractiveauthentication", "yes").lower() != "no"
+    pam = settings.get("usepam", "no").lower() != "no"
+    if settings.get("passwordauthentication", "yes").lower() != "no":
         checks.append(
             Check(
                 "sshd senha",
                 WARN,
                 "login por senha ligado",
                 "depois de testar a chave, ponha PasswordAuthentication no na config do sshd",
+            )
+        )
+    elif keyboard and pam:
+        checks.append(
+            Check(
+                "sshd senha",
+                WARN,
+                "a senha ainda pode entrar pelo teclado interativo (UsePAM ligado)",
+                "ponha KbdInteractiveAuthentication no na config do sshd",
+            )
+        )
+    elif MATCH_RELAXES in settings:
+        checks.append(
+            Check(
+                "sshd senha",
+                WARN,
+                "desligada no geral, mas um bloco Match religa a senha",
+                "confira os blocos Match da config do sshd",
             )
         )
     else:

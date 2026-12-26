@@ -15,3 +15,5 @@ Mudar uma decisão aceita exige ADR nova que aponte a antiga.
 | [0008](0008-agendador.md) | Agendador: elimina antes de escolher | ACEITA para o Linux |
 | [0009](0009-adaptadores-de-ia.md) | Adaptadores de IA: contrato único, local e sem troca automática | PROPOSTA |
 | [0010](0010-termux-e-interrupcao.md) | Termux: interrupção segura e nada liga sozinho | PROPOSTA |
+| [0011](0011-confiabilidade.md) | Confiabilidade: na dúvida, pendente; a tarefa pode repetir | PROPOSTA |
+| [0012](0012-painel-local.md) | Painel local, só enquanto o comando está aberto | PROPOSTA |

@@ -13,7 +13,7 @@ Códigos de saída: `0` ok · `1` falha ou erro do usuário (`erro: ...` no stde
 | Comando | Risco | O que faz |
 |---|---|---|
 | `ryx modules` | leitura | lista módulos, estabilidade e se estão ligados |
-| `ryx backup create [--path P]... [--apply]` | reversível | backup de `config/`, `state.json` e caminhos extras |
+| `ryx backup create [--path P]... [--apply]` | reversível | backup de `config/`, `state.json` e caminhos extras; a chave privada do nó só entra se `--path` apontar para o próprio arquivo |
 | `ryx backup list` | leitura | lista os backups da pasta de backups |
 | `ryx backup verify ARQUIVO` | leitura | confere manifesto e SHA-256; sai com 1 se houver problema |
 | `ryx backup restore ARQUIVO --to PASTA [--apply]` | reversível | restaura **só dentro** de `PASTA`; recusa conflito |
@@ -24,7 +24,7 @@ Códigos de saída: `0` ok · `1` falha ou erro do usuário (`erro: ...` no stde
 
 | Comando | O que faz |
 |---|---|
-| `ryx doctor [--json]` | Python, ambiente, comandos (`git`, `ssh`, `curl`), disco, memória, config e estado; com par autorizado no mesh, também a config do `sshd` (senha, escuta, chaves); depois `nó: <estado> (severidade: …)`, com capacidades medidas. Sai com 1 se alguma checagem for FALHA. Com `--json`, acrescenta `node_state` e `severity` |
+| `ryx doctor [--json]` | Python, ambiente, comandos (`git`, `ssh`, `curl`), disco, memória, config e estado; com par autorizado no mesh, também a config do `sshd` (senha, teclado interativo com PAM, escuta, chaves); avisa se a chave de um par, mesmo revogado, está no `authorized_keys` fora do bloco do ryx; depois `nó: <estado> (severidade: …)`, com capacidades medidas. Sai com 1 se alguma checagem for FALHA. Com `--json`, acrescenta `node_state` e `severity` |
 | `ryx info` | versão, plataforma e as pastas em uso |
 
 Limites: disco livre < 100 MB = FALHA, < 500 MB = aviso; memória disponível < 200 MB = aviso.
@@ -106,18 +106,18 @@ um `sshd` rodando; chamar precisa de `ssh`.
 |---|---|---|
 | `ryx node init [--apply]` | reversível | gera a identidade do nó (chave ed25519 própria do ryx, separada da sua) |
 | `ryx node identity` | leitura | mostra `node_id`, chave, impressão digital e, se achar, a chave de host do `sshd` |
-| `ryx node pair ID NOME --pubkey LINHA --fingerprint SHA256:... [--host H --user U --host-key LINHA] [--apply --yes]` | sensível | autoriza um par só se a impressão digital digitada bater com a da chave; escreve uma linha `restrict,command="... node rpc --peer ID"` num bloco gerenciado do `~/.ssh/authorized_keys` |
-| `ryx node revoke ID [--apply]` | reversível | marca o par como `REVOKED` e tira a linha dele |
+| `ryx node pair ID NOME --pubkey LINHA --fingerprint SHA256:... [--host H --user U --host-key LINHA] [--accept-revoked-key] [--apply --yes]` | sensível | autoriza um par só se a impressão digital digitada bater com a da chave; escreve uma linha `restrict,command="... node rpc --peer ID --key SHA256:..."` num bloco gerenciado do `~/.ssh/authorized_keys`. Recusa se a chave já estiver fora do bloco. Chave de par revogado só volta com `--accept-revoked-key`, além de `--apply --yes` |
+| `ryx node revoke ID [--apply]` | reversível | marca o par como `REVOKED`, tira a linha dele do bloco e cancela as tarefas dele que estão na fila; avisa se a chave continua fora do bloco. Tarefa já rodando não é interrompida |
 | `ryx node list` | leitura | lista pares, estado, impressão digital, endereço, tarefas liberadas e presença |
 | `ryx node call ID ping\|status\|capabilities [--json]` | leitura | manda uma mensagem tipada ao par pelo `ssh`, com a chave de host fixada no pareamento |
 | `ryx node check [ID]` | leitura | ping em um par, ou em todos os que têm endereço; sai com 1 se algum não responder |
 | `ryx node grant ID TIPO [--apply --yes]` | sensível | deixa o par rodar `checksum` (lê arquivos da pasta de config) ou `validate-config` (só o texto que ele mandar) neste nó |
-| `ryx node deny ID TIPO [--apply]` | reversível | tira a liberação |
+| `ryx node deny ID TIPO [--apply]` | reversível | tira a liberação e cancela as tarefas desse tipo que o par deixou na fila |
 | `ryx node submit ID checksum ARQUIVO [--apply]` | reversível | pede a tarefa ao par; `ARQUIVO` é relativo à pasta de config **do par**. Sem resposta, fica pendente |
 | `ryx node submit ID validate-config ARQUIVO [--apply]` | reversível | manda ao par o conteúdo de `ARQUIVO`, da pasta de config **deste** nó, para ele conferir |
 | `ryx node sync [--apply]` | reversível | reenvia os pedidos pendentes, os de prioridade maior primeiro |
 | `ryx node outbox` | leitura | lista pedidos pendentes, resultados e falhas |
-| `ryx node rpc --peer ID` | leitura | uso interno: é o comando forçado que o `sshd` roda; lê uma mensagem JSON da entrada |
+| `ryx node rpc --peer ID --key SHA256:...` | leitura | uso interno: é o comando forçado que o `sshd` roda; lê uma mensagem JSON da entrada, em até 10 s, com no máximo 4 conexões por par. O motivo das recusas fica em `state/rpc.log` |
 
 Limites do RPC: uma mensagem por conexão, até 64 KiB, exatamente os campos `v`, `id`, `ts`, `type` (e
 `body`, só em `submit`: `key`, `kind`, `args`); `type` só `ping`, `status`, `capabilities` ou `submit`; `ts` a até 120 s do relógio local; `id` de uso único por par (repetido é recusado como replay).
@@ -151,6 +151,22 @@ liberaram o tipo com `ryx node grant`. Se ninguém responder, o pedido fica na f
 
 O perfil em `[worker] profile` diz quanto este aparelho aceita: `personal` (padrão: só tarefa leve, com bateria a partir
 de 50% ou na tomada), `worker` ou `dedicated`. Os limites estão na ADR-0008 e ainda não foram calibrados em aparelho.
+
+## `panel`
+
+`ryx panel [--port N]` abre um painel no navegador deste aparelho (ADR-0012) e fica em primeiro plano até o Ctrl-C.
+Só escuta em `127.0.0.1`, numa porta sorteada ou na de `--port` (1024 a 65535). O comando mostra um endereço com um token
+que vale um acesso; para abrir em outro navegador, rode de novo.
+
+Mostra o mesmo que `doctor`, `scheduler facts`, `tasks list`, `node list`, `node outbox`, a config de `[ai]` e o fim do
+`ryx.log`, se existir. O que não foi medido aparece como "desconhecido". Abrir não chama par pela rede nem modelo de IA:
+para medir a presença use `ryx node check`; para o estado dos adaptadores, `ryx ai status`.
+
+A página tem cinco abas: Geral (avisos, mapa dos pares, medidas e últimas tarefas), Tarefas (com filtro por estado), Mesh,
+Sistema e Registro (do mais novo para o mais antigo).
+
+A única ação é cancelar tarefa em `QUEUED`: a tela simula, pede confirmação e faz o mesmo que
+`ryx tasks cancel ID --apply`. Módulo desligado em `modules.toml` some do painel também.
 
 ## `ai`
 

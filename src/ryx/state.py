@@ -6,8 +6,9 @@ import json
 import os
 import tempfile
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 STATE_VERSION = 1
 
@@ -49,6 +50,24 @@ def load_state(path: Path) -> dict[str, Any]:
     return merged
 
 
+def flush_to_disk(handle: IO[str]) -> None:
+    """Manda o conteúdo ao disco antes do rename; sem isso, faltar energia pode deixar vazio."""
+    handle.flush()
+    os.fsync(handle.fileno())
+
+
+def flush_folder(folder: Path) -> None:
+    """Fixa o rename. Há sistema de arquivos que recusa; aí o arquivo antigo pode voltar."""
+    if os.name != "posix":
+        return
+    with suppress(OSError):
+        fd = os.open(folder, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
 def save_state(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".state-", suffix=".tmp")
@@ -56,11 +75,13 @@ def save_state(path: Path, data: dict[str, Any]) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(data, handle, indent=2, sort_keys=True)
             handle.write("\n")
+            flush_to_disk(handle)
         os.chmod(tmp, 0o600)
         os.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+    flush_folder(path.parent)
 
 
 def update_state(path: Path, change: Callable[[dict[str, Any]], None]) -> dict[str, Any]:

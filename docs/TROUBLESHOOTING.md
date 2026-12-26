@@ -5,6 +5,12 @@ Comece sempre por `ryx doctor` (ou `ryx doctor --json`) e `ryx info`.
 | Sintoma | Causa provável | O que fazer |
 |---|---|---|
 | `ryx: command not found` | `~/.local/bin` fora do `PATH` | acrescente ao `PATH` ou use `python -m ryx` |
+| `externally-managed-environment` no `install.sh` | Python do sistema protegido (Debian, Ubuntu e outros) | instale dentro de um venv; ou, por sua conta e risco, `RYX_PIP_ARGS=--break-system-packages sh install.sh`, e use a mesma variável no `uninstall.sh` |
+| `erro: o pip falhou` sem internet | o pip baixa o `setuptools` para montar o pacote | ligue a internet; a instalação anterior continua como estava |
+| `há outro ryx na frente` no `install.sh` | outra cópia do ryx vem antes no `PYTHONPATH` | tire essa pasta do `PYTHONPATH` e rode de novo |
+| `a última instalação foi interrompida` no `verify-install.sh` | o `install.sh` parou no meio | rode `sh install.sh` de novo; ele completa o que faltou |
+| `o seu ... tinha mudado; guardei em ....ryx-bak` | você editou um arquivo copiado pelo `install.sh` | copie de volta o que quiser; o `.ryx-bak` nunca é apagado pelo ryx |
+| `remoção incompleta` no `uninstall.sh` | config inválida, marcador quebrado ou falha do pip | siga o aviso: ele diz o arquivo e o trecho a apagar à mão |
 | `erro: ... chave desconhecida` | `config.toml` com chave que não existe | corrija a chave; o `ryx doctor` ainda roda e mostra o erro |
 | `erro: módulo desconhecido` | nome errado em `modules.toml` | use os nomes de `ryx modules` |
 | Template ou tema não encontrado | recursos não foram copiados | rode `sh install.sh --no-pip` ou defina `RYX_RESOURCES` |

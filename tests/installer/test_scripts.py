@@ -535,6 +535,13 @@ class BootstrapTest(ScriptTestCase):
 
     @unittest.skipIf(os.name == "nt", "sinais POSIX")
     def test_sinal_interrompe_de_verdade_e_limpa_a_pasta_temporaria(self):
+        self.interrompe_com(signal.SIGTERM)
+
+    @unittest.skipIf(os.name == "nt", "sinais POSIX")
+    def test_fechar_o_terminal_tambem_limpa_a_pasta_temporaria(self):
+        self.interrompe_com(signal.SIGHUP)
+
+    def interrompe_com(self, sinal):
         remote, _ = self.make_remote()
         script = '#!/bin/sh\necho "STUB-RODANDO"\nsleep 30\necho "STUB-DEPOIS-DO-SONO"\n'
         (remote / "install.sh").write_text(script, newline="\n")
@@ -570,7 +577,7 @@ class BootstrapTest(ScriptTestCase):
                 "bootstrap.sh não criou a pasta de trabalho dentro de $TMPDIR em 60 s",
             )
             time.sleep(0.5)
-            os.killpg(proc.pid, signal.SIGTERM)
+            os.killpg(proc.pid, sinal)
             out, _ = proc.communicate(timeout=30)
         finally:
             if proc.poll() is None:

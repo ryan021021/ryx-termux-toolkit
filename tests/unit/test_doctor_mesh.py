@@ -22,6 +22,17 @@ class DoctorTest(Base):
         mesh.revoke(self.b, self.b.home, self.id_a.node_id, "cmd")
         self.assertEqual(self.checks(self.ctx_b, weak), {})
 
+    def test_chave_solta_avisa_mesmo_de_par_revogado(self):
+        path = mesh.authorized_keys_path(self.b.home)
+        path.write_text(self.id_a.key.line + " solta\n" + path.read_text(encoding="utf-8"))
+        name = f"mesh chave {self.id_a.node_id}"
+        found = self.checks(self.ctx_b, {"passwordauthentication": "no"})[name]
+        self.assertEqual(found.status, WARN)
+        self.assertIn("linha 1", found.detail)
+        self.assertNotIn(self.id_a.key.line.split()[1], found.detail)
+        mesh.revoke(self.b, self.b.home, self.id_a.node_id, "cmd")
+        self.assertIn("revogado", self.checks(self.ctx_b, None)[name].detail)
+
     def test_sshd_ilegivel_nao_vira_ok(self):
         self.assertIn("NÃO VERIFICADO", self.checks(self.ctx_b, None)["sshd config"].detail)
 

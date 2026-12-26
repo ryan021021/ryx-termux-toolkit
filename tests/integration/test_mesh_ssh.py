@@ -52,8 +52,10 @@ def _keygen(path: Path) -> None:
     )
 
 
-class MeshSshTest(unittest.TestCase):
+class SshBase(unittest.TestCase):
     """O nó A recebe (sshd + authorized_keys gerenciado); o nó B chama `ryx node call`."""
+
+    rpc_path = str(REPO / "src")  # PYTHONPATH do comando forçado no nó A
 
     def setUp(self):
         sshd = _sshd()
@@ -73,7 +75,7 @@ class MeshSshTest(unittest.TestCase):
         self.node_a = mesh.create_identity(self.paths_a)
         self.node_b = mesh.create_identity(self.paths_b)
         self.command = mesh.forced_command(
-            {"RYX_HOME": self.env_a["RYX_HOME"], "PYTHONPATH": str(REPO / "src")}
+            {"RYX_HOME": self.env_a["RYX_HOME"], "PYTHONPATH": self.rpc_path}
         )
         self.host_key = self.root / "host_ed25519"
         _keygen(self.host_key)
@@ -149,7 +151,7 @@ class MeshSshTest(unittest.TestCase):
     def _raw(self, payload: str, remote: str = "ryx-rpc") -> subprocess.CompletedProcess[str]:
         """ssh direto com a chave do B, para mandar o que um par hostil mandaria."""
         endpoint = mesh.load_peers(self.paths_b)[self.node_a.node_id]["endpoint"]
-        argv = mesh.ssh_argv(self.paths_b, endpoint)[:-1] + [remote]
+        argv = mesh.ssh_argv(self.paths_b, endpoint, self.node_a.node_id)[:-1] + [remote]
         return subprocess.run(  # noqa: S603
             argv, input=payload, capture_output=True, text=True, timeout=30, check=False
         )
@@ -160,6 +162,8 @@ class MeshSshTest(unittest.TestCase):
     def _sshd_log(self) -> str:
         return (self.root / "sshd.log").read_text(encoding="utf-8", errors="replace")
 
+
+class MeshSshTest(SshBase):
     def test_ping_e_status_pelo_ssh(self):
         reply = mesh.call(self.paths_b, self.node_a.node_id, "ping")
         self.assertTrue(reply["ok"], (reply, self._sshd_log()))
@@ -273,13 +277,71 @@ class MeshSshTest(unittest.TestCase):
         self.assertEqual([i["state"] for i in done], ["SUCCEEDED"], (done, self._sshd_log()))
         self.assertEqual(mesh_tasks.presence(self.paths_b, peer)[0], "ONLINE")
 
+    def test_dois_pares_no_mesmo_endereco_nao_respondem_um_pelo_outro(self):
+        # A3: M controla o endereço que era de A. O sshd de teste faz o papel de M.
+        real = self.host_key.with_suffix(".pub").read_text(encoding="utf-8")
+        other = self.root / "host_de_a"
+        _keygen(other)
+        self._pair_b_calls_a(other.with_suffix(".pub").read_text(encoding="utf-8"))
+        _keygen(self.root / "no_m")
+        key = mesh.parse_public_key((self.root / "no_m.pub").read_text(encoding="utf-8"))
+        endpoint = mesh.make_endpoint("127.0.0.1", self.port, self.user, real)
+        plan = mesh.plan_pair(self.paths_b, "f" * 16, "m", key.line, key.fingerprint, endpoint)
+        mesh.apply_pair(self.paths_b, self.paths_b.home, plan, self.command)
+        with self.assertRaisesRegex(mesh.LinkError, "sem resposta válida"):
+            mesh.call(self.paths_b, self.node_a.node_id, "ping")
+        self.assertTrue(mesh.call(self.paths_b, "f" * 16, "ping")["ok"])
+
+    def test_known_hosts_antigo_continua_funcionando(self):
+        files = mesh.mesh_files(self.paths_b)
+        line = self.host_key.with_suffix(".pub").read_text(encoding="utf-8").strip()
+        mesh.save_text_private(files.known_hosts, f"[127.0.0.1]:{self.port} {line}\n")
+        self.assertTrue(mesh.call(self.paths_b, self.node_a.node_id, "ping")["ok"])
+
+    def test_chave_antiga_nao_vale_pela_nova(self):
+        # B1: A troca a chave de B, e a linha antiga volta ao authorized_keys.
+        target = mesh.authorized_keys_path(self.paths_a.home)
+        old = target.read_text(encoding="utf-8")
+        _keygen(self.root / "nova")
+        key = mesh.parse_public_key((self.root / "nova.pub").read_text(encoding="utf-8"))
+        plan = mesh.plan_pair(self.paths_a, self.node_b.node_id, "b", key.line, key.fingerprint)
+        mesh.apply_pair(self.paths_a, self.paths_a.home, plan, self.command)
+        mesh.save_text_private(target, old)
+        reply = json.loads(self._raw(self._message()).stdout)
+        self.assertIn("pareie de novo", reply["error"])
+        self.assertFalse(reply["ok"])
+
+    def test_linha_antiga_sem_a_chave_e_recusada_ate_parear_de_novo(self):
+        target = mesh.authorized_keys_path(self.paths_a.home)
+        text = target.read_text(encoding="utf-8")
+        start = text.index(" --key ")
+        legacy = text[:start] + text[text.index('"', start) :]
+        mesh.save_text_private(target, legacy)
+        with self.assertRaisesRegex(mesh.LinkError, "pareie de novo"):
+            mesh.call(self.paths_b, self.node_a.node_id, "ping")
+        self._pair_a_accepts_b()
+        self.assertTrue(mesh.call(self.paths_b, self.node_a.node_id, "ping")["ok"])
+
+    def test_nada_do_no_volta_pelo_stderr(self):
+        bad = json.loads(self._message())
+        bad["ts"] = 10**400
+        done = self._raw(json.dumps(bad))
+        self.assertIn("janela", json.loads(done.stdout)["error"])
+        self.assertNotIn(str(REPO), done.stderr)
+        self.paths_a.config_dir.mkdir(parents=True, exist_ok=True)
+        (self.paths_a.config_dir / "config.toml").write_text("[segredo]\nx = 1\n")
+        done = self._raw(self._message())
+        for text in (str(self.root), "segredo", "Traceback"):
+            self.assertNotIn(text, done.stdout + done.stderr)
+
     def test_chave_de_host_diferente_nao_conecta(self):
         # Sem confiar na primeira conexão: host key diferente da fixada no pareamento falha.
         other = self.root / "outra_host"
         _keygen(other)
         files = mesh.mesh_files(self.paths_b)
         other_key = mesh.parse_public_key(other.with_suffix(".pub").read_text(encoding="utf-8"))
-        mesh.save_text_private(files.known_hosts, f"[127.0.0.1]:{self.port} {other_key.line}\n")
+        alias = mesh.host_alias(self.node_a.node_id)
+        mesh.save_text_private(files.known_hosts, f"{alias} {other_key.line}\n")
         with self.assertRaisesRegex(mesh.MeshError, "sem resposta válida"):
             mesh.call(self.paths_b, self.node_a.node_id, "ping")
 

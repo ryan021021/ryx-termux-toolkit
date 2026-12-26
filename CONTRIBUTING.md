@@ -14,6 +14,7 @@ Obrigado por querer ajudar. O projeto é pequeno de propósito; estas regras man
 python -m venv .venv && . .venv/bin/activate     # Windows: .venv\Scripts\activate
 python -m pip install -e ".[dev]"
 python -m unittest discover -s tests -t .
+sh scripts/instalar-ganchos.sh                   # opcional: confere o lint antes de cada commit
 ```
 
 Python 3.11 ou mais novo. Em tempo de execução **só biblioteca padrão**: dependência nova em `dependencies`
@@ -35,7 +36,7 @@ precisa de justificativa forte.
 - Código novo ou bug: escreva o teste que **falha primeiro**, depois a correção.
 - Teste de comportamento, não de implementação. Use `tests/helpers.make_ctx` para um contexto isolado.
 - Nenhum teste toca o `HOME` real: use `RYX_HOME` e pastas temporárias.
-- `ruff check` e `ruff format --check` precisam passar.
+- `ruff check` e `ruff format --check` precisam passar; script de shell também passa no `shellcheck -s sh`.
 
 ## Commits e pull requests
 
