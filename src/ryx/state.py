@@ -10,7 +10,11 @@ from contextlib import suppress
 from pathlib import Path
 from typing import IO, Any
 
+from ryx.locks import LockBusy, exclusive
+
 STATE_VERSION = 1
+LOCK_NAME = "state.lock"
+LOCK_WAIT_S = 5.0
 
 
 class StateError(RuntimeError):
@@ -85,7 +89,12 @@ def save_state(path: Path, data: dict[str, Any]) -> None:
 
 
 def update_state(path: Path, change: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
-    data = load_state(path)
-    change(data)
-    save_state(path, data)
-    return data
+    """Lê, muda e grava com trava: sem ela, o cron e um comando à mão apagam a mudança do outro."""
+    try:
+        with exclusive(path.with_name(LOCK_NAME), LOCK_WAIT_S):
+            data = load_state(path)
+            change(data)
+            save_state(path, data)
+            return data
+    except LockBusy as exc:
+        raise StateError(f"{path}: outro ryx está gravando o estado; {exc}") from exc

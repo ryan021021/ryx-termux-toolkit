@@ -1,11 +1,14 @@
 import json
 import os
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from ryx import state
+from ryx.locks import exclusive
 from ryx.state import STATE_VERSION, StateError, empty_state, load_state, save_state, update_state
 from tests.helpers import IS_WINDOWS
 
@@ -125,6 +128,33 @@ class StateTest(unittest.TestCase):
         size = self.file.stat().st_size
         self.assertEqual(steps[:2], [("fsync", size), ("replace", size)])
         self.assertEqual(len(steps), 2 if IS_WINDOWS else 3)  # por fim, a pasta
+
+    def test_mudancas_simultaneas_nao_se_perdem(self):
+        def add(owner):
+            for index in range(15):
+                update_state(self.file, lambda s, k=f"{owner}-{index}": s["shell"].update({k: {}}))
+
+        real = state.save_state
+
+        def slow(path, data):
+            time.sleep(0.002)  # alarga a janela entre ler e gravar
+            real(path, data)
+
+        with mock.patch.object(state, "save_state", slow):
+            workers = [threading.Thread(target=add, args=(n,)) for n in range(2)]
+            for worker in workers:
+                worker.start()
+            for worker in workers:
+                worker.join(30)
+        self.assertEqual(len(load_state(self.file)["shell"]), 30)
+
+    def test_estado_preso_por_outro_processo_vira_state_error(self):
+        with (
+            exclusive(self.file.with_name(state.LOCK_NAME)),
+            mock.patch.object(state, "LOCK_WAIT_S", 0.05),
+            self.assertRaisesRegex(StateError, "outro ryx"),
+        ):
+            update_state(self.file, lambda _s: None)
 
     def test_erro_dentro_da_mudanca_nao_toca_o_arquivo(self):
         save_state(self.file, empty_state())
