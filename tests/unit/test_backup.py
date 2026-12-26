@@ -318,6 +318,21 @@ class BackupTest(unittest.TestCase):
         restored = restore_backup(archive, self.root / "out")
         self.assertEqual(restored[0].read_text(), "estranho")
 
+    @unittest.skipIf(IS_WINDOWS, "nome com contrabarra só existe em POSIX")
+    def test_contrabarra_no_nome_nao_gera_backup_irrestauravel(self):
+        write(self.home / "dir" / "x\\y.txt", "estranho")
+        archive = create_backup(self.paths, [self.home / "dir"], NOW).archive
+        restored = restore_backup(archive, self.root / "out")
+        self.assertIn("estranho", [p.read_text() for p in restored])
+
+    @unittest.skipIf(IS_WINDOWS, "nome com dois pontos só existe em POSIX")
+    def test_nomes_que_colidem_no_backup_sao_recusados_na_criacao(self):
+        write(self.home / "dir" / "a:b", "1")
+        write(self.home / "dir" / "a_b", "2")
+        with self.assertRaisesRegex(BackupError, "não daria para restaurar.*a_b"):
+            create_backup(self.paths, [self.home / "dir"], NOW)
+        self.assertEqual(list_backups(self.paths), [])
+
     def test_backup_de_arquivo_fora_do_home_usa_prefixo_abs(self):
         ext = write(self.root / "externo" / "cfg.txt", "dados_externos")
         result = create_backup(self.paths, [ext], NOW)

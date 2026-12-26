@@ -121,14 +121,14 @@ def _sha256_file(path: Path) -> str:
 def _logical_name(path: Path, home: Path) -> str:
     """Caminho relativo e portátil para guardar no manifesto.
 
-    Nunca absoluto, nunca `..`, nunca `:`.
+    Nunca absoluto, nunca `..`, nunca `:` nem barra invertida: a restauração recusaria.
     """
     resolved = path.resolve()
     try:
         prefix, parts = "home", resolved.relative_to(home.resolve()).parts
     except ValueError:
         prefix, parts = "abs", tuple(p for p in resolved.parts if p not in (resolved.anchor, ""))
-    return str(PurePosixPath(prefix, *[p.replace(":", "_") for p in parts]))
+    return str(PurePosixPath(prefix, *[re.sub(r"[:\\]", "_", p) for p in parts]))
 
 
 def _collect(sources: list[Path], node_key: Path) -> tuple[list[Path], list[str]]:
@@ -230,6 +230,10 @@ def create_backup(paths: Paths, sources: list[Path], now: datetime | None = None
         raise BackupError("nada para salvar: nenhuma das origens tem arquivo")
     if len(files) > MAX_FILES:
         raise BackupError(f"{len(files)} arquivos: o máximo por backup é {MAX_FILES}")
+    try:
+        _check_overlaps([PurePosixPath(_logical_name(file, paths.home)) for file in files])
+    except BackupError as exc:  # a:b e a_b viram o mesmo nome portátil
+        raise BackupError(f"não daria para restaurar; renomeie um dos arquivos: {exc}") from exc
     _private_dir(paths.backup_dir)
     stamp = (now or datetime.now()).strftime("%Y%m%d-%H%M%S")
     fd, tmp = tempfile.mkstemp(dir=paths.backup_dir, prefix=".backup-", suffix=".tmp")
