@@ -25,7 +25,9 @@ promessa é testada. **Nada disto foi auditado por terceiros.**
 | Injeção por argumento ou config | listas de argumentos, regex de nome, config fechada | `tests/security/test_cli_injection.py` |
 | Vazamento de chave | máscara no logger, `ai check` mostra só sim/não | `tests/security/test_cli_injection.py`, `tests/unit/test_logger.py` |
 | Segredo ou caminho pessoal no repositório | varredura de todos os arquivos de texto | `tests/security/test_static_scan.py` |
-| `uninstall --purge` apagar a pasta errada ou os backups | recusa vazio, `/`, `$HOME`; compara caminhos reais; apaga só `templates/` e `config/` da pasta de dados | `tests/installer/test_scripts.py` |
+| `uninstall --purge` apagar a pasta errada ou os backups | recusa vazio, `/`, `$HOME`; compara caminhos reais; apaga só o que está no manifesto e não mudou | `tests/installer/test_scripts.py` |
+| `install.sh` sobrescrever o que você mudou, ou gravar através de um link | guarda o seu arquivo em `.ryx-bak` antes de trocar; recusa pasta que virou link | `tests/installer/test_upgrade.py` |
+| Pacote baixado adulterado ou cortado | `SHA256SUMS`, conferido antes de extrair | `tests/installer/test_build_release.py` |
 | `bootstrap.sh` instalar código trocado | exige URL explícita e `RYX_COMMIT` (ou `RYX_INSECURE=1` explícito) e confere o commit | `tests/installer/test_scripts.py` |
 | `ryx/` plantado na pasta atual sequestrar `python -m ryx` | os scripts rodam o python com `-P` | `tests/installer/test_scripts.py` |
 | Backup ordenado errado apagar o mais novo / nome sobrescrito | ordem por (carimbo, contador); nome reservado com `O_EXCL`; verificação final do arquivo | `tests/unit/test_backup.py` |
@@ -38,6 +40,8 @@ promessa é testada. **Nada disto foi auditado por terceiros.**
 
 ## Lacunas honestas
 
-- Ainda não rodou num aparelho real nem na CI.
-- `ruff` e `shellcheck` não foram executados na máquina de desenvolvimento.
+- A versão atual ainda não rodou num aparelho real; o que foi medido está em [COMPATIBILITY.md](COMPATIBILITY.md).
+- O pacote não é assinado. O `SHA256SUMS` mostra que o arquivo não mudou, não quem o fez: quem trocar os dois no mesmo
+  lugar engana a conferência.
+- `sh uninstall.sh` não mexe no `~/.ssh/authorized_keys`: ele avisa se ainda há pares do mesh ali, e revogar é com você.
 - Os testes de segurança são de caixa-branca escritos pelo próprio autor; revisão externa seria bem-vinda.

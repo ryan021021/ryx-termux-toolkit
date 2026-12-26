@@ -1,8 +1,10 @@
 # Instalação
 
-Requisitos: Python **3.11+**. No Termux: `pkg install python git`. Sem root.
+Requisitos: Python **3.11+** com `pip`, e internet na hora de instalar (o `pip` baixa o `setuptools` para montar o
+pacote). No Termux: `pkg install python git`. Sem root.
 
-> O repositório é privado por enquanto e não há pacote no PyPI. Instale sempre a partir de um clone.
+> Ainda não há versão lançada nem pacote no PyPI. Instale a partir de um clone, ou de um pacote que você mesmo gerou
+> (veja [Instalar de um pacote](#instalar-de-um-pacote)).
 
 ## 1. Conferir o ambiente
 
@@ -22,40 +24,77 @@ sh install.sh               # instala
 O que o `install.sh` faz, nesta ordem:
 
 1. confere o Python;
-2. `python -m pip install --user --upgrade .` (no Termux, sem `--user`);
+2. instala com o `pip`, a partir de uma cópia temporária do código: `--user` no computador, sem `--user` no Termux ou
+   dentro de um venv. Se o `pip` falhar, para aqui, sem tocar no resto;
 3. copia `templates/` e `config/` para a pasta de dados (`~/.local/share/ryx`) e grava o manifesto
    `.ryx-manifest` ali, com o SHA-256 de cada arquivo copiado;
 4. roda `python -m ryx doctor` e mostra o resultado; se o doctor reportar FALHA, a última linha diz
    `doctor reportou FALHA` (e com `--strict` o script sai com 1).
 
 Opções: `--dry-run`, `--no-pip` (só copia recursos; para desenvolvimento com `PYTHONPATH=src`),
-`--skip-doctor`, `--strict` (sai com 1 se o doctor reportar FALHA). Variáveis: `PYTHON`, `RYX_HOME` (isola tudo numa pasta), `RYX_PIP_ARGS` (argumentos extras do pip).
-Pode rodar de novo: o resultado é o mesmo.
+`--skip-doctor`, `--strict` (sai com 1 se o doctor reportar FALHA). Variáveis: `PYTHON`, `RYX_HOME` (isola os dados
+numa pasta; o pacote Python continua indo para onde o `pip` instala), `RYX_PIP_ARGS` (argumentos extras do pip).
 
 Se o `ryx` não for encontrado depois, acrescente `~/.local/bin` ao `PATH` ou use `python -m ryx`.
 
-## 3. Bloco do shell (opcional)
+## 3. Conferir depois
+
+```sh
+sh scripts/verify-install.sh
+```
+
+Só lê. Sai com 1 se faltar arquivo, se a última instalação foi interrompida ou se o `doctor` apontar falha.
+
+## 4. Bloco do shell (opcional)
 
 ```sh
 ryx shell install              # simula
 ryx shell install --apply      # grava o bloco no ~/.bashrc (faz backup antes)
 ```
 
-## 4. A partir de um repositório remoto
+## Instalar de um repositório remoto
 
 ```sh
-RYX_REPO_URL=<url-do-seu-repo> RYX_COMMIT=<sha completo> RYX_REF=main sh bootstrap.sh --dry-run
+RYX_REPO_URL=<url-do-repo> RYX_COMMIT=<sha completo> RYX_REF=main sh bootstrap.sh --dry-run
 ```
 
 O `bootstrap.sh` clona numa pasta temporária, **exige e confere o commit** (`RYX_COMMIT`) e roda o
-`install.sh` repassando as opções. Sem `RYX_COMMIT` ele recusa; só `RYX_INSECURE=1` (valor exato) instala sem
-conferir, por sua conta e risco. A pasta temporária some ao terminar, falhar ou receber Ctrl-C. Não existe URL padrão de propósito.
+`install.sh` repassando as opções. `RYX_COMMIT` precisa ser o commit mais novo de `RYX_REF`, que pode ser uma branch ou
+uma tag. Sem `RYX_COMMIT` ele recusa; só `RYX_INSECURE=1` (valor exato) instala sem conferir, por sua conta e risco.
+A pasta temporária some ao terminar, falhar, receber Ctrl-C ou fechar o terminal, então o `uninstall.sh` não fica no
+aparelho: para remover depois, use o de um clone. Não existe URL padrão de propósito.
 
-## 5. Conferir depois
+## Instalar de um pacote
+
+O pacote é o código de um commit, com um arquivo de somas ao lado. Confira **antes** de extrair:
 
 ```sh
-sh scripts/verify-install.sh
+python scripts/build-release.py --out ../pacote     # num clone: gera o .tar.gz e o SHA256SUMS
+cd ../pacote
+sha256sum -c SHA256SUMS                             # no macOS: shasum -a 256 -c SHA256SUMS
+tar -xzf ryx-termux-toolkit-0.1.0.tar.gz
+cd ryx-termux-toolkit-0.1.0 && sh install.sh
 ```
+
+Se a conferência não disser `OK`, não instale. Ela mostra que o arquivo chegou inteiro, não quem o fez: o pacote não é
+assinado. Guarde a pasta extraída, porque o `uninstall.sh` está nela.
+
+## Atualizar
+
+Pegue o código novo e rode `sh install.sh` de novo, com as mesmas variáveis. Config, estado e backups não são tocados.
+
+- Arquivo que você mudou na pasta de dados é guardado como `<nome>.ryx-bak` antes de ser trocado, e a saída diz qual.
+- Arquivo que saiu da versão nova é apagado; se você o mudou, fica.
+- Pasta de `templates/` ou `config/` que virou link simbólico: o `install.sh` para, para não gravar no alvo do link.
+
+Para voltar à versão anterior, rode o `install.sh` dela por cima. Isso vale para o programa; o estado gravado por uma
+versão mais nova pode não abrir numa antiga, então faça `ryx backup create --apply` antes de atualizar.
+
+## Se a instalação parar no meio
+
+Rode `sh install.sh` de novo. Cada arquivo é trocado de uma vez, então nenhum fica pela metade, e o
+`verify-install.sh` avisa se a cópia foi interrompida. Se preferir desistir, `sh uninstall.sh --purge --yes` também
+remove uma instalação incompleta.
 
 ## Desinstalar
 
@@ -65,10 +104,14 @@ sh uninstall.sh                    # remove o bloco do shell, o script de boot e
 sh uninstall.sh --purge --yes      # também apaga o que o install.sh copiou (backups/ fica)
 ```
 
-Config, estado e backups **nunca** são apagados pelo desinstalador.
+Config, estado e backups **nunca** são apagados pelo desinstalador. Se algo não puder ser removido (config inválida,
+marcador quebrado, falha do pip), ele remove o resto, diz o que falta e sai com 1.
+
+Se você pareou outros aparelhos, revogue-os antes com `ryx node revoke ID --apply`: o `uninstall.sh` avisa, mas não mexe
+no `~/.ssh/authorized_keys`.
 
 O `--purge` segue o manifesto `.ryx-manifest` e é conservador (v2.1 §21): apaga só o arquivo que ainda tem o
 SHA-256 gravado na instalação. Arquivo que você mudou depois, ou que virou link simbólico, fica, e a saída diz qual
-(`mantido (mudou depois da instalação): …`); nesse caso o manifesto também fica. Linha do manifesto que aponte para
-fora de `templates/` ou `config/` é ignorada. Sem manifesto (instalação anterior a esta versão), nada é apagado:
-rode o `install.sh` de novo para gerar o manifesto, ou apague à mão.
+(`mantido (mudou depois da instalação): …`); nesse caso o manifesto também fica. As cópias `.ryx-bak` são suas e também
+ficam. Linha do manifesto que aponte para fora de `templates/` ou `config/` é ignorada. Sem manifesto (instalação muito
+antiga), nada é apagado: rode o `install.sh` de novo para gerar o manifesto, ou apague à mão.
