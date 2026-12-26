@@ -52,8 +52,10 @@ def _keygen(path: Path) -> None:
     )
 
 
-class MeshSshTest(unittest.TestCase):
+class SshBase(unittest.TestCase):
     """O nó A recebe (sshd + authorized_keys gerenciado); o nó B chama `ryx node call`."""
+
+    rpc_path = str(REPO / "src")  # PYTHONPATH do comando forçado no nó A
 
     def setUp(self):
         sshd = _sshd()
@@ -73,7 +75,7 @@ class MeshSshTest(unittest.TestCase):
         self.node_a = mesh.create_identity(self.paths_a)
         self.node_b = mesh.create_identity(self.paths_b)
         self.command = mesh.forced_command(
-            {"RYX_HOME": self.env_a["RYX_HOME"], "PYTHONPATH": str(REPO / "src")}
+            {"RYX_HOME": self.env_a["RYX_HOME"], "PYTHONPATH": self.rpc_path}
         )
         self.host_key = self.root / "host_ed25519"
         _keygen(self.host_key)
@@ -160,6 +162,8 @@ class MeshSshTest(unittest.TestCase):
     def _sshd_log(self) -> str:
         return (self.root / "sshd.log").read_text(encoding="utf-8", errors="replace")
 
+
+class MeshSshTest(SshBase):
     def test_ping_e_status_pelo_ssh(self):
         reply = mesh.call(self.paths_b, self.node_a.node_id, "ping")
         self.assertTrue(reply["ok"], (reply, self._sshd_log()))
