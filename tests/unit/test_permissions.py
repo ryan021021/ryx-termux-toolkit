@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path, PurePosixPath
+from unittest import mock
 
 from ryx.permissions import Risk, decide, inside, safe_relative
 
@@ -60,6 +61,15 @@ class InsideTest(unittest.TestCase):
             self.assertFalse(inside(base, base / ".." / "fora"))
             self.assertFalse(inside(base, Path(tmp) / "outra"))
             self.assertTrue(inside(base, base))
+
+    def test_caminho_que_nao_resolve_nao_esta_dentro(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            for exc in (RuntimeError("Symlink loop"), OSError(36, "longo"), ValueError("nulo")):
+                broken = mock.Mock()
+                broken.resolve.side_effect = exc
+                with self.subTest(exc=exc):
+                    self.assertFalse(inside(base, broken))
 
     def test_symlink_que_aponta_para_fora_retorna_false(self):
         with tempfile.TemporaryDirectory() as tmp:

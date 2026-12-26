@@ -1,8 +1,11 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from ryx import state
 from ryx.state import STATE_VERSION, StateError, empty_state, load_state, save_state, update_state
 from tests.helpers import IS_WINDOWS
 
@@ -90,6 +93,38 @@ class StateTest(unittest.TestCase):
         update_state(self.file, lambda s: s["backups"].append("a"))
         update_state(self.file, lambda s: s["backups"].append("b"))
         self.assertEqual(load_state(self.file)["backups"], ["a", "b"])
+
+    def test_disco_cheio_deixa_o_arquivo_anterior_e_nenhum_temporario(self):
+        save_state(self.file, {"version": 1, "x": "antes"})
+        before = self.file.read_bytes()
+        for step in ("fsync", "replace"):
+            full = mock.patch.object(state.os, step, side_effect=OSError(28, "sem espaço"))
+            with self.subTest(step=step), full, self.assertRaises(OSError):
+                save_state(self.file, {"version": 1, "x": "depois"})
+            self.assertEqual(self.file.read_bytes(), before)
+            self.assertEqual(list(self.file.parent.iterdir()), [self.file])
+
+    def test_conteudo_vai_ao_disco_antes_da_troca(self):
+        """Sem isso, uma queda de energia pode trocar o arquivo bom por um vazio."""
+        steps = []
+        real_sync, real_replace = os.fsync, os.replace
+
+        def sync(fd):
+            steps.append(("fsync", os.fstat(fd).st_size))
+            real_sync(fd)
+
+        def swap(src, dst):
+            steps.append(("replace", os.stat(src).st_size))
+            real_replace(src, dst)
+
+        with (
+            mock.patch.object(state.os, "fsync", sync),
+            mock.patch.object(state.os, "replace", swap),
+        ):
+            save_state(self.file, {"version": 1})
+        size = self.file.stat().st_size
+        self.assertEqual(steps[:2], [("fsync", size), ("replace", size)])
+        self.assertEqual(len(steps), 2 if IS_WINDOWS else 3)  # por fim, a pasta
 
     def test_erro_dentro_da_mudanca_nao_toca_o_arquivo(self):
         save_state(self.file, empty_state())

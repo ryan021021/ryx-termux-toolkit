@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import tempfile
+import threading
 import unittest
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -196,6 +197,99 @@ class QueueTest(unittest.TestCase):
         with busy:
             self.assertEqual(self.interrupted()["state"], RUNNING)  # o lease recupera depois
 
+    def test_trava_ocupada_por_um_instante_nao_joga_fora_o_resultado(self):
+        task = self.queue().submit("checksum", {"path": "config.toml"})
+        real = taskqueue.KINDS["checksum"]
+        held, release = threading.Event(), threading.Event()
+
+        def hold():
+            with exclusive(self.queue_file.parent / "tasks.lock"):
+                held.set()
+                release.wait(5)
+
+        other = threading.Thread(target=hold)
+
+        def execute(root, args):
+            other.start()
+            held.wait(5)
+            threading.Timer(0.2, release.set).start()
+            return real.execute(root, args)
+
+        with mock.patch.dict(taskqueue.KINDS, {"checksum": replace(real, execute=execute)}):
+            done = self.queue().run_one(task["id"])
+        other.join(5)
+        self.assertEqual((done["state"], done["attempts"]), (SUCCEEDED, 1))
+
+    # ---- relógio, disco e conteúdo estranho ----------------------------------------------------
+
+    def test_relogio_que_volta_nao_prende_a_tarefa(self):
+        task = self.queue("morto").submit("checksum", {"path": "config.toml"})
+        self.queue("morto")._claim(task["id"])
+        self.clock.advance(-30)  # ajuste pequeno: o dono pode estar vivo
+        self.assertEqual(self.queue().recover(), [])
+        self.clock.advance(-365 * 86400)
+        self.assertEqual(self.queue().recover(), [task["id"]])
+        self.assertEqual(self.queue().run_pending()[0]["state"], SUCCEEDED)
+
+    def test_relogio_que_volta_nao_apaga_a_chave_do_pedido_mais_novo(self):
+        with mock.patch.object(taskqueue, "REMOTE_HISTORY", 2):
+            for key in ("k1", "k2", "k3", "k4"):
+                self.clock.advance(-3600)
+                task = self.queue().submit_remote("par", key, "checksum", {"path": "config.toml"})
+                self.queue().run_one(task["id"])
+        kept = {t["origin"]["key"] for t in self.queue().list_tasks()}
+        self.assertEqual(kept, {"k3", "k4"})
+
+    def test_disco_cheio_ao_gravar_o_resultado_repete_depois_do_prazo(self):
+        task = self.queue().submit("checksum", {"path": "config.toml"})
+        real, saves = taskqueue.save_state, []
+
+        def save(path, data):
+            saves.append(1)
+            if len(saves) == 2:  # 1: reivindicação; 2: resultado
+                raise OSError(28, "sem espaço")
+            real(path, data)
+
+        with mock.patch.object(taskqueue, "save_state", save), self.assertRaises(OSError):
+            self.queue().run_one(task["id"])
+        self.assertEqual(self.task_state(task["id"]), RUNNING)
+        self.assertEqual(self.queue().run_pending(), [])
+        self.clock.advance(61)
+        (done,) = self.queue().run_pending()
+        self.assertEqual((done["state"], done["attempts"]), (SUCCEEDED, 2))
+
+    def test_tipo_que_este_ryx_nao_conhece_nao_para_as_outras(self):
+        strange = self.queue().submit("checksum", {"path": "config.toml"})
+        good = self.queue().submit("checksum", {"path": "config.toml"})
+        data = json.loads(self.queue_file.read_text(encoding="utf-8"))
+        data["tasks"][0]["kind"] = "do-futuro"
+        self.queue_file.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual([t["id"] for t in self.queue().run_pending()], [good["id"]])
+        self.assertEqual(self.task_state(strange["id"]), QUEUED)
+
+    def test_fila_truncada_ou_com_campo_estragado_e_erro_claro_e_fica_intacta(self):
+        task = self.queue().submit_remote("par", "k", "checksum", {"path": "config.toml"})
+        self.queue()._claim(task["id"])
+        text = self.queue_file.read_text(encoding="utf-8")
+        broken = [text[: len(text) // 2], ""]
+        changes = {
+            "kind": None, "args": [], "attempts": "1", "max_attempts": None, "history": None,
+            "lease_until": "ontem", "updated_at": "2026-12-14T10:00:00", "created_at": 3,
+            "origin": {"peer": "par"},
+        }  # fmt: skip
+        for name, value in changes.items():
+            data = json.loads(text)
+            data["tasks"][0][name] = value
+            broken.append(json.dumps(data))
+        for content in broken:
+            with self.subTest(content=content[-200:]):
+                self.queue_file.write_text(content, encoding="utf-8")
+                with self.assertRaises(StateError):
+                    self.queue().run_pending()
+                with self.assertRaises(StateError):
+                    self.queue().submit("checksum", {"path": "config.toml"})
+                self.assertEqual(self.queue_file.read_text(encoding="utf-8"), content)
+
     # ---- máquina de estados --------------------------------------------------------------------
 
     def test_transicao_invalida_e_recusada(self):
@@ -239,6 +333,39 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(done[0]["state"], FAILED)
         self.assertIn("fora da raiz permitida", done[0]["error"])
         self.assertNotIn("sha256", done[0]["result"] or {})
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "sem FIFO")
+    def test_arquivo_trocado_depois_da_conferencia_nao_trava_nem_escapa(self):
+        secret = write(self.root / "segredo", "x")
+        target = self.config / "alvo"
+
+        def fifo():
+            os.mkfifo(target)
+
+        def link():
+            target.symlink_to(secret)
+
+        for swap, text in ((fifo, "arquivo comum"), (link, "erro de leitura")):
+            with self.subTest(swap=swap.__name__):
+                write(target, "bom")
+                real = taskqueue._open_regular
+
+                def opened(path, swap=swap, real=real):
+                    target.unlink()
+                    swap()
+                    return real(path)
+
+                task = self.queue().submit("checksum", {"path": "alvo"})
+                with mock.patch.object(taskqueue, "_open_regular", opened):
+                    done = self.queue().run_one(task["id"])
+                target.unlink()
+                self.assertEqual(done["state"], FAILED)
+                self.assertIn(text, done["error"])
+
+    def test_link_em_circulo_falha_de_vez(self):
+        (self.config / "volta").symlink_to("volta")
+        task = self.queue().submit("checksum", {"path": "volta"})
+        self.assertEqual(self.queue().run_one(task["id"])["state"], FAILED)
 
     def test_arquivo_inexistente_falha_sem_nova_tentativa(self):
         task = self.queue().submit("checksum", {"path": "nao-existe.toml"})

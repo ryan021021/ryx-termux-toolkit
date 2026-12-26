@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import subprocess
 import tempfile
@@ -193,6 +194,27 @@ class EntregaTest(Base):
         self.assertEqual(outcome.chosen.name, "b")
         self.assertIn("bateria em 3%", outcome.skipped[0])
         self.assertEqual(self.tasks("c"), [])
+
+    def test_par_hostil_nao_derruba_o_agendador(self):
+        good, values = self.runner, ["null", "NaN", "1e999", "9" * 4000, '"\\ud800"', "[[1]]", "{}"]
+        fields = [field.name for field in dataclasses.fields(Facts)]
+        facts = [f'"facts": {{"{f}": {v}}}' for f in fields for v in values]
+        whole = [f'"{f}": {v}' for f in ("facts", "capabilities", "task_kinds") for v in values]
+        bodies = [f'{{"task_kinds": ["{KIND}"], {part}}}' for part in facts + whole]
+        cases = [(f'{{"v": 1, "id": "ID", "ok": true, "result": {b}}}').encode() for b in bodies]
+        cases += [b"\xff", b"[" * 12000 + b"]" * 12000, b"x" * 70000]
+        for raw in cases:
+
+            def runner(argv, input=None, timeout=None, raw=raw):  # noqa: A002
+                if argv[argv.index("-p") + 1] != "2":
+                    return good(argv, input, timeout)
+                sent = json.loads(input)["id"].encode()
+                return subprocess.CompletedProcess(argv, 0, raw.replace(b"ID", sent), b"")
+
+            self.now += 200  # a presença anterior venceu: os dois são consultados
+            with self.subTest(raw=raw[:120]), mock.patch.object(self, "runner", runner):
+                names = [c.name for c in scheduler.rank(self.survey()) if c.verdict.ok]
+                self.assertIn("b", names)
 
     def test_no_maximo_tres_tentativas(self):
         ranked = scheduler.rank(self.survey())

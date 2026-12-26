@@ -261,6 +261,36 @@ class SshdConfigChecksTest(unittest.TestCase):
         checks = by_name(server.sshd_config_checks(GOOD_SSHD, self.home))
         self.assertEqual({c.status for c in checks.values()}, {OK})
 
+    def test_so_o_no_desliga_a_senha(self):
+        usr = self.home / "usr"
+        config = usr / "etc" / "ssh" / "sshd_config"
+        config.parent.mkdir(parents=True)
+        cases = {
+            "PasswordAuthentication yes # casa": WARN,
+            'PasswordAuthentication "yes"': WARN,
+            "PasswordAuthentication talvez": WARN,
+            "PasswordAuthentication=yes\nPasswordAuthentication no": WARN,
+            "# PasswordAuthentication no": WARN,
+            "PasswordAuthentication no\nUsePAM yes": WARN,
+            "PasswordAuthentication no\nUsePAM yes\nKbdInteractiveAuthentication yes": WARN,
+            "PasswordAuthentication no\nUsePAM yes\nChallengeResponseAuthentication no": OK,
+            'PasswordAuthentication "no" # casa\nUsePAM no': OK,
+            "PasswordAuthentication = no": OK,
+        }
+        for text, expected in cases.items():
+            config.write_text("Port 22\n" + text + "\n", encoding="utf-8")
+            settings = server.read_sshd_settings(usr, lambda _c: None)
+            with self.subTest(text=text):
+                found = by_name(server.sshd_config_checks(settings, self.home))["sshd senha"]
+                self.assertEqual(found.status, expected, found)
+
+    def test_teclado_interativo_com_pam_avisa_tambem_pelo_sshd_t(self):
+        out = "passwordauthentication no\nkbdinteractiveauthentication yes\nusepam yes\n"
+        settings = server.read_sshd_settings(None, lambda _c: out)
+        found = by_name(server.sshd_config_checks(settings, self.home))["sshd senha"]
+        self.assertEqual(found.status, WARN)
+        self.assertIn("KbdInteractiveAuthentication no", found.fix)
+
     def test_senha_ausente_na_config_vale_como_ligada(self):
         self.keys("ssh-ed25519 AAAA um\n")
         checks = by_name(server.sshd_config_checks({"listenaddress": "127.0.0.1"}, self.home))
