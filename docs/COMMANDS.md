@@ -13,7 +13,7 @@ Códigos de saída: `0` ok · `1` falha ou erro do usuário (`erro: ...` no stde
 | Comando | Risco | O que faz |
 |---|---|---|
 | `ryx modules` | leitura | lista módulos, estabilidade e se estão ligados |
-| `ryx backup create [--path P]... [--apply]` | reversível | backup de `config/`, `state.json` e caminhos extras |
+| `ryx backup create [--path P]... [--apply]` | reversível | backup de `config/`, `state.json` e caminhos extras; a chave privada do nó só entra se `--path` apontar para o próprio arquivo |
 | `ryx backup list` | leitura | lista os backups da pasta de backups |
 | `ryx backup verify ARQUIVO` | leitura | confere manifesto e SHA-256; sai com 1 se houver problema |
 | `ryx backup restore ARQUIVO --to PASTA [--apply]` | reversível | restaura **só dentro** de `PASTA`; recusa conflito |

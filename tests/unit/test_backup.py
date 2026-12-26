@@ -87,6 +87,17 @@ class BackupTest(unittest.TestCase):
         self.assertTrue(any("link simbólico" in s for s in result.skipped))
 
     @unittest.skipIf(IS_WINDOWS, "permissão POSIX")
+    def test_chave_privada_do_no_so_entra_pedida_pelo_nome(self):
+        mesh_dir = self.paths.state_dir / "mesh"
+        key = write(mesh_dir / "id_ed25519", "segredo")
+        write(mesh_dir / "peers.json", "{}")
+        for source in (self.paths.state_dir, mesh_dir):
+            with self.subTest(source=source.name):
+                result = create_backup(self.paths, [source], NOW)
+                self.assertEqual(result.files, 1)
+                self.assertTrue(any("chave privada" in note for note in result.skipped))
+        self.assertEqual(create_backup(self.paths, [mesh_dir, key], NOW).files, 2)
+
     def test_arquivo_de_backup_fica_com_modo_0600(self):
         archive = create_backup(self.paths, [self.a], NOW).archive
         self.assertEqual(archive.stat().st_mode & 0o777, 0o600)

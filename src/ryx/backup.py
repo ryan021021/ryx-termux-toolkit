@@ -20,6 +20,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import IO
 
+from ryx.mesh import mesh_files
 from ryx.paths import Paths
 from ryx.permissions import inside, safe_relative
 
@@ -130,8 +131,11 @@ def _logical_name(path: Path, home: Path) -> str:
     return str(PurePosixPath(prefix, *[p.replace(":", "_") for p in parts]))
 
 
-def _collect(sources: list[Path]) -> tuple[list[Path], list[str]]:
-    """Arquivos a salvar, sem repetir o mesmo arquivo (mesmo caminho resolvido) e sem links."""
+def _collect(sources: list[Path], node_key: Path) -> tuple[list[Path], list[str]]:
+    """Arquivos a salvar, sem repetir o mesmo arquivo (mesmo caminho resolvido) e sem links.
+
+    A chave privada do nó só entra se for pedida pelo nome, nunca de carona numa pasta.
+    """
     files: list[Path] = []
     skipped: list[str] = []
     seen: set[Path] = set()
@@ -151,6 +155,8 @@ def _collect(sources: list[Path]) -> tuple[list[Path], list[str]]:
             for item in sorted(source.rglob("*")):
                 if item.is_symlink():
                     skipped.append(f"{item}: link simbólico")
+                elif item.resolve() == node_key:
+                    skipped.append(f"{item}: chave privada do nó (só entra pedida pelo nome)")
                 elif item.is_file():
                     add(item)
         else:
@@ -219,7 +225,7 @@ def _write_archive(fd: int, files: list[Path], home: Path) -> None:
 
 
 def create_backup(paths: Paths, sources: list[Path], now: datetime | None = None) -> BackupResult:
-    files, skipped = _collect(sources)
+    files, skipped = _collect(sources, mesh_files(paths).key.resolve())
     if not files:
         raise BackupError("nada para salvar: nenhuma das origens tem arquivo")
     if len(files) > MAX_FILES:
