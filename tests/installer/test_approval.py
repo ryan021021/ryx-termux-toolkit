@@ -7,6 +7,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 from tests.installer.test_scripts import REPO, SH, ScriptTestCase, tree_hashes, unittest
@@ -17,11 +18,22 @@ QUESTION = "Aplicar este plano?"
 
 @unittest.skipIf(os.name == "nt", "pseudoterminal POSIX")
 class ApprovalTest(PackageTestCase):
+    @staticmethod
+    def drain(master):
+        """Lê o eco, como todo terminal faz. No macOS, sem isso, o processo não termina de sair."""
+        try:
+            while os.read(master, 1024):
+                pass
+        except OSError:  # no Linux, o fim do terminal chega como EIO
+            pass
+
     def on_terminal(self, *args, typed=b"", sinal=None):
         """Roda o install.sh com um terminal na entrada; digita depois de a pergunta aparecer."""
         import pty
 
         master, slave = pty.openpty()
+        reader = threading.Thread(target=self.drain, args=(master,), daemon=True)
+        reader.start()
         err_path = self.root / "terminal.err"
         try:
             with err_path.open("wb") as err_file:
@@ -53,8 +65,9 @@ class ApprovalTest(PackageTestCase):
                     os.killpg(proc.pid, signal.SIGKILL)
                     proc.communicate()
         finally:
+            os.close(slave)  # era o último: a leitura do outro lado acaba
+            reader.join(10)
             os.close(master)
-            os.close(slave)
         return proc.returncode, out, err_path.read_text(encoding="utf-8")
 
     def snapshot(self):
