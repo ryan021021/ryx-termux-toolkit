@@ -411,7 +411,7 @@ class ClaudeCode:
     def probe(self) -> Status:
         """Não faz pergunta nenhuma, então não gasta."""
         if self._max_usd <= 0:
-            why = "gasta a sua conta; para ligar, defina ai.claude_max_usd (mínimo 0.0001)"
+            why = "gasta a sua conta; ligue com ai.claude_max_usd (mínimo 0.0001)"
             return Status(DISABLED, why)
         try:
             _code, data = self._run(["auth", "status", "--json"], "", PROBE_TIMEOUT_S * 3)

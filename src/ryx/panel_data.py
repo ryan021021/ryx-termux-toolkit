@@ -242,7 +242,7 @@ def read_policy(ctx: Context, measured: Section, ai_enabled: bool) -> Section:
 def _refusal(ctx: Context, routine: automation.Routine) -> str | None:
     """Por que `ryx automation run` recusaria a rotina agora, antes de olhar --apply."""
     try:
-        automation._guard(ctx, routine)
+        automation.refuse_now(ctx, routine)
     except UserError as exc:
         return str(exc)
     return None

@@ -8,7 +8,7 @@
     <text xml:space="preserve" x="24" y="92">  faz: propose; não faz: streaming, ferramentas</text>
     <text xml:space="preserve" x="24" y="116">llama: CONFIGURATION_REQUIRED (defina ai.llama_url, ex.: http://127.0.0.1:8080)</text>
     <text xml:space="preserve" x="24" y="140">  faz: generate, propose; não faz: streaming, ferramentas</text>
-    <text xml:space="preserve" x="24" y="164">claude: DISABLED (gasta a sua conta; para ligar, defina ai.claude_max_usd)</text>
+    <text xml:space="preserve" x="24" y="164">claude: DISABLED (gasta a sua conta; ligue com ai.claude_max_usd (mínimo 0.0001))</text>
     <text xml:space="preserve" x="24" y="188">  faz: generate, propose; não faz: streaming, ferramentas</text>
   </g>
 </svg>

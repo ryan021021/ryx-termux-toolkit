@@ -225,6 +225,13 @@ def _refuse_paused(routine: Routine, wait: float) -> None:
         )
 
 
+def refuse_now(ctx: Context, routine: Routine) -> None:
+    """Tudo o que faria `run` recusar agora, com a pausa. Só lê: é o que o painel mostra."""
+    _guard(ctx, routine)
+    if routine.budget.cooldown_seconds:
+        _refuse_paused(routine, _pause_left(routine, _history(ctx)))
+
+
 def _start_pause(ctx: Context, routine: Routine) -> None:
     """Confere e grava a pausa antes de rodar, numa trava só.
 
