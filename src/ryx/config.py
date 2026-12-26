@@ -142,7 +142,11 @@ def load_modules_flags(path: Path | None, names: list[str]) -> dict[str, bool]:
     flags = dict.fromkeys(names, True)
     if path is None or not path.is_file():
         return flags
-    table = _read_toml(path).get("modules", {})
+    data = _read_toml(path)
+    loose = [name for name in names if name in data]
+    if loose:  # `ai = false` fora da tabela deixaria ligado o que a pessoa quis desligar
+        raise ConfigError(f"{path}: ponha {', '.join(loose)} dentro de [modules]")
+    table = data.get("modules", {})
     if not isinstance(table, dict):
         raise ConfigError(f"{path}: modules precisa ser uma tabela ([modules])")
     for name, value in table.items():

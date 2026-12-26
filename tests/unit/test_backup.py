@@ -182,6 +182,13 @@ class BackupTest(unittest.TestCase):
             create_backup(self.paths, [self.a], datetime(2026, 1, day))
         self.assertEqual(len(prune_backups(self.paths, keep=1)), 1)
 
+    def test_relogio_atrasado_nao_faz_o_prune_apagar_o_mais_novo(self):
+        old = create_backup(self.paths, [self.a], NOW).archive
+        new = create_backup(self.paths, [self.a], datetime(2020, 1, 1)).archive
+        self.assertEqual(list_backups(self.paths), [old, new])
+        self.assertEqual(prune_backups(self.paths, keep=1), [old])
+        self.assertEqual(verify_backup(new), [])
+
     def test_prune_com_keep_maior_que_o_total_nao_remove(self):
         create_backup(self.paths, [self.a], NOW)
         self.assertEqual(prune_backups(self.paths, keep=5), [])
