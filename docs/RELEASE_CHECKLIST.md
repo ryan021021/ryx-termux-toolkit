@@ -4,7 +4,7 @@
 portões passando" ([v2.1 §18](specs/KRAKEN_MESH_v2.1.md)). O checklist não está completo: nada da versão atual rodou em
 aparelho, e só há um aparelho. O preparo que cabe no Linux está feito.
 
-- Commit conferido: `d1eee0b`. Depois dele só mudou documentação. Instalar do pacote, conferir e remover: `bd9e616`;
+- Commit conferido: `d61f6e2`. Depois dele só mudou documentação. Instalar do pacote, conferir e remover: `bd9e616`;
   os ensaios de recuperação à mão são anteriores: `ce15256` e `1d2575a`.
 - Máquina: Linux x86_64, Python 3.13.18, git 2.43.0. Onde diz "ensaio", foi uma pasta temporária com venv e `pip` de verdade.
 - **PASS** só com comando rodado nesse commit. **FAIL**: rodou e achou defeito. **BLOCKED**: falta algo fora do código.
@@ -42,11 +42,11 @@ aparelho, e só há um aparelho. O preparo que cabe no Linux está feito.
 
 ```text
 ryx-termux-toolkit-0.1.0.tar.gz
-sha256:                      143aae74c1a57880ea2e6a60d0071fd9e3714f9f8105e3de23e68f9d91e9bd4d
-tar sem compressão, sha256:  2b569eaed44acfe4ec4d03225dc08b1221495e1faf0171f7bf5d9b3b778cf03e
+sha256:                      638269ea59a9a1a6257beac96e9e03bd6d7d76dc79e51829386e58614d876de4
+tar sem compressão, sha256:  6e822a652e7090fef59f80be19258659919f1099e2cd6653e48f377d566955ec
 ```
 
-Para repetir: `python scripts/build-release.py --ref d1eee0b`. É um ensaio, não um lançamento: o commit não tem tag.
+Para repetir: `python scripts/build-release.py --ref d61f6e2`. É um ensaio, não um lançamento: o commit não tem tag.
 
 ## Portões
 
@@ -63,7 +63,7 @@ Para repetir: `python scripts/build-release.py --ref d1eee0b`. É um ensaio, nã
 | Arquivos da marca | `python scripts/validate-assets.py` | **PASS** | 3 arquivos, nenhum problema |
 | CI neste commit | `tests`, `lint` e `security` | **NOT RUN** | sem resultado quando esta página foi escrita |
 | `pip install --user` fora de venv | job "Instalação isolada" da CI | **NOT RUN** | localmente o `pip` só rodou dentro de venv |
-| macOS neste commit | CI | **NOT RUN** | no `4ae9659` os três passaram; no `2b7197f` dois não acharam máquina e foram cancelados |
+| macOS neste commit | CI | **NOT RUN** | no `b572728` (PR 7) o 3.11 passou, depois de o `44adcbb` falhar por defeito do próprio teste |
 
 ## MVP em 16 passos (§26)
 
