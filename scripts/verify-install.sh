@@ -26,6 +26,14 @@ for item in config/default.toml config/modules.toml templates/bash/ryx.sh templa
   if [ -f "$DATA/$item" ]; then ok "$DATA/$item"; else fail "faltando $DATA/$item (rode install.sh)"; fi
 done
 
+if [ ! -f "$DATA/.ryx-manifest" ]; then
+  fail "faltando $DATA/.ryx-manifest (rode install.sh)"
+elif grep -q '^# incompleto' "$DATA/.ryx-manifest"; then
+  fail "a última instalação foi interrompida (rode install.sh de novo)"
+else
+  ok "manifesto da instalação"
+fi
+
 if "$PYTHON" -P -m ryx doctor --json >/dev/null 2>&1; then
   ok "doctor sem falhas"
 else

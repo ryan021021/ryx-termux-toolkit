@@ -24,6 +24,7 @@ Uso: sh uninstall.sh [opções]
 Sempre: remove o bloco do ryx do ~/.bashrc e ~/.zshrc (com backup, via 'ryx shell uninstall')
         e o script de boot do ryx, se existir e não tiver mudado.
 Nunca apaga: config do usuário, estado nem backups.
+Sai com 1 se alguma parte não pôde ser removida (a saída diz qual).
 EOF
 }
 
@@ -64,21 +65,53 @@ else
   DATA="${XDG_DATA_HOME:-$HOME/.local/share}/ryx"
 fi
 
+INCOMPLETE=0
+pending() { printf 'aviso: %s\n' "$*" >&2; INCOMPLETE=1; }
+
+has_block() { [ -f "$1" ] && grep -q '^# >>> ryx >>>' "$1"; }
+
 AVISO_BOOT="não tirei o script de boot; se ele existir, apague à mão: ~/.termux/boot/ryx-tasks"
+if [ "$DRY_RUN" = 1 ]; then APPLY=; else APPLY=--apply; fi
 if command -v "$PYTHON" >/dev/null 2>&1 && "$PYTHON" -P -c 'import ryx' >/dev/null 2>&1; then
-  if [ "$DRY_RUN" = 1 ]; then
-    "$PYTHON" -P -m ryx shell uninstall
-    "$PYTHON" -P -m ryx automation boot remove || say "$AVISO_BOOT"
-  else
-    "$PYTHON" -P -m ryx shell uninstall --apply
-    "$PYTHON" -P -m ryx automation boot remove --apply || say "$AVISO_BOOT"
-  fi
+  # Primeiro os arquivos de shell.rc_files; depois o ~/.bashrc e o ~/.zshrc que ainda tiverem o bloco
+  # (o `ryx shell install --shell zsh` grava no ~/.zshrc sem ele estar na config).
+  # shellcheck disable=SC2086
+  done_rc=$("$PYTHON" -P -m ryx shell uninstall $APPLY) ||
+    say "aviso: não deu para ler shell.rc_files; vou conferir só o ~/.bashrc e o ~/.zshrc; se você usa outro arquivo, olhe à mão."
+  [ -z "$done_rc" ] || say "$done_rc"
+  for kind in bash zsh; do
+    rc="$HOME/.${kind}rc"
+    has_block "$rc" || continue
+    if [ "$DRY_RUN" = 1 ]; then
+      case "$done_rc" in *"bloco de $rc "*) continue ;; esac
+    fi
+    # shellcheck disable=SC2086
+    "$PYTHON" -P -m ryx shell uninstall --shell "$kind" $APPLY || true
+  done
+  # shellcheck disable=SC2086
+  "$PYTHON" -P -m ryx automation boot remove $APPLY || say "$AVISO_BOOT"
 else
-  say "ryx não está importável; pulando a remoção do bloco do shell (remova à mão o trecho entre '# >>> ryx >>>' e '# <<< ryx <<<')"
+  say "ryx não está importável; não dá para remover o bloco do shell por ele"
+fi
+if [ "$DRY_RUN" = 0 ]; then
+  for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
+    if has_block "$rc"; then
+      pending "o bloco do ryx continua em $rc; apague à mão o trecho entre '# >>> ryx >>>' e '# <<< ryx <<<'"
+    fi
+  done
+fi
+if [ -f "$HOME/.ssh/authorized_keys" ] && grep -q '^# >>> ryx mesh >>>' "$HOME/.ssh/authorized_keys"; then
+  say "aviso: há pares do mesh em ~/.ssh/authorized_keys, e este script não mexe nesse arquivo."
+  say "       Sem o pacote a chave deles não roda nada, mas a linha fica: revogue antes com 'ryx node revoke ID --apply'"
+  say "       ou apague à mão o trecho entre '# >>> ryx mesh >>>' e '# <<< ryx mesh <<<'."
 fi
 
 if [ "$USE_PIP" = 1 ]; then
-  run "$PYTHON" -P -m pip uninstall -y ryx-termux-toolkit
+  # Python do sistema (PEP 668): quem instalou com --break-system-packages precisa dele para remover.
+  case " ${RYX_PIP_ARGS:-} " in *" --break-system-packages "*) BREAK=--break-system-packages ;; *) BREAK= ;; esac
+  # shellcheck disable=SC2086
+  run "$PYTHON" -P -m pip uninstall -y $BREAK ryx-termux-toolkit ||
+    pending "o pip não removeu o pacote ryx-termux-toolkit (veja o erro acima)"
 fi
 
 if [ "$PURGE" = 1 ]; then
@@ -116,6 +149,7 @@ if not os.path.isfile(manifest):
     sys.exit(0)
 real_data = os.path.realpath(data)
 removed, kept = [], []
+known = {}
 with open(manifest, encoding="utf-8") as handle:
     entries = [line.rstrip("\n") for line in handle]
 for line in entries:
@@ -131,17 +165,24 @@ for line in entries:
     ):
         print(f"linha estranha no manifesto, ignorada: {line!r}")
         continue
-    path = os.path.join(data, *parts)
+    # Depois de uma instalação interrompida o mesmo arquivo tem o SHA-256 antigo e o novo.
+    known.setdefault(rel, set()).add(digest)
+for rel, digests in known.items():
+    path = os.path.join(data, *rel.split("/"))
+    folder, name = os.path.split(path)
+    inside = os.path.realpath(folder).startswith(real_data + os.sep)
+    leftover = os.path.join(folder, f".{name}.ryx-tmp")
+    if inside and not dry and os.path.isfile(leftover):
+        os.unlink(leftover)
     try:
         info = os.lstat(path)
     except FileNotFoundError:
         continue
-    inside = os.path.realpath(os.path.dirname(path)).startswith(real_data + os.sep)
     if not stat.S_ISREG(info.st_mode) or not inside:
         kept.append(rel)
         continue
     with open(path, "rb") as handle:
-        if hashlib.sha256(handle.read()).hexdigest() != digest:
+        if hashlib.sha256(handle.read()).hexdigest() not in digests:
             kept.append(rel)
             continue
     removed.append(rel)
@@ -172,3 +213,7 @@ else
   say "recursos mantidos em: $DATA (use --purge --yes para apagar)"
 fi
 say "config, estado e backups não foram tocados."
+if [ "$INCOMPLETE" = 1 ]; then
+  say "remoção incompleta: veja os avisos acima."
+  exit 1
+fi
