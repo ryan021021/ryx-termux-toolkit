@@ -18,6 +18,8 @@ import re
 import secrets
 import time
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from ryx import capabilities, mesh, scheduler
@@ -65,6 +67,7 @@ OUTBOX_PENDING_LIMIT = 50
 OUTBOX_HISTORY = 50
 OUTBOX_TTL_S = 24 * 3600
 OUTBOX_MAX_ATTEMPTS = 20
+PEER_BUDGET_S = 10.0
 PRIORITIES = {"low": -1, "normal": 0, "high": 1}
 
 Caller = Callable[..., dict[str, Any]]
@@ -105,6 +108,44 @@ def deny(paths: Paths, peer_id: str, kind: str) -> None:
             raise MeshError(f"{kind} não está liberado para {peer_id}")
         del peer["grants"][kind]
         mesh.save_peers(paths, peers)
+    _cancelled, problem = _drop_tasks(paths, peer_id, kind)
+    if problem:
+        raise MeshError(f"liberação retirada, mas {problem}")
+
+
+def _drop_tasks(paths: Paths, peer_id: str, kind: str | None = None) -> tuple[int, str | None]:
+    """Tira da fila o que o par deixou. Se não der, elas ainda são barradas na hora de rodar."""
+    try:
+        return open_queue(paths).cancel_remote(peer_id, kind), None
+    except (TaskError, StateError, OSError) as exc:
+        return 0, f"as tarefas dele continuam na fila, sem poder rodar ({exc})"
+
+
+@dataclass(frozen=True)
+class Revocation:
+    backup: Path | None  # cópia do authorized_keys anterior
+    cancelled: int  # tarefas do par que saíram da fila
+    loose: list[str]  # onde a chave continua valendo, fora do bloco do ryx
+    problem: str | None  # por que a fila não foi limpa
+
+
+def revoke(
+    paths: Paths, home: Path, peer_id: str, command: str, now: Clock = time.time
+) -> Revocation:
+    """`mesh.revoke` completo: também esvazia a fila do par e diz se a chave dele sobrou solta."""
+    backup = mesh.revoke(paths, home, peer_id, command, now)
+    cancelled, problem = _drop_tasks(paths, peer_id)
+    key = mesh.parse_public_key(mesh.load_peers(paths)[peer_id]["key"])
+    return Revocation(backup, cancelled, mesh.loose_keys(home, key), problem)
+
+
+def may_run(paths: Paths, peer_id: str, kind: str) -> bool:
+    """Lê o registro de novo: a revogação vale até para o pedido que já tinha passado pela porta."""
+    try:
+        peer = mesh.load_peers(paths).get(peer_id)
+    except MeshError as exc:
+        raise TaskError("não dá para conferir a liberação do par agora") from exc
+    return peer is not None and peer["state"] == "AUTHORIZED" and _allowed(peer_id, peer, kind)
 
 
 def _allowed(peer_id: str, peer: Mapping[str, Any], kind: str) -> bool:
@@ -125,7 +166,7 @@ def granted(peer_id: str, peer: Mapping[str, Any]) -> list[str]:
 
 def _check_submit(body: Mapping[str, Any]) -> tuple[str, str, dict[str, Any]]:
     key, kind, args = body["key"], body["kind"], body["args"]
-    if not isinstance(key, str) or not KEY_RE.match(key):
+    if not isinstance(key, str) or not KEY_RE.fullmatch(key):
         raise MeshError("chave de tarefa inválida (32 caracteres hexadecimais)")
     if not isinstance(kind, str) or not isinstance(args, dict):
         raise MeshError("submit: 'kind' precisa ser texto e 'args' um objeto")
@@ -297,7 +338,7 @@ def load_outbox(paths: Paths) -> list[dict[str, Any]]:
     for item in items:
         ok = (
             isinstance(item.get("key"), str)
-            and KEY_RE.match(item["key"])
+            and KEY_RE.fullmatch(item["key"])
             and isinstance(item.get("peer"), str)
             and isinstance(item.get("kind"), str)
             and item["kind"] in KINDS
@@ -447,17 +488,21 @@ def deliver(
 def sync(paths: Paths, now: Clock = time.time, caller: Caller = mesh.call) -> list[dict[str, Any]]:
     """Reenvia o que está pendente: prioridade maior primeiro, depois o mais antigo.
 
-    Par que não respondeu fica para a próxima rodada.
+    Par que não respondeu, ou que já gastou o tempo dele, fica para a próxima rodada: um par ruim
+    atrasa os outros no máximo PEER_BUDGET_S mais uma chamada.
     """
     silent: set[str] = set()
+    spent: dict[str, float] = {}
     touched = []
     waiting = [item for item in load_outbox(paths) if item["state"] == PENDING]
     for item in sorted(waiting, key=lambda item: -item.get("priority", 0)):
         if item["peer"] in silent and now() < item["expires_at"]:
             touched.append(item)
             continue
+        started, peer = time.monotonic(), item["peer"]
         current, answered = deliver(paths, item["key"], now, caller)
-        if not answered:
-            silent.add(item["peer"])
+        spent[peer] = spent.get(peer, 0.0) + time.monotonic() - started
+        if not answered or spent[peer] > PEER_BUDGET_S:
+            silent.add(peer)
         touched.append(current)
     return touched

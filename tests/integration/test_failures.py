@@ -17,6 +17,7 @@ import unittest
 from pathlib import Path
 
 from ryx import mesh, mesh_tasks
+from ryx.locks import LockBusy, exclusive
 from ryx.taskqueue import open_queue
 from tests.helpers import IS_WINDOWS, REPO, write
 from tests.integration.test_mesh_ssh import SshBase
@@ -46,8 +47,9 @@ RECEIVER = """
 import os, time
 from dataclasses import replace
 from pathlib import Path
-from ryx import taskqueue
+from ryx import mesh, taskqueue
 
+mesh.read_message.__defaults__ = (3.0,)
 here = Path(__file__).parent
 real = taskqueue.KINDS["checksum"]
 
@@ -159,6 +161,39 @@ class MeshFailureTest(SshBase):
         (task,) = open_queue(self.paths_a).list_tasks()
         # Pelo menos uma vez, não exatamente uma: a que morreu e a que terminou.
         self.assertEqual((task["attempts"], len(self.executions())), (2, 2))
+
+    def idle(self) -> subprocess.Popen:
+        endpoint = mesh.load_peers(self.paths_b)[self.node_a.node_id]["endpoint"]
+        argv = mesh.ssh_argv(self.paths_b, endpoint, self.node_a.node_id)
+        proc = subprocess.Popen(
+            argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+        )
+        self.addCleanup(self._reap, proc)
+        return proc
+
+    def slots(self) -> int:
+        """Vagas ocupadas agora, vistas pela trava do kernel."""
+        busy = 0
+        for number in range(mesh.MAX_RPC_PER_PEER):
+            name = f"rpc-{self.node_b.node_id}-{number}.lock"
+            try:
+                with exclusive(mesh.mesh_files(self.paths_a).root / name):
+                    pass
+            except LockBusy:
+                busy += 1
+        return busy
+
+    def test_conexoes_paradas_tem_teto_e_prazo_mesmo_depois_de_revogar(self):
+        stuck = [self.idle() for _ in range(mesh.MAX_RPC_PER_PEER)]
+        # Só interessa se houve um momento com todas ocupadas: a mais é recusada.
+        wait_for(lambda: self.slots() == mesh.MAX_RPC_PER_PEER, "as vagas encherem")
+        with self.assertRaisesRegex(mesh.LinkError, "conexões abertas"):
+            mesh.call(self.paths_b, self.node_a.node_id, "ping")
+        mesh.revoke(self.paths_a, self.paths_a.home, self.node_b.node_id, self.command)
+        for proc in stuck:
+            self.assertIsNotNone(wait_for(lambda p=proc: p.poll() is not None, "a conexão cair"))
+            self.assertIn("não chegou inteira", proc.stdout.read())
+        self.assertEqual(self.slots(), 0)
 
 
 @unittest.skipIf(IS_WINDOWS, "RLIMIT_FSIZE é POSIX")

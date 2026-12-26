@@ -10,9 +10,15 @@ import argparse
 from ryx.modules import UserError, add_apply_flags
 from ryx.permissions import Risk, decide
 from ryx.registry import Context, ModuleSpec
-from ryx.taskqueue import FAILED, KINDS, TaskError, describe_args, open_queue
+from ryx.taskqueue import FAILED, KINDS, MAX_LINE, TaskError, describe_args, open_queue
+from ryx.text import printable
 
 SPEC = ModuleSpec("tasks", "fila persistente de tarefas limitadas (checksum, validate-config)")
+
+
+def _say(ctx: Context, line: str) -> None:
+    """Erro, caminho e resultado podem ter vindo de outro nó, e a fila guarda o texto como veio."""
+    ctx.out(printable(line, MAX_LINE))
 
 
 def _submit(args: argparse.Namespace, ctx: Context) -> int:
@@ -32,7 +38,7 @@ def _submit(args: argparse.Namespace, ctx: Context) -> int:
     except TaskError as exc:
         raise UserError(str(exc)) from exc
     if task["state"] == FAILED:
-        raise UserError(f"tarefa recusada: {task['error']}")
+        raise UserError(f"tarefa recusada: {printable(task['error'])}")
     ctx.out(f"tarefa {task['id']} enfileirada ({task['kind']}, {describe_args(task['args'])})")
     return 0
 
@@ -40,13 +46,13 @@ def _submit(args: argparse.Namespace, ctx: Context) -> int:
 def _list(_args: argparse.Namespace, ctx: Context) -> int:
     tasks = open_queue(ctx.paths).list_tasks()
     if not tasks:
-        ctx.out("nenhuma tarefa")
+        _say(ctx, "nenhuma tarefa")
         return 0
     for task in tasks:
         detail = f" — {task['error']}" if task["error"] else ""
         tries = f"{task['attempts']}/{task['max_attempts']}"
         origin = f" do par {task['origin']['peer']}" if task.get("origin") else ""
-        ctx.out(f"{task['id']} {task['state']} {task['kind']} tentativas {tries}{origin}{detail}")
+        _say(ctx, f"{task['id']} {task['state']} {task['kind']} tentativas {tries}{origin}{detail}")
     return 0
 
 
@@ -55,20 +61,20 @@ def _show(args: argparse.Namespace, ctx: Context) -> int:
         task = open_queue(ctx.paths).get(args.id)
     except TaskError as exc:
         raise UserError(str(exc)) from exc
-    ctx.out(f"id: {task['id']}")
-    ctx.out(f"estado: {task['state']}")
-    ctx.out(f"tipo: {task['kind']} ({describe_args(task['args'])})")
-    ctx.out(f"tentativas: {task['attempts']}/{task['max_attempts']}")
+    _say(ctx, f"id: {task['id']}")
+    _say(ctx, f"estado: {task['state']}")
+    _say(ctx, f"tipo: {task['kind']} ({describe_args(task['args'])})")
+    _say(ctx, f"tentativas: {task['attempts']}/{task['max_attempts']}")
     if task.get("origin"):
-        ctx.out(f"origem: par {task['origin']['peer']}")
+        _say(ctx, f"origem: par {task['origin']['peer']}")
     if task["error"]:
-        ctx.out(f"erro: {task['error']}")
+        _say(ctx, f"erro: {task['error']}")
     if task["result"]:
         for key, value in task["result"].items():
-            ctx.out(f"{key}: {value}")
-    ctx.out("histórico:")
+            _say(ctx, f"{key}: {value}")
+    _say(ctx, "histórico:")
     for step in task["history"]:
-        ctx.out(f"  {step['at']} {step['from']} → {step['to']} ({step['why']})")
+        _say(ctx, f"  {step['at']} {step['from']} → {step['to']} ({step['why']})")
     return 0
 
 
@@ -77,29 +83,29 @@ def _run(args: argparse.Namespace, ctx: Context) -> int:
     queue = open_queue(ctx.paths)
     if not decision.execute:
         queued = [t["id"] for t in queue.list_tasks() if t["state"] == "QUEUED"]
-        ctx.out(f"[simulação] rodar {len(queued)} tarefa(s) na fila ({decision.reason})")
+        _say(ctx, f"[simulação] rodar {len(queued)} tarefa(s) na fila ({decision.reason})")
         return 0
     try:
         finished = queue.run_pending()
     except TaskError as exc:
         raise UserError(str(exc)) from exc
     for task in finished:
-        ctx.out(f"{task['id']} {task['state']} {task['kind']}")
+        _say(ctx, f"{task['id']} {task['state']} {task['kind']}")
     failed = [t for t in finished if t["state"] == FAILED]
-    ctx.out(f"{len(finished)} tarefa(s) processada(s), {len(failed)} falha(s)")
+    _say(ctx, f"{len(finished)} tarefa(s) processada(s), {len(failed)} falha(s)")
     return 1 if failed else 0
 
 
 def _cancel(args: argparse.Namespace, ctx: Context) -> int:
     decision = decide(Risk.REVERSIBLE, args.apply, args.yes)
     if not decision.execute:
-        ctx.out(f"[simulação] cancelar {args.id} ({decision.reason})")
+        _say(ctx, f"[simulação] cancelar {args.id} ({decision.reason})")
         return 0
     try:
         task = open_queue(ctx.paths).cancel(args.id)
     except TaskError as exc:
         raise UserError(str(exc)) from exc
-    ctx.out(f"tarefa {task['id']} cancelada")
+    _say(ctx, f"tarefa {task['id']} cancelada")
     return 0
 
 

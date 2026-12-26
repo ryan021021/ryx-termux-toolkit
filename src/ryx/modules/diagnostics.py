@@ -62,13 +62,31 @@ def mesh_checks(
         peers = mesh.load_peers(ctx.paths)
     except mesh.MeshError as exc:
         return [Check("mesh", FAIL, str(exc), "mova o arquivo e pareie de novo")]
+    loose = _loose_checks(ctx, peers)
     count = sum(peer["state"] == "AUTHORIZED" for peer in peers.values())
     if not count:
-        return []
+        return loose
     prefix = Path(ctx.platform.prefix) if ctx.platform.prefix else None
     settings = sshd_settings() if sshd_settings else server.read_sshd_settings(prefix)
     found = [Check("mesh", OK, f"{count} par(es) autorizado(s)")]
-    return found + server.sshd_config_checks(settings, ctx.paths.home)
+    return found + loose + server.sshd_config_checks(settings, ctx.paths.home)
+
+
+def _loose_checks(ctx: Context, peers: dict[str, dict]) -> list[Check]:
+    """Chave de par, mesmo revogado, fora do bloco do ryx: ali ela dá shell livre."""
+    found = []
+    for peer_id in sorted(peers):
+        try:
+            where = mesh.loose_keys(ctx.paths.home, mesh.parse_public_key(peers[peer_id]["key"]))
+        except (OSError, mesh.MeshError):
+            detail = "NÃO VERIFICADO: não consegui conferir o authorized_keys"
+            found.append(Check(f"mesh chave {peer_id}", WARN, detail, "confira o arquivo à mão"))
+            continue
+        if where:
+            state = "revogado" if peers[peer_id]["state"] == "REVOKED" else "autorizado"
+            detail = f"par {state} com shell livre pela chave fora do bloco: {'; '.join(where)}"
+            found.append(Check(f"mesh chave {peer_id}", WARN, detail, "tire a linha à mão"))
+    return found
 
 
 def android_checks(ctx: Context, meminfo: Path) -> list[Check]:

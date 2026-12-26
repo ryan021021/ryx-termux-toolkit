@@ -334,6 +334,39 @@ class QueueTest(unittest.TestCase):
         self.assertIn("fora da raiz permitida", done[0]["error"])
         self.assertNotIn("sha256", done[0]["result"] or {})
 
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "sem FIFO")
+    def test_arquivo_trocado_depois_da_conferencia_nao_trava_nem_escapa(self):
+        secret = write(self.root / "segredo", "x")
+        target = self.config / "alvo"
+
+        def fifo():
+            os.mkfifo(target)
+
+        def link():
+            target.symlink_to(secret)
+
+        for swap, text in ((fifo, "arquivo comum"), (link, "erro de leitura")):
+            with self.subTest(swap=swap.__name__):
+                write(target, "bom")
+                real = taskqueue._open_regular
+
+                def opened(path, swap=swap, real=real):
+                    target.unlink()
+                    swap()
+                    return real(path)
+
+                task = self.queue().submit("checksum", {"path": "alvo"})
+                with mock.patch.object(taskqueue, "_open_regular", opened):
+                    done = self.queue().run_one(task["id"])
+                target.unlink()
+                self.assertEqual(done["state"], FAILED)
+                self.assertIn(text, done["error"])
+
+    def test_link_em_circulo_falha_de_vez(self):
+        (self.config / "volta").symlink_to("volta")
+        task = self.queue().submit("checksum", {"path": "volta"})
+        self.assertEqual(self.queue().run_one(task["id"])["state"], FAILED)
+
     def test_arquivo_inexistente_falha_sem_nova_tentativa(self):
         task = self.queue().submit("checksum", {"path": "nao-existe.toml"})
         done = self.queue().run_pending()

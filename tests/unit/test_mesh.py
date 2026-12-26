@@ -9,9 +9,11 @@ import secrets
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from unittest import mock
 
@@ -156,8 +158,8 @@ class PareamentoTest(Base):
         backup = self.pair()
         text = self.authorized()
         self.assertTrue(text.startswith("ssh-ed25519 AAAA minha-chave\n"))
-        line = f'restrict,command="{self.command} --peer {self.peer_id}" {self.peer_key.line}'
-        self.assertIn(line, text)
+        forced = f"{self.command} --peer {self.peer_id} --key {self.peer_key.fingerprint}"
+        self.assertIn(f'restrict,command="{forced} 2>/dev/null" {self.peer_key.line}', text)
         self.assertEqual(text.count(mesh.START), 1)
         self.assertIsNotNone(backup)
         self.assertEqual(backup.read_text(encoding="utf-8"), "ssh-ed25519 AAAA minha-chave\n")
@@ -222,6 +224,99 @@ class PareamentoTest(Base):
         names = [f.name for f in mesh.authorized_keys_path(self.home).parent.iterdir()]
         self.assertEqual(names, ["authorized_keys"])
 
+    def loose(self, name="authorized_keys", prefix=b""):
+        path = self.home / ".ssh" / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(b"# nota\n" + prefix + self.peer_key.line.encode() + b" casa\n")
+        return path
+
+    def test_chave_ja_solta_no_authorized_keys_nao_pareia(self):
+        for name, prefix in (
+            ("authorized_keys", b""),
+            ("authorized_keys", b'no-pty,environment="A=b c" '),
+            ("authorized_keys2", b""),
+        ):
+            with self.subTest(name=name, prefix=prefix):
+                path = self.loose(name, prefix)
+                before = path.read_bytes()
+                with self.assertRaisesRegex(mesh.MeshError, f"{name}, linha 2") as caught:
+                    self.pair()
+                self.assertNotIn(self.peer_key.line.split()[1], str(caught.exception))
+                self.assertEqual(mesh.load_peers(self.paths), {})
+                self.assertEqual(path.read_bytes(), before)
+                path.unlink()
+        # Comentada, ou dentro do bloco do ryx, não conta.
+        self.loose(prefix=b"#")
+        self.pair()
+        self.pair()
+        self.assertEqual(mesh.loose_keys(self.home, self.peer_key), [])
+
+    def test_chave_que_aparece_entre_a_conferencia_e_a_gravacao(self):
+        key = self.peer_key
+        plan = mesh.plan_pair(self.paths, self.peer_id, "par", key.line, key.fingerprint)
+        self.loose()
+        with self.assertRaisesRegex(mesh.MeshError, "shell livre"):
+            mesh.apply_pair(self.paths, self.home, plan, self.command)
+        self.assertEqual(mesh.load_peers(self.paths), {})
+
+    def test_bloco_quebrado_nao_esconde_chave_solta(self):
+        path = self.loose()
+        path.write_bytes(mesh.START.encode() + b"\n" + path.read_bytes())
+        self.assertEqual(mesh.loose_keys(self.home, self.peer_key), ["authorized_keys, linha 3"])
+
+    def test_authorized_keys_fora_do_utf8_fica_igual_byte_a_byte(self):
+        path = self.home / ".ssh" / "authorized_keys"
+        path.parent.mkdir()
+        mine = b"ssh-rsa AAAA jo\xe3o\r\nssh-rsa BBBB outra\n"
+        path.write_bytes(mine)
+        self.pair()
+        self.assertTrue(path.read_bytes().startswith(mine))
+        self.assertIn(self.peer_key.line.encode(), path.read_bytes())
+        mesh.revoke(self.paths, self.home, self.peer_id, self.command)
+        self.assertEqual(path.read_bytes(), mine)
+
+    def test_pair_que_falha_nao_deixa_o_par_autorizado(self):
+        path = self.home / ".ssh" / "authorized_keys"
+        path.parent.mkdir()
+        path.write_text(f"{mesh.START}\nsem fim\n", encoding="utf-8")
+        with self.assertRaisesRegex(mesh.MeshError, "marcadores"):
+            self.pair()
+        self.assertEqual(mesh.load_peers(self.paths), {})
+        path.unlink()
+        full = mock.patch.object(mesh, "_write_authorized_keys", side_effect=OSError(28, "cheio"))
+        with full, self.assertRaises(OSError):
+            self.pair()
+        self.assertEqual(mesh.load_peers(self.paths), {})
+
+    def test_chave_de_par_revogado_exige_confirmacao_propria(self):
+        self.pair()
+        mesh.revoke(self.paths, self.home, self.peer_id, self.command)
+        key = self.peer_key
+        for peer_id in ("f" * 16, self.peer_id):
+            with self.subTest(peer_id=peer_id):
+                plan = mesh.plan_pair(self.paths, peer_id, "par", key.line, key.fingerprint)
+                self.assertEqual(plan.revoked_key, self.peer_id)
+                with self.assertRaisesRegex(mesh.MeshError, "par revogado"):
+                    mesh.apply_pair(self.paths, self.home, plan, self.command)
+        self.assertNotIn(key.line, self.authorized())
+        mesh.apply_pair(self.paths, self.home, plan, self.command, accept_revoked=True)
+        self.assertIn(key.line, self.authorized())
+        other = mesh.parse_public_key(key_line())
+        fresh = mesh.plan_pair(self.paths, "e" * 16, "x", other.line, other.fingerprint)
+        self.assertIsNone(fresh.revoked_key)
+
+    def test_quebra_de_linha_no_fim_e_recusada(self):
+        good = key_line()
+        for host, user in (("h\n", "u"), ("h", "u\n")):
+            with self.subTest(host=host, user=user), self.assertRaises(mesh.MeshError):
+                mesh.make_endpoint(host, 22, user, good)
+        key = self.peer_key
+        for peer_id, name in ((self.peer_id + "\n", "par"), (self.peer_id, "par\n")):
+            with self.subTest(peer_id=peer_id, name=name), self.assertRaises(mesh.MeshError):
+                mesh.plan_pair(self.paths, peer_id, name, key.line, key.fingerprint)
+        with self.assertRaises(mesh.MeshError):
+            mesh.forced_command({}, python="/usr/bin/python3\n")
+
     def test_revogar_um_mantem_o_outro(self):
         other_id, other_key = secrets.token_hex(8), mesh.parse_public_key(key_line())
         self.pair()
@@ -234,7 +329,9 @@ class PareamentoTest(Base):
         host_key = mesh.parse_public_key(key_line())
         self.pair(endpoint=mesh.make_endpoint("10.0.0.5", 8022, "u0_a1", host_key.line))
         known = mesh.mesh_files(self.paths).known_hosts
-        self.assertEqual(known.read_text(encoding="utf-8"), f"[10.0.0.5]:8022 {host_key.line}\n")
+        self.assertEqual(
+            known.read_text(encoding="utf-8"), f"ryx-peer-{self.peer_id} {host_key.line}\n"
+        )
         mesh.revoke(self.paths, self.home, self.peer_id, self.command)
         self.assertEqual(known.read_text(encoding="utf-8"), "")
 
@@ -298,6 +395,9 @@ class RpcTest(Base):
     def test_mensagens_invalidas(self):
         cases = {
             "JSON": b"{",
+            "id da mensagem ": self.message(id=secrets.token_hex(16) + "\n"),
+            "janela  ": self.message(ts=10**400),
+            "janela   ": self.message(ts=-(10**400)),
             "exatamente": self.message(extra=1),
             "versão": self.message(v=2),
             "versão ": self.message(v=True),
@@ -340,6 +440,51 @@ class RpcTest(Base):
         mesh.revoke(self.paths, self.home, self.peer_id, self.command)
         self.assertEqual(self.rpc(self.message())["error"], "par não autorizado")
 
+    def test_chave_da_conexao_tem_de_ser_a_do_registro(self):
+        def rpc(key):
+            raw = self.message()
+            return mesh.handle_rpc(self.paths, self.peer_id, raw, "0", lambda: NOW, key=key)
+
+        self.assertTrue(rpc(self.peer_key.fingerprint)["ok"])
+        for key in ("", mesh.parse_public_key(key_line()).fingerprint):
+            with self.subTest(key=key):
+                self.assertIn("pareie de novo", rpc(key)["error"])
+
+    def test_erro_inesperado_vira_resposta_generica(self):
+        caught = []
+
+        def broken(*_args):
+            raise ValueError(f"segredo em {self.root}")
+
+        reply = mesh.handle_rpc(
+            self.paths, self.peer_id, self.message(type="capabilities"), "0", lambda: NOW,
+            {"capabilities": broken}, on_error=caught.append,
+        )  # fmt: skip
+        self.assertEqual((reply["ok"], reply["error"]), (False, "erro interno neste nó"))
+        self.assertIn("segredo", str(caught[0]))
+
+    def test_mesh_ocupado_ou_identidade_estragada_nao_mostra_caminho(self):
+        with mesh.locked(mesh.mesh_files(self.paths)):
+            busy = self.rpc(self.message())
+        mesh.mesh_files(self.paths).node.write_text('{"node_id": 1}', encoding="utf-8")
+        for reply in (busy, self.rpc(self.message())):
+            self.assertFalse(reply["ok"])
+            self.assertNotIn(str(self.root), reply["error"])
+
+    @unittest.skipIf(IS_WINDOWS, "sem flock")
+    def test_vagas_por_par(self):
+        with ExitStack() as held:
+            for _ in range(mesh.MAX_RPC_PER_PEER):
+                held.enter_context(mesh.rpc_slot(self.paths, self.peer_id))
+            with self.assertRaises(mesh.MeshBusy), mesh.rpc_slot(self.paths, self.peer_id):
+                pass
+            other_id = secrets.token_hex(8)
+            self.pair(other_id, mesh.parse_public_key(key_line()))
+            with mesh.rpc_slot(self.paths, other_id):  # a vaga de um não é do outro
+                pass
+        with mesh.rpc_slot(self.paths, self.peer_id):
+            pass
+
     def test_resposta_ecoa_o_id(self):
         raw = self.message()
         self.assertEqual(self.rpc(raw)["id"], json.loads(raw)["id"])
@@ -352,6 +497,19 @@ class RpcTest(Base):
                 lock.write_text("", encoding="utf-8")
                 os.utime(lock, (time.time() - age,) * 2)
                 self.assertTrue(self.rpc(self.message())["ok"])
+
+    @unittest.skipIf(IS_WINDOWS, "sem flock")
+    def test_revogar_nao_e_desfeito_por_quem_ficou_suspenso(self):
+        # A4: `grant` lê os pares, o Android o suspende por 40 s, e só depois ele grava.
+        files = mesh.mesh_files(self.paths)
+        with mesh.locked(files):
+            stale = mesh.load_peers(self.paths)
+            os.utime(files.lock, (time.time() - 40,) * 2)
+            with self.assertRaises(mesh.MeshBusy):
+                mesh.revoke(self.paths, self.home, self.peer_id, self.command)
+            mesh.save_peers(self.paths, stale)
+        mesh.revoke(self.paths, self.home, self.peer_id, self.command)
+        self.assertEqual(mesh.load_peers(self.paths)[self.peer_id]["state"], "REVOKED")
 
     @unittest.skipIf(IS_WINDOWS, "sem flock")
     def test_dono_lento_nao_perde_a_trava(self):
@@ -424,6 +582,74 @@ class ClienteTest(Base):
         with self.assertRaisesRegex(mesh.MeshError, "Host key verification failed"):
             mesh.call(self.paths, self.peer_id, "ping", broken)
 
+    def test_resposta_que_nao_e_do_protocolo_vira_link_error(self):
+        deep = b"[" * 12000 + b"]" * 12000
+        cases = {
+            "não é UTF-8": b"\xff\xfe",
+            "funda": deep,
+            "funda dentro": b'{"id": ' + deep + b"}",
+            "um pouco funda": b'{"v": 1, "id": "ID", "ok": true, "result": '
+            + b"[" * 50
+            + b"]" * 50
+            + b"}",
+            "número gigante": b'{"v": ' + b"9" * 5000 + b"}",
+            "lista": b"[]",
+            "grande": b" " * (mesh.MAX_MESSAGE_BYTES + 1),
+        }
+        for name, raw in cases.items():
+
+            def answer(argv, input=None, timeout=None, raw=raw):  # noqa: A002
+                raw = raw.replace(b"ID", json.loads(input)["id"].encode())
+                return subprocess.CompletedProcess(argv, 0, raw, b"\xff")
+
+            with self.subTest(name=name), self.assertRaises(mesh.LinkError):
+                mesh.call(self.paths, self.peer_id, "ping", answer)
+
+    def exchange(self, code, timeout=20.0):
+        return mesh._exchange([sys.executable, "-c", code], timeout=timeout, input="oi")
+
+    def test_troca_com_processo_real_tem_teto_e_prazo(self):
+        done = self.exchange("import sys; print(sys.stdin.read()); print('b', file=sys.stderr)")
+        self.assertEqual((done.stdout.strip(), done.stderr.strip()), (b"oi", b"b"))
+        done = self.exchange("import sys; sys.stdin.close(); sys.exit(3)")
+        self.assertEqual((done.returncode, done.stdout), (3, b""))
+        endless = "import os\nwhile True: os.write({}, b'x' * 65536)"
+        for fd in (1, 2):
+            started = time.monotonic()
+            with self.subTest(fd=fd), self.assertRaisesRegex(mesh.LinkError, "grande demais"):
+                self.exchange(endless.format(fd))
+            self.assertLess(time.monotonic() - started, 15)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.exchange("import time; time.sleep(60)", timeout=0.5)
+
+    def test_leitura_para_no_teto_sem_guardar_o_resto(self):
+        flood = "import os\nfor _ in range(4000): os.write(1, b'x' * 65536)"
+        with subprocess.Popen([sys.executable, "-c", flood], stdout=subprocess.PIPE) as process:
+            drain = mesh._Drain(process, process.stdout, 1000)
+            drain.join(20)
+            self.assertTrue(drain.overflow)
+            self.assertLessEqual(len(drain.data), 1000 + 8192)
+
+    def test_known_hosts_no_formato_antigo_e_refeito(self):
+        known = mesh.mesh_files(self.paths).known_hosts
+        good = f"ryx-peer-{self.peer_id} {self.host_key.line}\n"
+        for old in (f"[127.0.0.1]:2222 {self.host_key.line}\n", None):
+            with self.subTest(old=old):
+                known.unlink() if old is None else known.write_text(old, encoding="utf-8")
+                mesh.call(self.paths, self.peer_id, "ping", self.runner(self.ok), lambda: NOW)
+                self.assertEqual(known.read_text(encoding="utf-8"), good)
+        self.assertIn(f"HostKeyAlias=ryx-peer-{self.peer_id}", self.calls[0][0])
+        # Com o mesh ocupado, a chamada segue; quem manda é o ssh. Não pode parar o sync.
+        known.unlink()
+        with mesh.locked(mesh.mesh_files(self.paths)):
+            mesh.call(self.paths, self.peer_id, "ping", self.runner(self.ok), lambda: NOW)
+        self.assertFalse(known.exists())
+        # Linha do par com outra chave não é consertada: quem recusa é o ssh.
+        other = f"ryx-peer-{self.peer_id} {key_line()}\n"
+        known.write_text(other, encoding="utf-8")
+        mesh.call(self.paths, self.peer_id, "ping", self.runner(self.ok), lambda: NOW)
+        self.assertEqual(known.read_text(encoding="utf-8"), other)
+
     def test_ssh_ausente_ou_travado(self):
         missing = self.runner(exc=FileNotFoundError())
         with self.assertRaisesRegex(mesh.MeshError, "ssh não encontrado"):
@@ -453,6 +679,7 @@ class CliTest(Base):
         import argparse
 
         base = {"apply": False, "yes": False, "host": None, "port": 22, "user": None}
+        base.update(accept_revoked_key=False)
         base.update(host_key=None, host_key_file=None, pubkey=None, pubkey_file=None)
         base.update(values)
         return argparse.Namespace(**base)
@@ -469,6 +696,33 @@ class CliTest(Base):
         self.assertTrue(any("[simulação]" in line for line in self.lines))
         node.run(self.args(**common, apply=True, yes=True), self.ctx)
         self.assertIn(key.line, self.authorized())
+
+    def test_revogar_avisa_da_chave_solta_e_nao_apaga(self):
+        self.pair()
+        path = mesh.authorized_keys_path(self.home)
+        loose = self.peer_key.line + " copiada antes\n"
+        path.write_text(loose + path.read_text(encoding="utf-8"), encoding="utf-8")
+        node.run(self.args(action="revoke", peer_id=self.peer_id, apply=True), self.ctx)
+        self.assertEqual(path.read_text(encoding="utf-8"), loose)
+        warning = [line for line in self.lines if "ATENÇÃO" in line]
+        self.assertIn("authorized_keys, linha 1", warning[0])
+        self.assertNotIn(self.peer_key.line.split()[1], warning[0])
+
+    def test_parear_chave_revogada_pela_cli(self):
+        self.pair()
+        mesh.revoke(self.paths, self.home, self.peer_id, self.command)
+        key = self.peer_key
+        common = {"action": "pair", "peer_id": "f" * 16, "name": "par", "pubkey": key.line}
+        common.update(fingerprint=key.fingerprint)
+        node.run(self.args(**common), self.ctx)
+        self.assertTrue(any("ATENÇÃO" in line and self.peer_id in line for line in self.lines))
+        with self.assertRaisesRegex(node.UserError, "accept-revoked-key"):
+            node.run(self.args(**common, apply=True, yes=True), self.ctx)
+        # A confirmação própria não dispensa as outras duas.
+        node.run(self.args(**common, apply=True, accept_revoked_key=True), self.ctx)
+        self.assertNotIn("f" * 16, mesh.load_peers(self.paths))
+        node.run(self.args(**common, apply=True, yes=True, accept_revoked_key=True), self.ctx)
+        self.assertEqual(mesh.load_peers(self.paths)["f" * 16]["state"], "AUTHORIZED")
 
     def test_endereco_incompleto_e_recusado(self):
         key = self.peer_key
