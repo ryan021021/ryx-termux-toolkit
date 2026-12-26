@@ -23,6 +23,7 @@ from typing import IO
 from ryx.mesh import mesh_files
 from ryx.paths import Paths
 from ryx.permissions import inside, safe_relative
+from ryx.state import flush_folder, flush_to_disk
 from ryx.text import printable
 
 MANIFEST = "manifest.json"
@@ -226,14 +227,19 @@ def _add_file(tar: tarfile.TarFile, file: Path, member: str, home: Path) -> dict
 
 
 def _write_archive(fd: int, files: list[Path], home: Path) -> None:
-    with os.fdopen(fd, "wb") as raw, tarfile.open(fileobj=raw, mode="w:gz") as tar:
-        entries = [_add_file(tar, file, f"files/{index}", home) for index, file in enumerate(files)]
-        manifest = json.dumps({"version": MANIFEST_VERSION, "files": entries}, indent=2).encode()
-        if len(manifest) > MAX_MANIFEST_BYTES:
-            raise BackupError("arquivos demais para um backup só: o manifesto passou do limite")
-        info = tarfile.TarInfo(MANIFEST)
-        info.size = len(manifest)
-        tar.addfile(info, io.BytesIO(manifest))
+    with os.fdopen(fd, "wb") as raw:
+        with tarfile.open(fileobj=raw, mode="w:gz") as tar:
+            entries = [
+                _add_file(tar, file, f"files/{index}", home) for index, file in enumerate(files)
+            ]
+            manifest = {"version": MANIFEST_VERSION, "files": entries}
+            data = json.dumps(manifest, indent=2).encode()
+            if len(data) > MAX_MANIFEST_BYTES:
+                raise BackupError("arquivos demais para um backup só: o manifesto passou do limite")
+            info = tarfile.TarInfo(MANIFEST)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+        flush_to_disk(raw)
 
 
 def create_backup(paths: Paths, sources: list[Path], now: datetime | None = None) -> BackupResult:
@@ -257,6 +263,7 @@ def create_backup(paths: Paths, sources: list[Path], now: datetime | None = None
         os.replace(tmp, archive)
         sidecar = archive.with_name(archive.name + ".sha256")
         _write_private(sidecar, f"{_sha256_file(archive)}  {archive.name}\n")
+        flush_folder(paths.backup_dir)
         problems = verify_backup(archive)
         if problems:
             raise BackupError("verificação final do backup falhou: " + "; ".join(problems))

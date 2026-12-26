@@ -294,6 +294,25 @@ class BackupTest(unittest.TestCase):
                 create_backup(self.paths, [self.a], NOW)
         self.assertEqual(list(self.paths.backup_dir.iterdir()), [])
 
+    def test_backup_vai_ao_disco_antes_de_ganhar_o_nome(self):
+        steps = []
+        real_sync, real_replace = os.fsync, os.replace
+
+        def sync(fd):
+            steps.append("fsync")
+            real_sync(fd)
+
+        def swap(src, dst):
+            steps.append("replace")
+            real_replace(src, dst)
+
+        with (
+            mock.patch.object(backup_module.os, "fsync", sync),
+            mock.patch.object(backup_module.os, "replace", swap),
+        ):
+            create_backup(self.paths, [self.a], NOW)
+        self.assertEqual(steps[:2], ["fsync", "replace"])
+
     def test_verificacao_de_arquivo_que_sumiu_nao_levanta_excecao(self):
         problems = verify_backup(self.root / "nao-existe.tar.gz")
         self.assertTrue(any("não existe" in p for p in problems), problems)

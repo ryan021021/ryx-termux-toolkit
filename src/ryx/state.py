@@ -54,7 +54,7 @@ def load_state(path: Path) -> dict[str, Any]:
     return merged
 
 
-def flush_to_disk(handle: IO[str]) -> None:
+def flush_to_disk(handle: IO[Any]) -> None:
     """Manda o conteúdo ao disco antes do rename; sem isso, faltar energia pode deixar vazio."""
     handle.flush()
     os.fsync(handle.fileno())
