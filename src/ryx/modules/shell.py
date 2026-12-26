@@ -13,7 +13,7 @@ from ryx.modules import UserError, add_apply_flags
 from ryx.paths import Paths, find_resource
 from ryx.permissions import Risk, decide
 from ryx.registry import Context, ModuleSpec
-from ryx.state import load_state, update_state
+from ryx.state import flush_folder, flush_to_disk, load_state, update_state
 
 SPEC = ModuleSpec("shell", "Bloco gerenciado no .bashrc/.zshrc (prompt e aliases)")
 START = "# >>> ryx >>>"
@@ -25,7 +25,7 @@ SHELLS = {"bash": ("ryx.sh", ".bashrc"), "zsh": ("ryx.zsh", ".zshrc")}
 def render_block(shell: str, theme: str, paths: Paths) -> str:
     if shell not in SHELLS:
         raise UserError(f"shell desconhecido: {shell} (use bash ou zsh)")
-    if not THEME_RE.match(theme):
+    if not THEME_RE.fullmatch(theme):
         raise UserError(f"nome de tema inválido: {theme!r}")
     base = find_resource(f"templates/{shell}/{SHELLS[shell][0]}", paths)
     skin = find_resource(f"templates/themes/{theme}.{shell}", paths)
@@ -52,10 +52,8 @@ def find_block(text: str) -> tuple[int, int] | None:
 def apply_block(text: str, block: str) -> str:
     where = find_block(text)
     if where is None:
-        if not text or text.endswith("\n\n"):
-            separator = ""
-        else:
-            separator = "\n" if text.endswith("\n") else "\n\n"
+        # Sempre uma linha em branco nossa, a que `remove_block` tira: o resto do fim é da pessoa.
+        separator = "" if not text else "\n" if text.endswith("\n") else "\n\n"
         return text + separator + block
     return text[: where[0]] + block + text[where[1] :]
 
@@ -64,9 +62,10 @@ def remove_block(text: str) -> str:
     where = find_block(text)
     if where is None:
         return text
-    before = text[: where[0]].rstrip("\n")
-    after = text[where[1] :]
-    return before + ("\n" if before else "") + after
+    before = text[: where[0]]
+    if before.endswith("\n\n"):
+        before = before[:-1]
+    return before + text[where[1] :]
 
 
 def write_atomic(path: Path, text: str) -> None:
@@ -76,11 +75,13 @@ def write_atomic(path: Path, text: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
             handle.write(text)
+            flush_to_disk(handle)
         os.chmod(tmp, mode)
         os.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+    flush_folder(path.parent)
 
 
 def _rc_path(home: Path, raw: str) -> Path:
@@ -151,7 +152,10 @@ def _change(ctx: Context, args: argparse.Namespace, remove: bool) -> int:
     if decision.execute:
         load_state(ctx.paths.state_file)  # estado ilegível aborta antes de qualquer rc ser gravado
     for shell, rc in _targets(ctx, args.shell):
-        real = rc.resolve()  # rc pode ser link (dotfiles): grava no alvo e mantém o link
+        # rc pode ser link (dotfiles): grava no alvo e mantém o link
+        real = Path(os.path.realpath(rc))
+        if real.is_symlink():
+            raise UserError(f"{rc}: link em círculo; não vou mexer nele")
         text = _read(real)
         if remove:
             new = remove_block(text)

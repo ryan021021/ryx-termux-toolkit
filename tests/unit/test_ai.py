@@ -57,6 +57,12 @@ class CheckProviderTest(unittest.TestCase):
         self.assertNotIn("segunda", check.detail)
         self.assertLess(len(check.detail), ai.VERSION_MAX + 60)
 
+    def test_versao_nao_mexe_no_terminal(self):
+        text = "\x1b]0;PWN\x07 1.0\x1b[2J"
+        check = ai.check_provider("claude", {}, which=found(), runner=lambda _c: text)
+        self.assertTrue(check.detail.isprintable(), repr(check.detail))
+        self.assertIn(" 1.0", check.detail)
+
     def test_versao_indisponivel(self):
         check = ai.check_provider("claude", {}, which=found(), runner=lambda _c: None)
         self.assertIn("versão desconhecida", check.detail)

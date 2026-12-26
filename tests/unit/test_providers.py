@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -296,6 +298,20 @@ class LlamaTest(ServerCase):
         self.assertEqual(self.fail_code(lambda: slow.generate("oi", 1)), ("timeout", True))
         self.assertLess(time.monotonic() - started, 3)
 
+    def test_prazo_vale_para_o_cabecalho(self):
+        def drip(handler):
+            handler.wfile.write(b"HTTP/1.1 200 OK\r\nX-Lento: ")
+            for _ in range(60):  # cada byte chega a tempo; o cabeçalho inteiro, não
+                handler.wfile.write(b"a")
+                handler.wfile.flush()
+                time.sleep(0.05)
+
+        self.server.routes["/completion"] = drip
+        started = time.monotonic()
+        slow = LlamaServer(self.server.url, 0.3)
+        self.assertEqual(self.fail_code(lambda: slow.generate("oi", 1)), ("timeout", True))
+        self.assertLess(time.monotonic() - started, 1.5)
+
     def test_prazo_estourado_fecha_a_conexao(self):
         """É o fechamento que faz o llama-server parar de gerar."""
         closed = threading.Event()
@@ -401,6 +417,55 @@ class ClaudeTest(ServerCase):
         self.fake.plan("ask", SPOKEN, sleep=5)
         hurried = ClaudeCode(0.05, 0.5, self.fake.env)
         self.assertEqual(self.fail_code(lambda: hurried.generate("oi", 1)), ("timeout", False))
+
+    @unittest.skipUnless(hasattr(os, "killpg"), "sem grupo de processos nesta plataforma")
+    def test_prazo_ou_interrupcao_encerra_tambem_os_filhos(self):
+        """`claude` costuma ser um script: parar só ele deixava a pergunta rodando e gastando."""
+        box = self.fake.folder
+        spent, started = box / "gasto", box / "comecou"
+        child = (
+            f"import time; open({str(started)!r}, 'w'); time.sleep(1); open({str(spent)!r}, 'w')"
+        )
+        (box / "claude").write_text(
+            f"#!{sys.executable}\nimport subprocess, sys\n"
+            f"subprocess.run([sys.executable, '-c', {child!r}])\n",
+            encoding="utf-8",
+        )
+
+        def cut(*_args, **_kwargs):
+            limit = time.monotonic() + 10
+            while not started.exists() and time.monotonic() < limit:
+                time.sleep(0.01)
+            raise error
+
+        for error in (subprocess.TimeoutExpired("claude", 1), KeyboardInterrupt()):
+            with self.subTest(error=type(error).__name__):
+                started.unlink(missing_ok=True)
+                expected = (ProviderError, KeyboardInterrupt)
+                with mock.patch.object(subprocess.Popen, "communicate", cut):
+                    with self.assertRaises(expected):
+                        self.claude.generate("oi", 1)
+                self.assertTrue(started.exists())
+                time.sleep(1.3)
+                self.assertFalse(spent.exists(), "o filho continuou depois de parar")
+
+    def test_teto_nunca_e_arredondado_para_cima_nem_para_zero(self):
+        for limit, sent in ((0.00019, "0.0001"), (0.29, "0.2900"), (5, "5.0000")):
+            with self.subTest(limit=limit):
+                ClaudeCode(limit, 20, self.fake.env).generate("oi", 1)
+                args = self.fake.calls[-1]["args"]
+                self.assertEqual(args[args.index("--max-budget-usd") + 1], sent)
+        count = len(self.fake.calls)
+        tiny = ClaudeCode(0.00009, 20, self.fake.env)
+        self.assertEqual(tiny.probe().state, providers.DISABLED)
+        self.assertEqual(self.fail_code(lambda: tiny.generate("oi", 1))[0], "disabled")
+        self.assertEqual(len(self.fake.calls), count)
+
+    def test_custo_absurdo_fica_desconhecido(self):
+        for raw in ("9" * 400, "Infinity", "NaN", "-1"):
+            with self.subTest(raw=raw[:9]):
+                self.fake.plan("ask", json.dumps(SPOKEN).replace("0.0103", raw))
+                self.assertIsNone(self.claude.generate("oi", 1).cost_usd)
 
     def test_proposta_vem_do_campo_estruturado(self):
         self.fake.plan("ask", {**SPOKEN, "result": ACTION})

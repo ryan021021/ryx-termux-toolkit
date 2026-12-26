@@ -138,6 +138,19 @@ class HostileBackupTest(unittest.TestCase):
         with self.assertRaises(BackupError):
             restore_backup(archive, self.dest)
         self.assertFalse((self.dest / "home" / "a").exists())
+        archive = forge(self.root, [entry("home/a", mode=float("inf"))], {"files/0": b"conteudo"})
+        with self.assertRaisesRegex(BackupError, "modo inválido"):
+            restore_backup(archive, self.dest)
+
+    def test_texto_do_manifesto_nao_mexe_no_terminal(self):
+        evil = "\x1b]0;PWN\x07\n\x1b[2J"
+        archive = forge(self.root, [entry("home/a", member=evil)], {"files/0": b"conteudo"})
+        for problem in verify_backup(archive):
+            self.assertTrue(problem.isprintable(), problem)
+        twice = [entry(f"home/{evil}"), entry(f"home/{evil}")]
+        with self.assertRaisesRegex(BackupError, "destino repetido") as caught:
+            restore_backup(forge(self.root, twice, {"files/0": b"conteudo"}), self.dest)
+        self.assertTrue(str(caught.exception).isprintable())
 
     def test_modo_nao_vira_setuid(self):
         archive = forge(self.root, [entry("home/a", mode=0o4777)], {"files/0": b"conteudo"})
@@ -378,6 +391,36 @@ class CorridaTest(unittest.TestCase):
         restore_backup(self.archive, self.dest)
         self.assertEqual((self.dest / "real" / "a.txt").read_bytes(), b"bom")
 
+    def test_o_que_impede_um_item_impede_todos(self):
+        entries = [entry("home/a"), entry("home/b/c", member="files/1")]
+        archive = forge(self.root, entries, {"files/0": b"conteudo", "files/1": b"conteudo"})
+
+        def folder(base):
+            (base / "home" / "b" / "c").mkdir(parents=True)
+
+        def file(base):
+            (base / "home").mkdir(parents=True)
+            (base / "home" / "b").write_text("do usuario")
+
+        def link(base):
+            (base / "home" / "b").mkdir(parents=True)
+            (base / "home" / "b" / "c").symlink_to("nada")
+
+        for index, (block, overwrite) in enumerate(
+            ((folder, True), (folder, False), (file, True), (file, False), (link, False))
+        ):
+            with self.subTest(block=block.__name__, overwrite=overwrite):
+                dest = self.root / f"d{index}"
+                block(dest)
+                if overwrite:
+                    (dest / "home" / "a").write_text("do usuario")
+                before = sorted(dest.rglob("*"))
+                with self.assertRaises(BackupError):
+                    restore_backup(archive, dest, overwrite)
+                self.assertEqual(sorted(dest.rglob("*")), before)
+                if overwrite:
+                    self.assertEqual((dest / "home" / "a").read_text(), "do usuario")
+
     def test_falha_ao_mover_nao_deixa_nome_reservado(self):
         with mock.patch("os.replace", side_effect=OSError("disco cheio")):
             with self.assertRaises(OSError):
@@ -435,6 +478,29 @@ class TamanhoTest(unittest.TestCase):
             self.assertEqual(verify_backup(archive), [])
         with mock.patch.object(backup, "MAX_FILES", 4):
             self.assert_refused(archive, "mais de 4 arquivos")
+
+    def test_membro_esparso_nao_e_lido(self):
+        # Alguns bytes no disco que o tarfile entregaria como 1 TiB de zeros.
+        size = 2**40
+        info = tarfile.TarInfo("files/0")
+        info.pax_headers = {"GNU.sparse.size": str(size), "GNU.sparse.map": f"{size},0"}
+        archive = forge(self.root, [entry("home/a")], {info: b""})
+        real, read = tarfile.ExFileObject.read, []
+
+        def counted(handle, *args):
+            read.append(1)
+            self.assertLess(len(read), 50, "está lendo o conteúdo esparso")
+            return real(handle, *args)
+
+        with mock.patch.object(tarfile.ExFileObject, "read", counted, create=True):
+            self.assert_refused(archive, "files/0: ausente ou nome inválido")
+
+    def test_mesmo_membro_citado_muitas_vezes_e_lido_uma_vez(self):
+        entries = [entry(f"home/{index}") for index in range(50)]
+        archive = forge(self.root, entries, {"files/0": b"conteudo"})
+        with mock.patch.object(backup, "_member_hash", wraps=backup._member_hash) as hashed:
+            self.assertEqual(verify_backup(archive), [])
+        self.assertEqual(hashed.call_count, 1)
 
     def test_sidecar_gigante_le_so_o_comeco(self):
         archive = forge(self.root, [entry("home/a")], {"files/0": b"conteudo"})

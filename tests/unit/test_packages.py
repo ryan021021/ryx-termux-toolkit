@@ -19,6 +19,10 @@ class ValidateNamesTest(unittest.TestCase):
         names = ["git", "libc++", "python3.11", "openssh", "x-y_z".replace("_", "-")]
         self.assertEqual(packages.validate_names(names), names)
 
+    def test_recusa_quebra_de_linha_no_fim(self):
+        with self.assertRaises(UserError):
+            packages.validate_names(["git\n"])
+
     def test_recusa_injecao_e_nomes_estranhos(self):
         for bad in (
             "",
@@ -158,7 +162,7 @@ class CommandTest(unittest.TestCase):
             mock.patch.object(
                 packages.subprocess, "run", side_effect=subprocess.TimeoutExpired("pkg", 1)
             ),
-            self.assertRaisesRegex(UserError, "interrompido"),
+            self.assertRaisesRegex(UserError, "interrompido.*o apt pode continuar"),
         ):
             packages.run(args(apply=True), self.ctx)
 

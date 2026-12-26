@@ -71,6 +71,16 @@ class AutomationTest(unittest.TestCase):
         with self.assertRaisesRegex(UserError, "nada para salvar"):
             automation.run(args(name="backup-config", apply=True), self.ctx)
 
+    def test_backup_config_diz_o_que_ficou_de_fora(self):
+        write(self.root / "dotfiles" / "config.toml", "[core]\n")
+        write(self.ctx.paths.state_file, "{}")
+        try:
+            self.ctx.paths.config_dir.symlink_to(self.root / "dotfiles")
+        except (OSError, NotImplementedError):
+            self.skipTest("sem link simbólico")
+        automation.run(args(name="backup-config", apply=True), self.ctx)
+        self.assertTrue(any("ignorado: " in line for line in self.lines), self.lines)
+
     def test_prune_exige_apply_e_yes(self):
         self.seed_backups(3)
         automation.run(args(name="prune-backups"), self.ctx)
@@ -232,6 +242,48 @@ class BudgetRuntimeTest(unittest.TestCase):
         self.clock -= 10_000
         with self.assertRaisesRegex(UserError, "espere 60s"):
             self.go()
+
+    def test_relogio_que_voltou_libera_depois_de_uma_pausa(self):
+        self.routine(mock.Mock(return_value=0), cooldown_seconds=60)
+        self.go()
+        self.clock -= 10_000
+        with self.assertRaisesRegex(UserError, "espere 60s"):
+            self.go()
+        self.clock += 61
+        self.assertEqual(self.go(), 0)
+
+    def test_pausa_vale_para_execucao_interrompida(self):
+        # KeyboardInterrupt (Ctrl-C, SIGTERM) sai sem passar pelo registro final; sinal 9 também.
+        self.routine(mock.Mock(side_effect=[KeyboardInterrupt, 0]), cooldown_seconds=60)
+        with self.assertRaises(KeyboardInterrupt):
+            self.go()
+        with self.assertRaisesRegex(UserError, "em pausa"):
+            self.go()
+
+    def test_pausa_vale_enquanto_a_outra_execucao_ainda_roda(self):
+        second = []
+
+        def fn(_ctx):
+            if second:
+                return 0
+            second.append("deixou rodar")
+            with self.assertRaisesRegex(UserError, "em pausa"):
+                self.go()
+            second[0] = "recusada"
+            return 0
+
+        self.routine(fn, cooldown_seconds=60)
+        self.assertEqual(self.go(), 0)
+        self.assertEqual(second, ["recusada"])
+        self.assertEqual(self.history()["last_result"], "ok")
+
+    def test_sem_poder_gravar_a_pausa_a_rotina_nao_roda(self):
+        rodou = mock.Mock(return_value=0)
+        self.routine(rodou, cooldown_seconds=60)
+        full = mock.patch.object(automation, "update_state", side_effect=OSError(28, "sem espaço"))
+        with full, self.assertRaisesRegex(UserError, "sem isso a pausa não vale"):
+            self.go()
+        rodou.assert_not_called()
 
     def test_simulacao_respeita_a_pausa_e_nao_grava_historico(self):
         rodou = mock.Mock(return_value=0)
