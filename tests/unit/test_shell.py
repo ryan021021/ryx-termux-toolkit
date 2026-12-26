@@ -1,7 +1,9 @@
+import os
 import tempfile
 import unittest
 from argparse import Namespace
 from pathlib import Path
+from unittest import mock
 
 from ryx.backup import list_backups, restore_backup
 from ryx.modules import UserError
@@ -58,6 +60,14 @@ class BlockTest(unittest.TestCase):
         original = (FIXTURES / "bashrc-sample").read_text(encoding="utf-8")
         self.assertEqual(remove_block(apply_block(original, self.block)), original)
 
+    def test_remover_devolve_as_linhas_em_branco_do_fim(self):
+        for original in ("", "\n", "a\n", "a\n\n", "a\n\n\n\n", "a\r\n\r\n"):
+            with self.subTest(original=original):
+                once = apply_block(original, self.block)
+                self.assertEqual(apply_block(once, self.block), once)
+                self.assertEqual(remove_block(once), original)
+        self.assertEqual(remove_block(apply_block("a", self.block)), "a\n")
+
     def test_texto_vazio_e_texto_sem_bloco(self):
         self.assertEqual(apply_block("", self.block), self.block)
         self.assertEqual(remove_block("export A=1\n"), "export A=1\n")
@@ -83,6 +93,26 @@ class BlockTest(unittest.TestCase):
 
 
 class WriteAtomicTest(unittest.TestCase):
+    def test_conteudo_vai_ao_disco_antes_da_troca(self):
+        steps = []
+        real_sync, real_replace = os.fsync, os.replace
+
+        def sync(fd):
+            steps.append("fsync")
+            real_sync(fd)
+
+        def swap(src, dst):
+            steps.append("replace")
+            real_replace(src, dst)
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(os, "fsync", sync),
+            mock.patch.object(os, "replace", swap),
+        ):
+            write_atomic(Path(tmp) / "rc", "novo\n")
+        self.assertEqual(steps[:2], ["fsync", "replace"])
+
     def test_grava_sem_deixar_temporario(self):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "sub" / "rc"
@@ -246,6 +276,17 @@ class SafetyTest(unittest.TestCase):
         self.rc.mkdir()
         with self.assertRaisesRegex(UserError, "não consegui ler"):
             run(args("install", apply=True), self.ctx)
+
+    def test_rc_que_e_link_em_circulo_e_recusado(self):
+        rc = self.ctx.paths.home / ".bashrc"
+        rc.unlink()
+        try:
+            rc.symlink_to(rc)
+        except (OSError, NotImplementedError):
+            self.skipTest("sem link simbólico")
+        with self.assertRaisesRegex(UserError, "link em círculo"):
+            run(args("install", apply=True), self.ctx)
+        self.assertTrue(rc.is_symlink())
 
     def test_rc_symlink_grava_no_alvo_e_faz_backup_do_conteudo(self):
         target = write(self.ctx.paths.home / "dotfiles" / "bashrc", self.original)
