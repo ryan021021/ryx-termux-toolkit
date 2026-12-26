@@ -5,6 +5,16 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 ## [Unreleased]
 
 ### Adicionado
+- Painel local (ADR-0012, v2.1 fase 7, só no Linux por enquanto): `ryx panel` abre uma página em `127.0.0.1` enquanto o
+  comando estiver aberto, com saúde do nó, tarefas e histórico, pares e presença, fila de saída, capacidades, adaptadores de
+  IA e o fim do log. O que não foi medido aparece como "desconhecido", e abrir não chama par nem modelo. A única ação é
+  cancelar tarefa na fila, com simulação e confirmação, pela mesma função da CLI. O `verify-install.sh` confere os arquivos.
+- Confiabilidade (ADR-0011, v2.1 fase 6, no Linux): testes de falha com processos reais em
+  `tests/integration/test_failures.py`.
+- `scripts/build-release.py`: pacote de código reproduzível a partir de um commit, com `SHA256SUMS`; `--check` recusa
+  cópia adulterada. O pacote não é assinado.
+- `docs/RELEASE_CHECKLIST.md`: o que está provado e o que falta para lançar.
+- `verify-install.sh` avisa quando a última instalação foi interrompida.
 - Termux (ADR-0010, v2.1 fase 5, só no Linux por enquanto): `ryx automation boot` grava, mostra e remove um script opcional
   do Termux:Boot; aparelho de até 2 GB fica sem tarefa pesada e com uma tarefa por vez; o `doctor` avisa do sinal 9 do
   Android 12+, de pouca memória e de pasta do ryx no armazenamento compartilhado; o `info` mostra a API do Android e a
@@ -50,6 +60,20 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 - `docs/COMPATIBILITY.md`: matriz de compatibilidade com PASS, FAIL, BLOCKED, NOT RUN e NOT VERIFIED.
 
 ### Corrigido
+- Mesh: trava pelo kernel (processo morto com sinal 9 ou relógio que volta não param o mesh); arquivo ilegível deixa o
+  pedido pendente e o par não vê caminhos deste nó; `ryx node revoke` repetido termina uma revogação cortada; `ryx node
+  pair` que falha não deixa o par autorizado; `authorized_keys` fora do UTF-8 é preservado byte a byte.
+- Fila: trava ocupada não joga fora o resultado; relógio que volta não prende tarefa; tipo desconhecido não para as
+  outras; nome longo demais e link em círculo falham de vez; `checksum` não trava em FIFO trocado no caminho.
+- Estado, filas e `authorized_keys` vão ao disco (`fsync`) antes da troca do arquivo.
+- `install.sh` funciona dentro de um venv, confere que o ryx instalado abre e é da versão certa, e não reinstala mais
+  módulos que já saíram do código.
+- Atualizar guarda em `.ryx-bak` o arquivo que você mudou na pasta de dados, não grava através de link simbólico e apaga
+  o que saiu da versão nova, se você não mudou.
+- Instalação interrompida pode ser repetida ou removida com `uninstall.sh --purge --yes`.
+- `uninstall.sh` também tira o bloco do `~/.zshrc`; com config inválida ou marcador quebrado, remove o resto, diz o que
+  falta e sai com 1; avisa se há pares do mesh no `authorized_keys`.
+- `bootstrap.sh` limpa a pasta temporária também quando o terminal é fechado.
 - A fila de tarefas não para mais quando um `ryx` morre com o sinal 9: a trava agora é do kernel. Fechar o Termux ou
   mandar SIGTERM devolve a tarefa à fila na hora, com saída 129 ou 143.
 - Restauração de backup (T7 e T8 do modelo de ameaças): o arquivo é aberto uma vez só e cada conteúdo é conferido de novo
@@ -68,6 +92,22 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 - Máscara de segredos cobre JSON, `--token x`, `GITHUB_TOKEN=`, URL com senha e aspas com espaço;
   log em `0600`, pasta de backups `0700`.
 - `shell`: valida o estado antes de gravar o rc, recusa `rc_files` fora do HOME e segue link simbólico.
+
+### Segurança
+- Mesh, revisão independente de 26/12/2026 ([achados](docs/reviews/2026-12-26-mesh-seguranca.md)):
+  - A resposta de um par tem teto durante a leitura e não derruba `sync` nem `scheduler`.
+  - Cada par tem nome próprio no `known_hosts`: quem herda o IP de outro não responde por ele. O arquivo antigo é refeito.
+  - A linha do `authorized_keys` diz qual chave entrou, e o RPC confere. **Linha de versão de desenvolvimento anterior é
+    recusada: pareie de novo no nó que recebe.**
+  - `ryx node pair` recusa chave que já está fora do bloco do ryx; `ryx node revoke` e `ryx doctor` avisam se ela continua lá.
+  - Chave de par revogado só volta com `--accept-revoked-key`.
+  - `ryx node revoke` e `deny` cancelam as tarefas do par na fila, e a liberação é relida antes de cada execução.
+  - `ryx node rpc`: 10 s para a mensagem chegar e 4 conexões por par (Linux, Termux e macOS); o motivo das recusas fica em
+    `state/rpc.log`, não na conexão.
+  - Texto vindo de outro nó sai sem caracteres de controle em `ryx tasks` e `ryx scheduler`.
+  - Registro de nonces com formato errado é recusado.
+- `ryx doctor` e `ryx server`: só `PasswordAuthentication no` conta como desligado; aviso de teclado interativo com PAM.
+- `ryx backup create --path PASTA` não leva a chave privada do nó; ela só entra se pedida pelo nome.
 
 ## [0.1.0] - 2026-10-20
 

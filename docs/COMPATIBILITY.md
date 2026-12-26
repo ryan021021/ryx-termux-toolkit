@@ -43,6 +43,8 @@ Regras desta matriz:
 | A15-10 | A15 | Simulação de perfil do A15 (`tests/compatibility/`) | **NOT RUN** como aparelho | `2e2f8b5` | roda em L1, mas a fixture é simulada (`_meta.simulated`) | não é prova de aparelho |
 | A15-11 | A15 | Diagnóstico do Android no `doctor` (API, sinal 9, armazenamento) | **NOT RUN** | — | só simulado no Linux | falta rodar `sh scripts/verificar-a15.sh antes` |
 | A15-12 | A15 | Início no boot pelo Termux:Boot (`ryx automation boot`) | **NOT RUN** | — | só o arquivo gerado foi testado, no Linux | exige o app Termux:Boot, perfil `worker` e religar o aparelho |
+| A15-13 | A15 | Instalar, atualizar e remover a partir do pacote | **NOT RUN** | — | só Linux (L7) | falta rodar no aparelho |
+| A15-14 | A15 | Painel (`ryx panel`) no Termux, aberto no navegador do Android | **NOT RUN** | — | só Linux (L8) | falta rodar no aparelho |
 | W1 | W | Suíte no Windows | **NOT VERIFIED** | — | `docs/specs/COBERTURA_v2.1.md` cita "295 OK no Windows", sem transcrição | o mesmo documento cita 320 no A15, então os números não batem; não usar como prova |
 | CI1 | CI | Suíte e instalação isolada em `ubuntu-latest` com Python 3.11, 3.12 e 3.13 | **PASS** | `c28a9e0` | job `unittest` de cada versão com sucesso | — |
 | CI2 | CI | Suíte e instalação isolada em `macos-latest` com Python 3.12 e 3.13 | **PASS** | `c28a9e0` | job `unittest` de cada versão com sucesso | no `4507f16` o 3.13 falhava: `bootstrap.sh` ignorava `$TMPDIR` no macOS (corrigido em `c28a9e0`) |
@@ -50,6 +52,9 @@ Regras desta matriz:
 | PY1 | CI | Python 3.11 e 3.12 (mínimo declarado 3.11) | **PASS** | `c28a9e0` | CI1, CI2 e CI3 (Ubuntu 3.11 e 3.12, macOS 3.11 e 3.12) | 3.14 só no A15 (`5597d76`); no Termux só 3.14.8 foi medido |
 | L5 | L, CI | Mesh v1 (`ryx node`): pareamento, revogação, RPC tipado, tarefa remota, fila de saída e sshd real em 127.0.0.1 com dois nós na mesma máquina | **PASS** | `7884de7` e seguintes | 77 unitários e 8 de ponta a ponta no Linux; 32 mutantes mortos; a primeira parte (sem tarefa remota) também no CI Ubuntu (3.11, 3.12, 3.13) | não é aparelho; no macOS o teste de ponta a ponta pula se o sshd de teste não subir |
 | L6 | L | Interrupção: SIGHUP, SIGTERM e sinal 9 em processos reais no meio de uma tarefa e com a trava na mão | **PASS** | commit que criou esta linha | `tests/integration/test_interrupt.py` | não é o encerramento feito pelo Android |
+| L7 | L | Pacote de lançamento: gerar, conferir, instalar, atualizar, interromper com `kill -9`, voltar à versão anterior e remover, com `pip` real em venv | **PASS** | `ce15256` | `docs/RELEASE_CHECKLIST.md`; `tests/installer/test_build_release.py` e `test_upgrade.py` | `pip install --user` só no CI |
+| L8 | L | Painel (`ryx panel`): servidor, permissões e página no Chromium | **PASS** | `ec07ec6` | 51 testes; página conferida à mão a 1280 e 390 px | Firefox, Safari, leitor de tela e macOS: NOT RUN |
+| L9 | L | Falhas do mesh e correções da revisão de segurança, com OpenSSH 9.6p1 e os dois nós na mesma máquina | **PASS** | `d980e2e` | `test_failures.py`, `test_mesh_ssh.py` | no Windows, sem `flock`, não há teto de conexões por par nem prazo de leitura; não rode duas versões sobre a mesma pasta |
 | MESH1 | — | Dois aparelhos trocando tarefa (v2.1 §26, passos 5 a 12) | **BLOCKED** | — | só há um aparelho suportado (o A13 morreu em 19/10, segundo a COBERTURA) | precisa de segundo aparelho ou do PC como nó de desenvolvimento, sem contar como aparelho real |
 | AI1 | L | Adaptadores de IA: `llama` com um `llama-server` real e `claude` com 3 perguntas reais | **PASS** | `0146e1e` e o do adaptador `claude` | ADR-0009 e COBERTURA (F4) | modelo minúsculo, sem medir qualidade; em Termux, NOT RUN |
 

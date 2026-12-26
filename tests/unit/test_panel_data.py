@@ -173,6 +173,12 @@ class SnapshotTest(PanelCase):
             json.dumps({"version": 1, "tasks": [{"id": "x", "state": "QUEUED"}]}),
         )
         tasks = self.service.snapshot()["tasks"]
+        self.assertEqual(tasks["status"], "error")
+        self.assertIn("lista de tarefas inválida", tasks["detail"])  # o mesmo aviso da CLI
+
+    def test_erro_inesperado_na_leitura_nao_vaza_detalhe(self):
+        with mock.patch.object(panel_data, "read_tasks", side_effect=KeyError("segredo")):
+            tasks = self.service.snapshot()["tasks"]
         self.assertEqual(
             (tasks["status"], tasks["detail"]), ("error", "dado com formato inesperado")
         )

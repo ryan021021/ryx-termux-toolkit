@@ -121,3 +121,54 @@ aparelho. A F5 segue **não concluída**: a saída exige aparelho real. Decisõe
 | Teste em aparelho real | NOT RUN | `scripts/verificar-a15.sh` |
 
 Fora da F5 por enquanto: horário de silêncio, limite de dados móveis e perfil `inference`.
+
+## Atualização em 26/12/2026 (F6 no Linux)
+
+**Exceção à ordem das fases:** F6, F7 e o preparo da F8 foram abertos no Linux em 26/12/2026 a pedido do mantenedor, antes
+de a F2 e a F5 cumprirem a saída. As quatro seguem **não concluídas** sem aparelho real. Decisões da F6 na ADR-0011,
+PROPOSTA.
+
+| Item da F6 | Estado | Evidência |
+|---|---|---|
+| Lease persistente | feito no Linux | `test_taskqueue.py`; `test_failures.py::test_no_remoto_morto_no_meio_volta_e_termina` |
+| Idempotência | feito, por chave; 50 terminadas guardadas por par | `test_coordenador_morto_entre_receber_e_gravar_a_resposta` |
+| Reconciliação | parcial: só reenvio com a mesma chave | `test_mesh_tasks.py::FalhaTest` |
+| Recuperação do coordenador | feito no Linux depois de sinal 9; perder o estado exige parear de novo | `test_failures.py` |
+| Queda de rede | feito no Linux | `test_sshd_fora_do_ar_guarda_o_pedido_e_entrega_depois` |
+| Injeção de falha | feito no Linux, com processos reais | `test_failures.py` |
+| Backup e restauração | config e `state.json`; filas e pares só com `--path` | `test_backup.py` |
+| Autocura | parcial: só o registro de presença | `test_registro_de_presenca_estragado_nao_estraga_o_pedido` |
+| Checkpoint | fora: nenhum tipo de tarefa precisa | — |
+| Dois aparelhos reais | NOT RUN | — |
+
+Revisão de segurança do mesh, que estava aberta na F2: feita por um agente independente em 26/12/2026, com A1 a A6 e B1 a
+B9 corrigidos e testados com sshd real em loopback ([achados](../reviews/2026-12-26-mesh-seguranca.md)). Não substitui
+revisão humana.
+
+## Atualização em 26/12/2026 (F7 no Linux)
+
+Decisões na ADR-0012, PROPOSTA.
+
+| Item da F7 | Estado | Evidência |
+|---|---|---|
+| Ação do painel = mesma permissão da CLI | feito para a única ação, cancelar tarefa em `QUEUED` | `test_panel_data.py::CancelTest`; `test_panel_http.py::WriteTest` |
+| Todo estado com fonte real ou "desconhecido" | feito no Linux | `test_panel_data.py::SnapshotTest`; `tests/integration/test_panel.py` |
+| Aparelhos, histórico, capacidades, liberações e logs | feito, só leitura | idem |
+| Aprovações, edição de políticas e matriz de compatibilidade | fora desta versão | ADR-0012 |
+| Arquivos do painel na instalação | feito | `test_panel_package.py`; `scripts/verify-install.sh` |
+| Em aparelho (Termux e navegador do Android) | NOT RUN | — |
+
+## Atualização em 26/12/2026 (preparo da F8 no Linux)
+
+A F8 segue **não concluída**: falta aparelho real, segundo aparelho, CI no commit que vai sair e decisões do mantenedor.
+Situação item a item em [RELEASE_CHECKLIST.md](../RELEASE_CHECKLIST.md).
+
+| Item da F8 | Estado | Evidência |
+|---|---|---|
+| Artefato com integridade | feito no Linux, sem assinatura | `tests/installer/test_build_release.py` |
+| Remoção e recuperação testadas | feito no Linux, a partir do pacote; em aparelho, NOT RUN | `tests/installer/test_upgrade.py` |
+| Docs conferidas contra o código | feito em README, INSTALLATION, DEVELOPMENT, TROUBLESHOOTING, SECURITY e CONTRIBUTING | checklist |
+| Lançamento | BLOCKED | checklist, "O que falta para lançar" |
+
+§21: a cópia de `templates/` e `config/` agora faz backup do que altera, troca cada arquivo de uma vez e marca a
+interrupção. Ainda fora do contrato: pedir aprovação antes de mudança grande.
