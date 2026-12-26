@@ -34,8 +34,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from ryx.locks import KERNEL_LOCK, LockBusy, exclusive
 from ryx.paths import Paths
-from ryx.state import save_state
+from ryx.state import flush_folder, flush_to_disk, save_state
 
 MESH_VERSION = 1
 MAX_MESSAGE_BYTES = 64 * 1024
@@ -58,9 +59,8 @@ START = "# >>> ryx mesh >>>"
 END = "# <<< ryx mesh <<<"
 KEYGEN_TIMEOUT_S = 30
 CALL_TIMEOUT_S = 30
-LOCK_RETRIES = 50
-LOCK_WAIT_S = 0.02
-LOCK_STALE_S = 30
+LOCK_WAIT_S = 1.0
+LOCK_STALE_S = 30  # só onde não há flock
 
 NODE_ID_RE = re.compile(r"^[0-9a-f]{16}$")
 NONCE_RE = re.compile(r"^[0-9a-f]{32}$")
@@ -82,6 +82,16 @@ class MeshError(RuntimeError):
 
 class MeshBusy(MeshError):
     """Recusa passageira: a resposta sai com `retry` e quem enviou pode repetir."""
+
+
+class StoreError(MeshError):
+    """Um arquivo do mesh deste nó está ilegível: `what` diz qual, sem o caminho."""
+
+    def __init__(self, path: Path, what: str, detail: object) -> None:
+        super().__init__(
+            f"{path}: {what} ilegível ({detail}). Restaure de um backup ou tire o arquivo do lugar."
+        )
+        self.what = what
 
 
 class LinkError(MeshError):
@@ -206,11 +216,11 @@ def read_json(path: Path, what: str) -> Any:
     except FileNotFoundError:
         return None
     except (OSError, ValueError, RecursionError) as exc:
-        raise MeshError(f"{path}: {what} ilegível ({exc})") from exc
+        raise StoreError(path, what, exc) from exc
 
 
 def _drop_stale_lock(lock: Path) -> None:
-    """Trava de processo morto (kill -9) não bloqueia o mesh para sempre."""
+    """Sem flock (Windows), trava de processo morto só sai pela idade do arquivo."""
     try:
         if time.time() - lock.stat().st_mtime > LOCK_STALE_S:
             lock.unlink(missing_ok=True)
@@ -220,23 +230,15 @@ def _drop_stale_lock(lock: Path) -> None:
 
 @contextmanager
 def locked(files: MeshFiles) -> Iterator[None]:
-    """Trava de processo (O_EXCL): o nonce e os pares nunca são gravados por dois ao mesmo tempo."""
+    """Um processo por vez: o nonce e os pares nunca são gravados por dois ao mesmo tempo."""
     _private_dir(files.root)
-    for _ in range(LOCK_RETRIES):
-        try:
-            fd = os.open(files.lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        except FileExistsError:
-            _drop_stale_lock(files.lock)
-            time.sleep(LOCK_WAIT_S)
-            continue
-        os.close(fd)
-        break
-    else:
-        raise MeshBusy(f"mesh ocupado por outro processo ({files.lock}); tente de novo")
+    if not KERNEL_LOCK:
+        _drop_stale_lock(files.lock)
     try:
-        yield
-    finally:
-        files.lock.unlink(missing_ok=True)
+        with exclusive(files.lock, LOCK_WAIT_S):
+            yield
+    except LockBusy as exc:
+        raise MeshBusy(f"mesh ocupado por outro processo ({files.lock}); tente de novo") from exc
 
 
 # ---------------------------------------------------------------- identidade
@@ -320,10 +322,10 @@ def load_peers(paths: Paths) -> dict[str, dict[str, Any]]:
     if data is None:
         return {}
     if not isinstance(data, dict) or data.get("version") != MESH_VERSION:
-        raise MeshError(f"{files.peers}: formato ou versão desconhecidos")
+        raise StoreError(files.peers, "lista de pares", "formato ou versão desconhecidos")
     peers = data.get("peers")
     if not isinstance(peers, dict):
-        raise MeshError(f"{files.peers}: 'peers' precisa ser um objeto")
+        raise StoreError(files.peers, "lista de pares", "'peers' precisa ser um objeto")
     for peer_id, peer in peers.items():
         ok = (
             NODE_ID_RE.match(peer_id)
@@ -333,7 +335,7 @@ def load_peers(paths: Paths) -> dict[str, dict[str, Any]]:
             and isinstance(peer.get("name"), str)
         )
         if not ok:
-            raise MeshError(f"{files.peers}: par {peer_id!r} com formato inválido")
+            raise StoreError(files.peers, "lista de pares", f"par {peer_id!r} inválido")
     return peers
 
 
@@ -481,11 +483,13 @@ def save_text_private(path: Path, text: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
             handle.write(text)
+            flush_to_disk(handle)
         os.chmod(tmp, 0o600)
         os.replace(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
+    flush_folder(path.parent)
 
 
 def _known_hosts_text(peers: Mapping[str, Mapping[str, Any]]) -> str:
@@ -542,13 +546,17 @@ def revoke(
         peer = peers.get(peer_id)
         if peer is None:
             raise MeshError(f"par desconhecido: {peer_id}")
-        if peer["state"] == "REVOKED":
+        repeated = peer["state"] == "REVOKED"
+        if not repeated:
+            peer["state"] = "REVOKED"
+            peer["revoked_at"] = _now_iso(now)
+            peer.pop("endpoint", None)
+            peer.pop("grants", None)
+        # Revogação cortada no meio deixa a linha do par: repetir o comando termina o serviço.
+        backup = _sync(paths, home, peers, command)
+        if repeated and backup is None:
             raise MeshError(f"par já revogado: {peer_id}")
-        peer["state"] = "REVOKED"
-        peer["revoked_at"] = _now_iso(now)
-        peer.pop("endpoint", None)
-        peer.pop("grants", None)
-        return _sync(paths, home, peers, command)
+        return backup
 
 
 # ---------------------------------------------------------------- RPC (lado que recebe)
@@ -596,8 +604,12 @@ def _validate_message(raw: bytes, now: float) -> dict[str, Any]:
 
 
 def _consume_nonce(files: MeshFiles, peer_id: str, nonce: str, now: float) -> None:
-    data = read_json(files.nonces, "registro de nonces")
-    seen: dict[str, dict[str, int]] = data if isinstance(data, dict) else {}
+    what = "registro de nonces"
+    data = read_json(files.nonces, what)
+    seen: dict[str, dict[str, int]] = {} if data is None else data
+    # Estragado, recusa: começar um vazio aceitaria de novo as mensagens dos últimos minutos.
+    if not isinstance(seen, dict) or not all(isinstance(v, dict) for v in seen.values()):
+        raise StoreError(files.nonces, what, "formato desconhecido")
     mine = {
         n: ts
         for n, ts in seen.get(peer_id, {}).items()
@@ -641,6 +653,8 @@ def handle_rpc(
         if handler is None:
             raise MeshError(f"este nó não atende mensagens {message['type']}")
         return _reply(nonce, True, handler(peer_id, peer, message.get("body", {})))
+    except StoreError as exc:  # o par não vê o caminho; pode repetir depois do conserto
+        return _reply(nonce, False, f"{exc.what} ilegível neste nó", retry=True)
     except MeshError as exc:
         return _reply(nonce, False, str(exc), retry=isinstance(exc, MeshBusy))
     except OSError as exc:  # disco cheio, sem permissão: o par recebe só o motivo, sem caminhos

@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import secrets
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -14,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from ryx import mesh, mesh_tasks, taskqueue
+from ryx import backup, mesh, mesh_tasks, taskqueue
 from ryx.locks import exclusive
 from ryx.modules import UserError, node
 from ryx.scheduler import HEAVY, Facts, Requirements
@@ -470,6 +471,127 @@ class FilaDeSaidaTest(Base):
                 path.write_text(text, encoding="utf-8")
                 with self.assertRaises(mesh.MeshError):
                     mesh_tasks.load_outbox(self.a)
+
+
+class FalhaTest(Base):
+    """Falha no meio do caminho: o pedido não some, não vira falha à toa e não roda em dobro."""
+
+    def setUp(self):
+        super().setUp()
+        self.grant()
+
+    def mesh_file(self, name):
+        return mesh.mesh_files(self.a).root / name
+
+    def test_registro_de_presenca_estragado_nao_estraga_o_pedido(self):
+        for text in ("{", "[]", '{"version": 1, "items": {"x": 3}}'):
+            with self.subTest(text=text):
+                self.mesh_file("contacts.json").write_text(text, encoding="utf-8")
+                state = mesh_tasks.presence(self.a, self.id_b.node_id, self.clock)
+                self.assertEqual(state, ("UNKNOWN", None))
+                self.assertEqual(self.deliver(self.enqueue())[0]["state"], "SUCCEEDED")
+                state = mesh_tasks.presence(self.a, self.id_b.node_id, self.clock)
+                self.assertEqual(state, ("ONLINE", 0))
+
+    def test_lista_de_pares_estragada_nao_queima_os_pedidos(self):
+        keys = [self.enqueue(), self.enqueue()]
+        peers = self.mesh_file("peers.json")
+        good = peers.read_text(encoding="utf-8")
+        peers.write_text(good[:40], encoding="utf-8")
+        with self.assertRaisesRegex(mesh.MeshError, "peers.json"):
+            self.sync()
+        self.assertEqual([i["state"] for i in mesh_tasks.load_outbox(self.a)], ["PENDING"] * 2)
+        peers.write_text(good, encoding="utf-8")
+        self.assertEqual([i["key"] for i in self.sync() if i["state"] == "SUCCEEDED"], keys)
+
+    def test_fila_do_par_estragada_deixa_o_pedido_pendente(self):
+        self.cut = "volta"
+        key = self.enqueue()
+        self.deliver(key)
+        self.cut = None
+        path = self.b.state_dir / taskqueue.QUEUE_FILE
+        good = path.read_text(encoding="utf-8")
+        path.write_text(good[:50], encoding="utf-8")
+        item, answered = self.deliver(key)
+        self.assertEqual((item["state"], answered), ("PENDING", True))
+        self.assertIn("ilegível", item["error"])
+        path.write_text(good, encoding="utf-8")
+        self.assertEqual(self.deliver(key)[0]["state"], "SUCCEEDED")
+        self.assertEqual(self.executions, 1)
+
+    def test_disco_cheio_ao_guardar_a_resposta(self):
+        key = self.enqueue()
+        real, saves = mesh_tasks.save_state, []
+
+        def save(path, data):
+            saves.append(path.name)
+            if len(saves) == 3:  # 1: conta o envio; 2: presença; 3: resposta
+                raise OSError(28, "sem espaço")
+            real(path, data)
+
+        with mock.patch.object(mesh_tasks, "save_state", save), self.assertRaises(OSError):
+            self.deliver(key)
+        self.assertEqual(saves, ["outbox.json", "contacts.json", "outbox.json"])
+        self.assertEqual([i["state"] for i in self.sync()], ["SUCCEEDED"])
+        self.assertEqual((self.delivered, self.executions), (2, 1))
+
+    def test_disco_cheio_antes_de_enviar_nao_envia(self):
+        key = self.enqueue()
+        full = mock.patch.object(mesh_tasks, "save_state", side_effect=OSError(28, "sem espaço"))
+        with full, self.assertRaises(OSError):
+            self.deliver(key)
+        self.assertEqual(self.delivered, 0)
+
+    def restore(self, paths, names):
+        """Backup com --path agora; devolve quem põe essa cópia de volta depois."""
+        sources = [paths.state_dir / name for name in names]
+        made = backup.create_backup(paths, sources)
+
+        def put_back():
+            dest = paths.home / "restaurado"
+            for file in backup.restore_backup(made.archive, dest, overwrite=True):
+                shutil.copy(file, next(s for s in sources if s.name == file.name))
+
+        return put_back
+
+    def test_fila_de_saida_velha_restaurada_reenvia_sem_rodar_de_novo(self):
+        self.enqueue()
+        put_back = self.restore(self.a, ["mesh/outbox.json"])
+        self.sync()
+        put_back()
+        self.assertEqual([i["state"] for i in self.sync()], ["SUCCEEDED"])
+        self.assertEqual((self.delivered, self.executions), (2, 1))
+        # Passado o prazo, a cópia velha nem sai: vence com o motivo.
+        put_back()
+        self.now += mesh_tasks.OUTBOX_TTL_S
+        self.assertEqual([i["state"] for i in self.sync()], ["EXPIRED"])
+        self.assertEqual(self.delivered, 2)
+
+    def test_fila_velha_restaurada_no_par_roda_de_novo(self):
+        """O limite da garantia: sem o registro da chave, a entrega é pelo menos uma vez."""
+        self.queue_b().submit("checksum", ARGS)
+        put_back = self.restore(self.b, ["tasks.json"])
+        self.cut = "volta"
+        key = self.enqueue()
+        self.deliver(key)
+        put_back()
+        self.cut = None
+        self.assertEqual(self.deliver(key)[0]["state"], "SUCCEEDED")
+        self.assertEqual(self.executions, 2)
+
+    def test_nonces_velhos_restaurados_nao_repetem_a_tarefa(self):
+        """O nonce volta, mas a chave do pedido ainda segura a repetição."""
+        self.submit_raw()
+        put_back = self.restore(self.b, ["mesh/nonces.json"])
+        body = {"key": secrets.token_hex(16), "kind": "checksum", "args": ARGS}
+        raw = json.dumps(mesh.new_message("submit", self.clock, body)).encode()
+        self.assertTrue(self.receive(raw)["ok"])
+        self.assertIn("replay", self.receive(raw)["error"])
+        put_back()
+        self.assertTrue(self.receive(raw)["ok"])
+        self.assertEqual(self.executions, 2)  # uma por chave, não três
+        self.now += mesh.CLOCK_SKEW_S + 1
+        self.assertIn("janela de tempo", self.receive(raw)["error"])
 
 
 class PresencaTest(Base):

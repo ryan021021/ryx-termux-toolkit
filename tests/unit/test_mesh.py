@@ -13,6 +13,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from ryx import mesh
 from ryx.modules import node
@@ -198,6 +199,29 @@ class PareamentoTest(Base):
         with self.assertRaisesRegex(mesh.MeshError, "desconhecido"):
             mesh.revoke(self.paths, self.home, secrets.token_hex(8), self.command)
 
+    def test_revogacao_cortada_no_meio_termina_na_segunda_vez(self):
+        self.pair()
+        full = mock.patch.object(mesh, "_write_authorized_keys", side_effect=OSError(28, "cheio"))
+        with full, self.assertRaises(OSError):
+            mesh.revoke(self.paths, self.home, self.peer_id, self.command)
+        self.assertEqual(mesh.load_peers(self.paths)[self.peer_id]["state"], "REVOKED")
+        self.assertIn(self.peer_key.line, self.authorized())
+        mesh.revoke(self.paths, self.home, self.peer_id, self.command)
+        self.assertNotIn(self.peer_key.line, self.authorized())
+        with self.assertRaisesRegex(mesh.MeshError, "já revogado"):
+            mesh.revoke(self.paths, self.home, self.peer_id, self.command)
+
+    def test_disco_cheio_nao_estraga_o_authorized_keys(self):
+        """Vazio, ele trancaria o dono do lado de fora do próprio ssh."""
+        self.pair()
+        before = self.authorized()
+        full = mock.patch.object(mesh, "flush_to_disk", side_effect=OSError(28, "sem espaço"))
+        with full, self.assertRaises(OSError):
+            mesh.save_text_private(mesh.authorized_keys_path(self.home), "")
+        self.assertEqual(self.authorized(), before)
+        names = [f.name for f in mesh.authorized_keys_path(self.home).parent.iterdir()]
+        self.assertEqual(names, ["authorized_keys"])
+
     def test_revogar_um_mantem_o_outro(self):
         other_id, other_key = secrets.token_hex(8), mesh.parse_public_key(key_line())
         self.pair()
@@ -320,13 +344,40 @@ class RpcTest(Base):
         raw = self.message()
         self.assertEqual(self.rpc(raw)["id"], json.loads(raw)["id"])
 
-    def test_trava_de_processo_morto_e_descartada(self):
+    @unittest.skipIf(IS_WINDOWS, "sem flock")
+    def test_trava_de_processo_morto_nao_para_o_mesh_com_nenhum_relogio(self):
         lock = mesh.mesh_files(self.paths).lock
-        lock.write_text("", encoding="utf-8")
-        old = time.time() - mesh.LOCK_STALE_S - 5
-        os.utime(lock, (old, old))
+        for age in (3600, 0, -86400):  # velha, recente e "do futuro" (o relógio voltou)
+            with self.subTest(age=age):
+                lock.write_text("", encoding="utf-8")
+                os.utime(lock, (time.time() - age,) * 2)
+                self.assertTrue(self.rpc(self.message())["ok"])
+
+    @unittest.skipIf(IS_WINDOWS, "sem flock")
+    def test_dono_lento_nao_perde_a_trava(self):
+        files = mesh.mesh_files(self.paths)
+        with mesh.locked(files):
+            os.utime(files.lock, (time.time() - 3600,) * 2)  # o Android congelou o dono
+            reply = self.rpc(self.message())
+        self.assertEqual((reply["ok"], reply.get("retry")), (False, True))
         self.assertTrue(self.rpc(self.message())["ok"])
-        self.assertFalse(lock.exists())
+
+    def test_registro_de_nonces_estragado_recusa_sem_derrubar_nem_mostrar_caminho(self):
+        nonces = mesh.mesh_files(self.paths).nonces
+        for text in ("{", "", "[]", json.dumps({self.peer_id: []}), json.dumps({self.peer_id: 1})):
+            with self.subTest(text=text):
+                nonces.write_text(text, encoding="utf-8")
+                reply = self.rpc(self.message())
+                self.assertEqual((reply["ok"], reply.get("retry")), (False, True))
+                self.assertIn("nonces", reply["error"])
+                self.assertNotIn(str(self.root), reply["error"])
+                self.assertEqual(nonces.read_text(encoding="utf-8"), text)
+
+    def test_lista_de_pares_estragada_recusa_sem_mostrar_caminho(self):
+        mesh.mesh_files(self.paths).peers.write_text("{", encoding="utf-8")
+        reply = self.rpc(self.message())
+        self.assertFalse(reply["ok"])
+        self.assertNotIn(str(self.root), reply["error"])
 
 
 class ClienteTest(Base):

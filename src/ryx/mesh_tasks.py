@@ -22,7 +22,15 @@ from typing import Any
 
 from ryx import capabilities, mesh, scheduler
 from ryx.facts import measure_facts
-from ryx.mesh import Clock, Handler, LinkError, MeshBusy, MeshError, RefusedError
+from ryx.mesh import (
+    Clock,
+    Handler,
+    LinkError,
+    MeshBusy,
+    MeshError,
+    RefusedError,
+    StoreError,
+)
 from ryx.paths import Paths
 from ryx.permissions import Approval, Level, Plan, decide_plan
 from ryx.state import StateError, save_state
@@ -200,7 +208,8 @@ def handlers(
         except TaskError as exc:
             raise MeshError(str(exc)) from exc
         except StateError as exc:
-            raise MeshError("fila deste nó ilegível") from exc
+            # Repetir pode dar certo depois do conserto, e a tarefa pode já ter rodado aqui.
+            raise MeshBusy("fila deste nó ilegível") from exc
 
     return {"capabilities": on_capabilities, "submit": on_submit}
 
@@ -214,13 +223,13 @@ def _load_store(paths: Paths, name: str, what: str, empty: Any) -> Any:
     if data is None:
         return empty
     if not isinstance(data, dict) or data.get("version") != STORE_VERSION:
-        raise MeshError(f"{path}: formato ou versão desconhecidos")
+        raise StoreError(path, what, "formato ou versão desconhecidos")
     items = data.get("items")
     if not isinstance(items, type(empty)):
-        raise MeshError(f"{path}: 'items' com formato inválido")
+        raise StoreError(path, what, "'items' com formato inválido")
     values = items.values() if isinstance(items, dict) else items
     if not all(isinstance(value, dict) for value in values):
-        raise MeshError(f"{path}: item com formato inválido")
+        raise StoreError(path, what, "item com formato inválido")
     return items
 
 
@@ -232,7 +241,11 @@ def _save_store(paths: Paths, name: str, items: Any) -> None:
 
 
 def _load_contacts(paths: Paths) -> dict[str, dict[str, Any]]:
-    return _load_store(paths, "contacts.json", "registro de contatos", {})
+    """A presença vale por 2 minutos e se refaz no próximo contato: estragada, começa vazia."""
+    try:
+        return _load_store(paths, "contacts.json", "registro de contatos", {})
+    except StoreError:
+        return {}
 
 
 def contact(
@@ -424,7 +437,7 @@ def deliver(
         reply = contact(paths, item["peer"], "submit", body, now, caller)
     except LinkError as exc:
         return _update(paths, key, error=str(exc)), False
-    except MeshBusy:
+    except (MeshBusy, StoreError):  # nada a concluir sobre o pedido: continua pendente
         raise
     except MeshError as exc:  # par revogado ou sem endereço deste lado: repetir não resolve
         return _update(paths, key, state=FAILED, error=str(exc)), True
