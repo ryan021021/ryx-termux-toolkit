@@ -118,6 +118,24 @@ class PipTest(PackageTestCase):
         self.assertEqual(tree_hashes(self.data), before)
         self.assertEqual(list(self.root.glob("ryx-pip.*")), [])
 
+    def test_ryx_que_nao_abre_ou_e_de_outra_versao_reprova_a_instalacao(self):
+        code, out, _ = self.install()
+        self.assertEqual(code, 0)
+        self.assertIn("versão conferida: ryx 0.1.0", out)
+        init = self.pkg / "src" / "ryx" / "__init__.py"
+        other = self.root / "outro"
+        shutil.copytree(self.pkg / "src", other)
+        path = os.pathsep.join([str(other), self.env["PYTHONPATH"]])
+        init.write_text('__version__ = "0.1.1"\n')
+        code, _, err = self.install(env={"PYTHONPATH": path})
+        self.assertEqual(code, 1)
+        self.assertIn("ryx 0.1.0", err)
+        self.assertIn("esperado 0.1.1", err)
+        (self.pkg / "src" / "ryx" / "cli.py").write_text("import nao_existe\n")
+        code, _, err = self.install()
+        self.assertEqual(code, 1)
+        self.assertIn("não abre", err)
+
     def test_dry_run_mostra_o_pip_e_nao_chama(self):
         code, out, _ = self.install("--dry-run")
         self.assertEqual(code, 0)

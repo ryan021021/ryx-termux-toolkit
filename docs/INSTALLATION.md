@@ -25,7 +25,7 @@ O que o `install.sh` faz, nesta ordem:
 
 1. confere o Python;
 2. instala com o `pip`, a partir de uma cópia temporária do código: `--user` no computador, sem `--user` no Termux ou
-   dentro de um venv. Se o `pip` falhar, para aqui, sem tocar no resto;
+   dentro de um venv. Depois confere se o `ryx` abre e se a versão é a certa. Se algo falhar, para aqui, sem tocar no resto;
 3. copia `templates/` e `config/` para a pasta de dados (`~/.local/share/ryx`) e grava o manifesto
    `.ryx-manifest` ali, com o SHA-256 de cada arquivo copiado;
 4. roda `python -m ryx doctor` e mostra o resultado; se o doctor reportar FALHA, a última linha diz

@@ -83,6 +83,10 @@ if [ "$USE_PIP" = 1 ]; then
     # shellcheck disable=SC2086
     "$PYTHON" -P -m pip install $USER_FLAG --upgrade ${RYX_PIP_ARGS:-} "$STAGE" ||
       die "o pip falhou; templates, config e manifesto não foram tocados (docs/TROUBLESHOOTING.md)"
+    got=$("$PYTHON" -P -m ryx --version) || die "o pip terminou, mas o ryx instalado não abre (veja o erro acima)"
+    want=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' "$REPO_DIR/src/ryx/__init__.py")
+    [ "$got" = "ryx $want" ] || die "o Python acha $got, esperado $want: há outro ryx na frente (veja PYTHONPATH)"
+    say "versão conferida: $got"
   fi
 else
   say "pulando o pip (--no-pip)"
