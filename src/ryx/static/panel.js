@@ -46,7 +46,14 @@ const ADAPTER = {
 const FACT_PROFILE = { personal: "Pessoal", worker: "Trabalho (worker)", dedicated: "Dedicado" };
 
 const $ = (id) => document.getElementById(id);
+const VIEWS = ["geral", "tarefas", "mesh", "sistema", "registro"];
+const FILTERS = [["", "Todas"], ["QUEUED", "Na fila"], ["RUNNING", "Rodando"], ["SUCCEEDED", "Concluídas"], ["FAILED", "Com falha"], ["CANCELLED", "Canceladas"]];
+const RECENT = 5;
+const MAP_PEERS = 8;
+const MAP_PEERS_NARROW = 5; // na largura do celular, mais que isso encavala os nomes
 const drawn = {};
+let latest = null;
+let filter = "";
 let csrf = "";
 let loading = false;
 let lastSeen = null;
@@ -61,6 +68,13 @@ function el(tag, props, ...children) {
     else node.setAttribute(name, value === true ? "" : value);
   }
   node.append(...children.flat().filter((child) => child !== null && child !== undefined));
+  return node;
+}
+
+function svg(tag, props, text) {
+  const node = document.createElementNS($("svg").namespaceURI, tag);
+  for (const [name, value] of Object.entries(props)) node.setAttribute(name, value);
+  if (text !== undefined) node.textContent = text;
   return node;
 }
 
@@ -118,123 +132,214 @@ function draw(name, data, build) {
 /** Comando para copiar: quebra a linha entre as palavras, nunca no meio de "--apply". */
 const command = (text) =>
   el("code", {}, text.split(" ").map((word, at) => [at ? " " : "", el("span", { class: "word", text: word })]).flat());
-const empty = (text, example) => el("p", { class: "quiet" }, text, " ", example ? command(example) : null);
 
-function counts(data) {
-  const order = Object.keys(TASK).filter((state) => data.counts[state]);
-  const parts = order.map((state) =>
-    el("li", {}, status([TASK[state][0], TASK[state][1], `${TASK[state][2]}: ${number(data.counts[state])}`])));
-  const rest = data.total > data.items.length
-    ? el("p", { class: "quiet small", text: `Mostrando as ${data.items.length} mais novas de ${number(data.total)}.` })
-    : null;
-  return [el("p", {}, el("span", { class: "quiet", text: `${number(data.total)} no total` })), el("ul", { class: "counts" }, parts), rest];
+function copyable(text) {
+  const button = el("button", { type: "button", text: "Copiar", "aria-label": `Copiar ${text}`, on: async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      button.textContent = "Copiado";
+    } catch {
+      button.textContent = "Selecione e copie";
+    }
+    setTimeout(() => { button.textContent = "Copiar"; }, 2000);
+  } });
+  return el("div", { class: "copy" }, command(text), button);
 }
+const empty = (text, example) =>
+  el("div", { class: "empty" }, el("p", { class: "quiet", text }), example ? copyable(example) : null);
 
-function drawSummary(health, node) {
-  const facts = [];
-  const add = (name, value) =>
-    facts.push(el("div", {}, el("dt", { text: name }), el("dd", { class: known(value) ? null : "unknown", text: known(value) ? value : "desconhecido" })));
-  const parts = [];
+function drawSummary(health) {
   const alerts = health.checks.filter((check) => check.status !== "ok");
-  if (alerts.length) {
-    parts.push(el("ul", { class: "alerts" }, alerts.map((check) =>
-      el("li", {}, status(CHECK[check.status] || UNKNOWN), el("div", {},
-        el("p", { class: "why", text: `${check.name}: ${check.detail}` }),
-        check.fix ? el("p", { class: "meta", text: check.fix }) : null)))));
-  }
-  if (node.status === "ok") {
-    const total = known(node.mem_total_mb) ? ` de ${size(node.mem_total_mb)}` : "";
-    const plugged = known(node.charging) ? (node.charging ? ", na tomada" : ", fora da tomada") : "";
-    add("Perfil", FACT_PROFILE[node.profile]);
-    add("Memória livre", known(node.mem_available_mb) ? size(node.mem_available_mb) + total : null);
-    add("Disco livre", known(node.disk_free_mb) ? size(node.disk_free_mb) : null);
-    add("Bateria", known(node.battery_percent) ? `${node.battery_percent}%${plugged}` : null);
-    add("Temperatura", known(node.temperature_c) ? `${number(node.temperature_c, 1)} °C` : null);
-    add("Tarefas abertas", known(node.open_tasks) ? number(node.open_tasks) : null);
-    parts.push(el("dl", { class: "facts" }, facts));
-  } else {
-    parts.push(el("p", { class: "quiet", text: node.detail }));
-  }
-  return parts;
+  if (!alerts.length) return [el("p", { class: "quiet", text: `${plural(health.checks.length, "checagem passou", "checagens passaram")}.` })];
+  alerts.sort((a, b) => (b.status === "fail") - (a.status === "fail"));
+  const list = alerts.slice(0, 3).map((check) => {
+    const [tone, mark, label] = CHECK[check.status] || UNKNOWN;
+    return el("li", {}, el("span", { class: `mark ${tone}`, role: "img", "aria-label": label, text: mark }),
+      el("div", {}, el("p", { class: "why", text: `${check.name}: ${check.detail}` }), check.fix ? el("p", { class: "meta", text: check.fix }) : null));
+  });
+  return [el("ul", { class: "alerts" }, list),
+    alerts.length > 3 ? el("a", { class: "more", href: "#sistema", text: `Ver mais ${plural(alerts.length - 3, "aviso", "avisos")}` }) : null];
 }
 
-function taskRow(task, names) {
-  const look = task.lease_expired ? ["warn", "!", "Interrompida, prazo vencido"] : TASK[task.state] || UNKNOWN;
-  const origin = task.origin ? `, pedida por ${names[task.origin] || task.origin}` : "";
-  const steps = task.history.map((step) =>
+/** Barra só quando há total medido. Com `warn` a cor muda; o número fica sempre à vista. */
+function gauge(percent, warn) {
+  const fill = el("i", { class: warn ? "warn" : null });
+  fill.style.width = `${Math.min(100, Math.max(0, percent))}%`;
+  return el("div", { class: "gauge", "aria-hidden": "true" }, fill);
+}
+
+function drawFacts(node) {
+  const fact = (name, value, note, bar) => el("div", {}, el("dt", { text: name }),
+    el("dd", { class: known(value) ? null : "unknown", text: known(value) ? value : "desconhecido" }),
+    known(value) && note ? el("dd", { class: "meta", text: note }) : null, known(value) ? bar : null);
+  const total = node.mem_total_mb;
+  const free = node.mem_available_mb;
+  const plugged = known(node.charging) ? (node.charging ? "na tomada" : "fora da tomada") : null;
+  return [el("dl", { class: "facts" },
+    fact("Memória livre", known(free) ? size(free) : null, known(total) ? `de ${size(total)}` : null,
+      known(free) && total ? gauge((100 * free) / total, free / total < 0.15) : null),
+    fact("Disco livre", known(node.disk_free_mb) ? size(node.disk_free_mb) : null),
+    fact("Bateria", known(node.battery_percent) ? `${node.battery_percent}%` : null, plugged,
+      known(node.battery_percent) ? gauge(node.battery_percent, node.battery_percent < 20) : null),
+    fact("Temperatura", known(node.temperature_c) ? `${number(node.temperature_c, 1)} °C` : null),
+    fact("Tarefas abertas", known(node.open_tasks) ? number(node.open_tasks) : null),
+    fact("Perfil", FACT_PROFILE[node.profile]))];
+}
+
+/** Braço que sai grosso deste nó e afina até o par. Par revogado: o braço para no meio. */
+function limb(x0, y0, x1, y1, bend, reach) {
+  const left = [];
+  const right = [];
+  const [dx, dy] = [x1 - x0, y1 - y0];
+  const long = Math.hypot(dx, dy) || 1;
+  const [nx, ny] = [-dy / long, dx / long];
+  for (let step = 0; step <= 24; step += 1) {
+    const t = (step / 24) * reach;
+    const sway = Math.sin(t * Math.PI * 2) * bend;
+    const thick = 11 * (1 - t / reach) ** 0.8 + 1.5;
+    const [x, y] = [x0 + dx * t + nx * sway, y0 + dy * t + ny * sway];
+    left.push(`${(x + nx * thick).toFixed(1)} ${(y + ny * thick).toFixed(1)}`);
+    right.unshift(`${(x - nx * thick).toFixed(1)} ${(y - ny * thick).toFixed(1)}`);
+  }
+  return `M${left.join("L")}L${right.join("L")}Z`;
+}
+
+const PEER_LOOK = { ONLINE: ["ok", "respondeu"], OFFLINE: ["bad", "não respondeu"] };
+const peerLook = (peer) => (peer.state !== "AUTHORIZED" ? ["off", "revogado"] : PEER_LOOK[peer.presence] || ["unknown", "sem medida"]);
+
+function drawMap(mesh, width) {
+  if (!width) return [];
+  const peers = [...mesh.peers].sort((a, b) => (a.state !== "AUTHORIZED") - (b.state !== "AUTHORIZED")).slice(0, width < 480 ? MAP_PEERS_NARROW : MAP_PEERS);
+  const high = peers.length ? Math.max(272, Math.min(368, width * 0.72)) : 150;
+  const [cx, cy] = [width / 2, high / 2];
+  const [rx, ry] = [Math.min(width / 2 - 62, 230), high / 2 - 52];
+  const most = width < 480 ? 12 : 18;
+  const picture = svg("svg", { viewBox: `0 0 ${width} ${high}`, height: high, role: "img" });
+  const said = peers.map((peer) => `${peer.name}, ${peerLook(peer)[1]}`).join("; ");
+  picture.setAttribute("aria-label", peers.length ? `Este nó e ${plural(peers.length, "par", "pares")}: ${said}` : "Este nó, sem pares");
+  const tips = [];
+  peers.forEach((peer, at) => {
+    const angle = ((peers.length === 1 ? -25 : -155 + (360 * at) / peers.length) * Math.PI) / 180;
+    const [x, y] = [cx + rx * Math.cos(angle), cy + ry * Math.sin(angle)];
+    const [tone, label] = peerLook(peer);
+    picture.append(svg("path", { class: `limb ${tone}`, d: limb(cx, cy, x, y, at % 2 ? 13 : -13, tone === "off" ? 0.62 : 1) }));
+    const name = [...peer.name];
+    const up = y < cy; // nome para o lado de fora: o braço nunca passa por cima dele
+    tips.push(svg("circle", { class: `tip ${tone}`, cx: x, cy: y, r: 11 }),
+      svg("text", { x, y: up ? y - 34 : y + 28 }, name.length > most ? `${name.slice(0, most - 1).join("")}…` : peer.name),
+      svg("text", { class: "note", x, y: up ? y - 18 : y + 44 }, label));
+  });
+  picture.append(svg("circle", { class: "self", cx, cy, r: 34 }), svg("text", { x: cx, y: cy + 5 }, "este nó"), ...tips);
+  const hidden = mesh.peers.length - peers.length;
+  const note = !mesh.node_id ? "Este nó ainda não tem identidade no mesh." : !peers.length ? "Nenhum par ainda." : hidden ? `E mais ${hidden} na aba Mesh.` : null;
+  return [picture, note ? el("p", { class: "meta", text: note }) : null];
+}
+
+function taskRow(task, names, full) {
+  const look = task.lease_expired ? ["warn", "!", "Prazo vencido"] : TASK[task.state] || UNKNOWN;
+  const origin = task.origin ? ` · pedida por ${names[task.origin] || task.origin}` : "";
+  const tries = task.attempts > 1 ? ` · tentativa ${task.attempts} de ${task.max_attempts}` : "";
+  const steps = full && task.history.map((step) =>
     el("li", {}, when(step.at, true), el("span", {}, `${(TASK[step.to] || UNKNOWN)[2]} `, el("span", { class: "quiet", text: `(${step.why})` }))));
-  return el("li", {}, el("div", { class: "row" },
-    el("div", {},
-      el("div", { class: "head" }, status(look), el("span", { class: "what", text: `${task.kind} ${task.input}` })),
+  return el("li", {}, el("div", { class: "row" }, status(look),
+    el("div", { class: "body" },
+      el("p", {}, el("span", { class: "what", text: task.kind }), " ", el("span", { class: "quiet", text: task.input })),
       task.error ? el("p", { class: "why", text: task.error }) : null,
-      el("p", { class: "meta" }, el("code", { text: task.id }), " · ", when(task.updated_at),
-        ` · tentativa ${task.attempts} de ${task.max_attempts}${origin}`),
-      el("details", { "data-key": task.id },
-        el("summary", { id: `h-${task.id}`, text: "Histórico" }),
+      el("p", { class: "meta" }, when(task.updated_at), `${tries}${origin}`),
+      full ? el("details", { "data-key": task.id },
+        el("summary", { id: `h-${task.id}`, text: "Detalhes" }),
         el("ol", { class: "history" }, steps),
-        task.has_result ? el("p", { class: "meta" }, "Resultado: ", command(`ryx tasks show ${task.id}`)) : null)),
-    task.can_cancel
-      ? el("button", { type: "button", id: `c-${task.id}`, "aria-label": `Cancelar a tarefa ${task.id}`, text: "Cancelar…", on: () => simulate(task) })
+        el("p", { class: "meta" }, task.has_result ? "Ver o resultado: " : "No terminal: ", command(`ryx tasks show ${task.id}`))) : null),
+    full && task.can_cancel
+      ? el("button", { type: "button", id: `c-${task.id}`, "aria-label": `Cancelar a tarefa ${task.id}`, text: "Cancelar", on: () => simulate(task) })
       : null));
 }
 
-function drawTasks(tasks, names) {
-  if (!tasks.total) return [empty("Nenhuma tarefa ainda. Para ver como criar uma:", "ryx tasks submit --help")];
-  return [counts(tasks), el("ul", { class: "rows" }, tasks.items.map((task) => taskRow(task, names.names)))];
+const noTasks = () => empty("Nenhuma tarefa ainda. Para ver como criar uma:", "ryx tasks submit --help");
+
+const drawRecent = (tasks, names) => (tasks.total
+  ? [el("ul", { class: "rows" }, tasks.items.slice(0, RECENT).map((task) => taskRow(task, names.names, false)))]
+  : [noTasks()]);
+
+function drawTasks(tasks, names, picked) {
+  if (!tasks.total) return [noTasks()];
+  const chips = FILTERS.filter(([state]) => !state || tasks.counts[state] || state === picked.state).map(([state, label]) =>
+    el("button", { type: "button", id: `f-${state || "todas"}`, "aria-pressed": String(state === picked.state), on: () => { filter = state; paint(); } },
+      `${label} `, el("b", { text: number(state ? tasks.counts[state] || 0 : tasks.total) })));
+  const items = tasks.items.filter((task) => !picked.state || task.state === picked.state);
+  return [el("div", { class: "filters", role: "group", "aria-label": "Filtrar por estado" }, chips),
+    tasks.total > tasks.items.length ? el("p", { class: "quiet small", text: `A lista traz as ${tasks.items.length} mais novas de ${number(tasks.total)}.` }) : null,
+    items.length ? el("ul", { class: "rows" }, items.map((task) => taskRow(task, names.names, true))) : empty("Nenhuma tarefa neste estado na lista.")];
 }
 
 function drawOutbox(outbox, names) {
   if (!outbox.total) return [empty("Nenhum pedido enviado a outro nó.")];
-  const rows = outbox.items.map((item) => el("li", {},
-    el("div", { class: "head" }, status(TASK[item.state] || UNKNOWN),
-      el("span", { class: "what", text: `${item.kind} ${item.input}` }),
-      el("span", { class: "quiet", text: `para ${names.names[item.peer] || item.peer}` })),
-    item.error ? el("p", { class: "why", text: item.error }) : null,
-    el("p", { class: "meta" }, "criado ", when(item.created_at), ` · envio ${item.attempts} de ${item.max_attempts}`,
-      item.state === "PENDING" ? [" · prazo ", when(item.expires_at)] : null)));
-  const waiting = outbox.counts.PENDING
-    ? empty("O reenvio não é automático. Para tentar de novo:", "ryx node sync --apply") : null;
-  return [counts(outbox), waiting, el("ul", { class: "rows" }, rows)];
+  const rows = outbox.items.map((item) => el("li", {}, el("div", { class: "row" }, status(TASK[item.state] || UNKNOWN),
+    el("div", { class: "body" },
+      el("p", {}, el("span", { class: "what", text: item.kind }), " ", el("span", { class: "quiet", text: `${item.input} para ${names.names[item.peer] || item.peer}` })),
+      item.error ? el("p", { class: "why", text: item.error }) : null,
+      el("p", { class: "meta" }, "criado ", when(item.created_at), ` · envio ${item.attempts} de ${item.max_attempts}`,
+        item.state === "PENDING" ? [" · vence ", when(item.expires_at)] : null)))));
+  return [outbox.counts.PENDING ? empty("O reenvio não é automático. Para tentar de novo:", "ryx node sync --apply") : null,
+    outbox.total > outbox.items.length ? el("p", { class: "quiet small", text: `Mostrando os ${outbox.items.length} mais novos de ${number(outbox.total)}.` }) : null,
+    el("ul", { class: "rows" }, rows)];
 }
 
 function drawMesh(mesh) {
   if (!mesh.node_id) return [empty("Este nó ainda não tem identidade. Para criar:", "ryx node init --apply")];
-  const own = el("p", { class: "meta" }, "Este nó: ", el("code", { text: mesh.node_id }), " ", el("code", { text: mesh.fingerprint }));
-  if (!mesh.peers.length) return [own, empty("Nenhum par.", "ryx node pair --help")];
-  const rows = mesh.peers.map((peer) => {
+  const own = el("div", { class: "own" }, el("p", { class: "meta", text: "Identidade deste nó" }), el("p", {}, el("code", { text: mesh.node_id })),
+    el("p", { class: "meta" }, el("code", { text: mesh.fingerprint })));
+  if (!mesh.peers.length) return [own, empty("Nenhum par. Para ver como parear:", "ryx node pair --help")];
+  const line = (name, value) => [el("dt", { text: name }), el("dd", {}, value)];
+  const cards = mesh.peers.map((peer) => {
     const revoked = peer.state !== "AUTHORIZED";
-    const seen = known(peer.seen_seconds_ago) ? `última resposta há ${span(peer.seen_seconds_ago)}` : "nunca respondeu a este nó";
-    const grants = peer.grants.length ? `Pode rodar aqui: ${peer.grants.join(", ")}` : "Não pode rodar nada aqui";
-    return el("li", {},
-      el("span", { class: "what", text: peer.name }),
-      revoked ? status(["off", "–", "Revogado"]) : status(PRESENCE[peer.presence] || ["unknown", "?", "presença desconhecida"]),
-      el("p", { class: "meta", text: revoked ? "Sem acesso a este nó" : grants }),
-      revoked ? null : el("p", { class: "meta", text: `${peer.address || "sem endereço"} · ${seen}` }),
-      el("p", { class: "meta" }, el("code", { text: peer.id })));
+    return el("li", {}, el("p", { class: "what", text: peer.name }),
+      revoked ? status(["off", "–", "Revogado, sem acesso"]) : status(PRESENCE[peer.presence] || ["unknown", "?", "presença desconhecida"]),
+      el("dl", {},
+        revoked ? null : line("Pode rodar", peer.grants.length ? peer.grants.join(", ") : "nada"),
+        revoked ? null : line("Endereço", peer.address || "sem endereço"),
+        revoked ? null : line("Respondeu", known(peer.seen_seconds_ago) ? `há ${span(peer.seen_seconds_ago)}` : "nunca"),
+        line("Id", el("code", { text: peer.id }))));
   });
   const stale = mesh.peers.some((peer) => peer.state === "AUTHORIZED" && peer.address && !peer.presence);
-  return [own, el("ul", { class: "rows pairs" }, rows),
-    stale ? empty("O painel não chama os pares. Para medir a presença:", "ryx node check") : null];
+  return [own, stale ? empty("O painel não chama os pares. Para medir a presença:", "ryx node check") : null, el("ul", { class: "peers" }, cards)];
 }
 
-const drawAi = (ai) => [el("ul", { class: "rows pairs" }, ai.adapters.map((item) => el("li", {},
+const lines = (items) => el("ul", { class: "rows lines" }, items);
+
+const drawAi = (ai) => [lines(ai.adapters.map((item) => el("li", {},
   el("span", {}, el("span", { class: "what", text: item.name }), item.chosen ? el("span", { class: "quiet", text: " (em uso)" }) : null),
-  status(ADAPTER[item.state] || UNKNOWN),
-  el("p", { class: "meta", text: item.detail + (item.external ? ". Manda o pedido para fora do aparelho" : "") }))))];
+  el("p", { class: "meta", text: item.detail + (item.external ? ". Manda o pedido para fora do aparelho" : "") }),
+  status(ADAPTER[item.state] || UNKNOWN))))];
 
-const drawChecks = (health) => [el("p", { class: "quiet small" }, "Medidas ", when(health.measured_at)), el("ul", { class: "rows pairs" }, health.checks.map((check) => el("li", {},
-  el("span", { class: "what", text: check.name }), status(CHECK[check.status] || UNKNOWN),
-  el("p", { class: "meta", text: check.detail }))))];
+function drawChecks(health) {
+  const weight = { fail: 0, warn: 1, ok: 3 };
+  const sorted = [...health.checks].sort((a, b) => (weight[a.status] ?? 2) - (weight[b.status] ?? 2));
+  return [el("p", { class: "quiet small" }, "Medidas ", when(health.measured_at)), lines(sorted.map((check) => el("li", {},
+    el("span", { class: "what", text: check.name }),
+    el("div", { class: "meta" }, el("p", { class: check.status === "ok" ? null : "why", text: check.detail }),
+      check.fix && check.status !== "ok" ? el("p", { text: check.fix }) : null),
+    status(CHECK[check.status] || UNKNOWN))))];
+}
 
-const drawCapabilities = (health) => [el("ul", { class: "rows pairs" }, health.capabilities.map((item) => el("li", {},
+const drawCapabilities = (health) => [lines(health.capabilities.map((item) => el("li", {},
   el("span", { class: "what", text: CAPABILITY_NAME[item.id] || item.id }),
-  status(item.stale ? UNKNOWN : CAPABILITY[item.state] || UNKNOWN),
-  el("p", { class: "meta", text: item.evidence }))))];
+  el("p", { class: "meta", text: item.evidence }),
+  status(item.stale ? UNKNOWN : CAPABILITY[item.state] || UNKNOWN))))];
+
+const LOG_LINE = /^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\S* ([A-Z]+) (.*)$/;
+const LOG_TONE = { WARNING: "warn", ERROR: "bad", CRITICAL: "bad" };
 
 function drawLog(log) {
-  if (!log.exists) return [empty("Sem registro em arquivo. Para gravar, rode os comandos com", "RYX_LOG_FILE=1")];
+  if (!log.exists) return [empty("Sem registro em arquivo. Para gravar, rode os comandos com:", "RYX_LOG_FILE=1")];
   if (!log.lines.length) return [empty("O arquivo de registro está vazio.")];
-  return [el("pre", { class: "log", tabindex: "0", role: "region", "aria-label": "Últimas linhas do registro", text: log.lines.join("\n") })];
+  const rows = [...log.lines].reverse().map((line) => {
+    const [, at, level, message] = LOG_LINE.exec(line) || [];
+    return at
+      ? el("li", {}, el("span", { class: "quiet", text: at }), el("span", { class: LOG_TONE[level] || "quiet", text: level }), el("span", { text: message }))
+      : el("li", {}, el("span", { class: "full", text: line }));
+  });
+  return [el("p", { class: "quiet small", text: `Últimas ${plural(rows.length, "linha", "linhas")}, a mais nova primeiro.` }), el("ul", { class: "log" }, rows)];
 }
 
 /** `offline`: o aviso some sozinho quando o painel volta a responder. */
@@ -266,23 +371,60 @@ async function ask(path, body) {
   return data;
 }
 
-function show(state) {
-  const health = state.health;
-  csrf = state.csrf;
-  const named = { names: Object.fromEntries((state.mesh.peers || []).map((peer) => [peer.id, peer.name])) };
-  const measured = health.status === "ok";
-  $("t-resumo").textContent = (measured && NODE[health.node_state]) || "Estado deste nó desconhecido";
-  draw("resumo", [health, state.node.status === "ok" ? state.node : { ...state.node, status: "" }], drawSummary);
-  draw("tarefas", [state.tasks, named], drawTasks);
-  draw("saida", [state.outbox, named], drawOutbox);
-  draw("pares", [state.mesh], drawMesh);
-  draw("ia", [state.ai], drawAi);
+function badge(id, count, tone, label) {
+  $(id).className = `badge ${tone}`;
+  $(id).replaceChildren(...(count ? [document.createTextNode(count > 99 ? "99+" : count)] : []));
+  if (count) $(id).setAttribute("aria-label", `, ${label}`);
+}
+
+function paintMap() {
+  if (!latest) return;
+  const width = Math.round(document.querySelector('[data-body="mapa"]').clientWidth);
+  if (width) draw("mapa", [latest.mesh, width], drawMap);
+}
+
+function paint() {
+  const { health, node, tasks, mesh } = latest;
+  const named = { names: Object.fromEntries((mesh.peers || []).map((peer) => [peer.id, peer.name])) };
+  $("t-resumo").textContent = (health.status === "ok" && NODE[health.node_state]) || "Estado deste nó desconhecido";
+  draw("resumo", [health], drawSummary);
+  paintMap();
+  draw("medidas", [node], drawFacts);
+  draw("recentes", [tasks, named], drawRecent);
+  draw("tarefas", [tasks, named, { state: filter }], drawTasks);
+  draw("saida", [latest.outbox, named], drawOutbox);
+  draw("pares", [mesh], drawMesh);
+  draw("ia", [latest.ai], drawAi);
   draw("checagens", [health], drawChecks);
   draw("capacidades", [health], drawCapabilities);
-  draw("registro", [state.log], drawLog);
+  draw("registro", [latest.log], drawLog);
+  const open = (tasks.counts && (tasks.counts.QUEUED || 0) + (tasks.counts.RUNNING || 0)) || 0;
+  badge("n-tarefas", open, "", plural(open, "aberta", "abertas"));
+  const wrong = (health.checks || []).filter((check) => check.status !== "ok");
+  badge("n-sistema", wrong.length, wrong.some((check) => check.status === "fail") ? "bad" : "warn", plural(wrong.length, "aviso", "avisos"));
+}
+
+function show(state) {
+  csrf = state.csrf;
+  latest = state;
+  paint();
   for (const item of document.querySelectorAll("time[data-relative]")) item.textContent = relative(new Date(item.dateTime));
+  $("versao").textContent = `ryx ${state.version}`;
   lastSeen = new Date();
   $("medido").textContent = `Lido às ${lastSeen.toLocaleTimeString("pt-BR")}`;
+}
+
+/** A aba fica no endereço: recarregar e o botão de voltar funcionam. */
+function route() {
+  const name = location.hash.slice(1) || "geral";
+  if (!VIEWS.includes(name)) return;
+  for (const view of VIEWS) $(`v-${view}`).hidden = view !== name;
+  for (const link of document.querySelectorAll(".tabs a")) {
+    if (link.hash === `#${name}`) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  window.scrollTo(0, 0);
+  paintMap();
 }
 
 async function refresh(byHand) {
@@ -342,14 +484,17 @@ async function confirmCancel() {
   }
   $("confirma").close();
   await refresh();
-  $(`h-${request.id}`)?.focus();
+  ($(`h-${request.id}`) || $(`f-${filter || "todas"}`))?.focus();
 }
 
 $("atualizar").addEventListener("click", () => refresh(true));
 $("voltar").addEventListener("click", () => $("confirma").close());
 $("confirmar").addEventListener("click", confirmCancel);
 $("confirma").addEventListener("close", () => { pending = null; });
+window.addEventListener("hashchange", route);
+new ResizeObserver(paintMap).observe(document.querySelector('[data-body="mapa"]'));
 const idle = () => { if (!document.hidden && !$("confirma").open) refresh(); };
 document.addEventListener("visibilitychange", idle);
 setInterval(idle, REFRESH_MS);
+route();
 refresh();
