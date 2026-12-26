@@ -160,13 +160,17 @@ def _collect(sources: list[Path], node_key: Path) -> tuple[list[Path], list[str]
         elif source.is_file():
             add(source)
         elif source.is_dir():
-            for item in sorted(source.rglob("*")):
+            for item in [source, *sorted(source.rglob("*"))]:
                 if item.is_symlink():
                     skipped.append(f"{item}: link simbólico")
                 elif item.resolve() == node_key:
                     skipped.append(f"{item}: chave privada do nó (só entra pedida pelo nome)")
                 elif item.is_file():
                     add(item)
+                elif not item.is_dir():
+                    skipped.append(f"{item}: não é arquivo comum")
+                elif not os.access(item, os.R_OK | os.X_OK):  # o rglob pula calado
+                    skipped.append(f"{item}: sem permissão de leitura; o que há dentro ficou fora")
         else:
             skipped.append(f"{source}: não existe")
     return files, skipped

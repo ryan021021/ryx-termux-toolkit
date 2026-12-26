@@ -124,6 +124,8 @@ def _backup_config(ctx: Context) -> int:
     except BackupError as exc:
         raise UserError(str(exc)) from exc
     ctx.out(f"backup criado: {result.archive} ({result.files} arquivo(s))")
+    for note in result.skipped:
+        ctx.out(f"ignorado: {note}")
     return 0
 
 

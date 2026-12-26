@@ -71,6 +71,16 @@ class AutomationTest(unittest.TestCase):
         with self.assertRaisesRegex(UserError, "nada para salvar"):
             automation.run(args(name="backup-config", apply=True), self.ctx)
 
+    def test_backup_config_diz_o_que_ficou_de_fora(self):
+        write(self.root / "dotfiles" / "config.toml", "[core]\n")
+        write(self.ctx.paths.state_file, "{}")
+        try:
+            self.ctx.paths.config_dir.symlink_to(self.root / "dotfiles")
+        except (OSError, NotImplementedError):
+            self.skipTest("sem link simbólico")
+        automation.run(args(name="backup-config", apply=True), self.ctx)
+        self.assertTrue(any("ignorado: " in line for line in self.lines), self.lines)
+
     def test_prune_exige_apply_e_yes(self):
         self.seed_backups(3)
         automation.run(args(name="prune-backups"), self.ctx)

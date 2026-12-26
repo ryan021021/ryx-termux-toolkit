@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import tarfile
 import tempfile
 import unittest
@@ -296,6 +297,23 @@ class BackupTest(unittest.TestCase):
     def test_verificacao_de_arquivo_que_sumiu_nao_levanta_excecao(self):
         problems = verify_backup(self.root / "nao-existe.tar.gz")
         self.assertTrue(any("não existe" in p for p in problems), problems)
+
+    def test_subpasta_que_nao_da_para_ler_e_avisada(self):
+        # Como root a permissão não vale, então a recusa é simulada.
+        locked, real = self.home / "dir" / "sub", os.access
+
+        def access(path, mode, **kwargs):
+            return Path(path) != locked and real(path, mode, **kwargs)
+
+        with mock.patch.object(backup_module.os, "access", access):
+            skipped = create_backup(self.paths, [self.home / "dir"], NOW).skipped
+        self.assertTrue(any("sub: sem permissão de leitura" in s for s in skipped), skipped)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "sem FIFO nesta plataforma")
+    def test_o_que_nao_e_arquivo_comum_e_avisado(self):
+        os.mkfifo(self.home / "dir" / "cano")
+        skipped = create_backup(self.paths, [self.home / "dir"], NOW).skipped
+        self.assertTrue(any("cano: não é arquivo comum" in s for s in skipped), skipped)
 
     @unittest.skipIf(IS_WINDOWS, "nome com escape só existe em POSIX")
     def test_nome_de_arquivo_ignorado_nao_mexe_no_terminal(self):
