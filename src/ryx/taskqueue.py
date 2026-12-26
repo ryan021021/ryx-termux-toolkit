@@ -194,7 +194,7 @@ def _execute_validate_config(_root: Path, args: Mapping[str, Any]) -> dict[str, 
 
 def describe_args(args: Mapping[str, Any]) -> str:
     """Uma linha sobre a entrada, sem despejar o conteúdo."""
-    if "text" in args:
+    if isinstance(args.get("text"), str):
         return f"texto de {len(args['text'])} caracteres"
     return printable(args.get("path", ""))
 
@@ -269,8 +269,13 @@ def _well_formed(task: object) -> bool:
         and task.get("state") in STATES
         and isinstance(task.get("args"), dict)
         and isinstance(task.get("history"), list)
+        and all(
+            isinstance(step, dict) and all(name in step for name in ("at", "from", "to", "why"))
+            for step in task["history"]
+        )
         and all(isinstance(task.get(name), int) for name in ("attempts", "max_attempts"))
         and all(name in task for name in ("lease_until", "owner", "result", "error"))
+        and isinstance(task["result"], (dict, type(None)))
         and (
             origin is None
             or (
@@ -534,6 +539,8 @@ class TaskQueue:
             with suppress(TaskError, StateError, OSError):
                 self._finish(task_id, claim["attempts"], ("transient", None, why))
             raise
+        except Exception as exc:  # registro mexido à mão, por exemplo: não pode parar as outras
+            outcome = ("fail", None, f"erro interno ({type(exc).__name__})")
         return self._finish(task_id, claim["attempts"], outcome)
 
     def run_pending(self) -> list[dict[str, Any]]:

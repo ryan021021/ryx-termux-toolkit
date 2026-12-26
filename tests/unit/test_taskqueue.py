@@ -267,6 +267,27 @@ class QueueTest(unittest.TestCase):
         self.assertEqual([t["id"] for t in self.queue().run_pending()], [good["id"]])
         self.assertEqual(self.task_state(strange["id"]), QUEUED)
 
+    def test_tarefa_estragada_falha_e_nao_para_as_outras(self):
+        ids = [self.queue().submit("checksum", {"path": "config.toml"})["id"] for _ in range(2)]
+        data = json.loads(self.queue_file.read_text(encoding="utf-8"))
+        data["tasks"][0]["args"] = {}
+        self.queue_file.write_text(json.dumps(data), encoding="utf-8")
+        self.queue().run_pending()
+        self.assertEqual([self.task_state(i) for i in ids], [FAILED, SUCCEEDED])
+        self.assertEqual(self.queue().get(ids[0])["error"], "erro interno (KeyError)")
+
+    def test_historico_ou_resultado_de_outro_tipo_e_recusado(self):
+        self.queue().submit("checksum", {"path": "config.toml"})
+        good = self.queue_file.read_text(encoding="utf-8")
+        step = {"at": "x", "from": "x", "to": "x"}
+        for name, value in (("history", ["x"]), ("history", [step]), ("result", ["x"])):
+            with self.subTest(name=name, value=value):
+                data = json.loads(good)
+                data["tasks"][0][name] = value
+                self.queue_file.write_text(json.dumps(data), encoding="utf-8")
+                with self.assertRaisesRegex(StateError, "lista de tarefas inválida"):
+                    self.queue().list_tasks()
+
     def test_fila_truncada_ou_com_campo_estragado_e_erro_claro_e_fica_intacta(self):
         task = self.queue().submit_remote("par", "k", "checksum", {"path": "config.toml"})
         self.queue()._claim(task["id"])
