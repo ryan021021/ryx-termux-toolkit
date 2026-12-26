@@ -21,7 +21,8 @@ Uso: sh uninstall.sh [opções]
               pelo manifesto (exige --yes)
   --yes       confirma o --purge
   -h, --help  esta ajuda
-Sempre: remove o bloco do ryx do ~/.bashrc e ~/.zshrc (com backup, via 'ryx shell uninstall').
+Sempre: remove o bloco do ryx do ~/.bashrc e ~/.zshrc (com backup, via 'ryx shell uninstall')
+        e o script de boot do ryx, se existir e não tiver mudado.
 Nunca apaga: config do usuário, estado nem backups.
 EOF
 }
@@ -63,11 +64,14 @@ else
   DATA="${XDG_DATA_HOME:-$HOME/.local/share}/ryx"
 fi
 
+AVISO_BOOT="não tirei o script de boot; se ele existir, apague à mão: ~/.termux/boot/ryx-tasks"
 if command -v "$PYTHON" >/dev/null 2>&1 && "$PYTHON" -P -c 'import ryx' >/dev/null 2>&1; then
   if [ "$DRY_RUN" = 1 ]; then
     "$PYTHON" -P -m ryx shell uninstall
+    "$PYTHON" -P -m ryx automation boot remove || say "$AVISO_BOOT"
   else
     "$PYTHON" -P -m ryx shell uninstall --apply
+    "$PYTHON" -P -m ryx automation boot remove --apply || say "$AVISO_BOOT"
   fi
 else
   say "ryx não está importável; pulando a remoção do bloco do shell (remova à mão o trecho entre '# >>> ryx >>>' e '# <<< ryx <<<')"

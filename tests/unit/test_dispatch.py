@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 from ryx import dispatch, mesh, mesh_tasks, scheduler, taskqueue
+from ryx.locks import exclusive
 from ryx.modules import UserError
 from ryx.modules import scheduler as cli
 from ryx.modules import tasks as tasks_cli
@@ -203,8 +204,8 @@ class EntregaTest(Base):
         self.assertEqual((outcome.chosen.name, outcome.record["state"]), ("c", "PENDING"))
 
     def test_fila_local_ocupada_e_erro_claro(self):
-        write(self.a.state_dir / taskqueue.LOCK_NAME, "1")
-        with self.assertRaisesRegex(mesh.MeshError, "nenhum nó aceitou"):
+        lock = exclusive(self.a.state_dir / taskqueue.LOCK_NAME)
+        with lock, self.assertRaisesRegex(mesh.MeshError, "nenhum nó aceitou"):
             self.place(share=False)
 
 

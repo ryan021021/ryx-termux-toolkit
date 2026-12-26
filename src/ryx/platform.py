@@ -22,6 +22,8 @@ class PlatformInfo:
     prefix: str | None
     android_release: str | None
     shell: str | None
+    android_sdk: int | None = None
+    termux_version: str | None = None
 
     def as_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -66,6 +68,7 @@ def detect(
     prefix = env.get("PREFIX")
     is_termux = bool(env.get("TERMUX_VERSION")) or "com.termux" in (prefix or "")
     release = runner(["getprop", "ro.build.version.release"]) if is_termux else None
+    sdk = runner(["getprop", "ro.build.version.sdk"]) if is_termux else None
     shell = env.get("SHELL")
     return PlatformInfo(
         system=system or _stdlib.system(),
@@ -75,4 +78,6 @@ def detect(
         prefix=prefix,
         android_release=release or None,
         shell=os.path.basename(shell) if shell else None,
+        android_sdk=int(sdk) if sdk and sdk.isdecimal() else None,
+        termux_version=(env.get("TERMUX_VERSION") or None) if is_termux else None,
     )

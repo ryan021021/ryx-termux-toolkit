@@ -194,9 +194,17 @@ def collect(
 
 
 def read_mem_available_mb(meminfo: Path) -> int | None:
+    return _meminfo_mb(meminfo, "MemAvailable:")
+
+
+def read_mem_total_mb(meminfo: Path) -> int | None:
+    return _meminfo_mb(meminfo, "MemTotal:")
+
+
+def _meminfo_mb(meminfo: Path, field: str) -> int | None:
     try:
         for line in meminfo.read_text(encoding="utf-8").splitlines():
-            if line.startswith("MemAvailable:"):
+            if line.startswith(field):
                 return int(line.split()[1]) // 1024
     except (OSError, ValueError, IndexError):
         return None

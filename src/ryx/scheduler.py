@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from typing import Any
 
 from ryx.capabilities import SUPPORTED, TEMPORARILY_UNAVAILABLE, UNKNOWN
@@ -50,6 +50,10 @@ PROFILES: dict[str, Profile] = {
 }
 
 
+# O Android chama de "pouca RAM" o aparelho de até 2 GB; o kernel mostra um pouco menos que isso.
+LOW_MEMORY_MB = 2048
+
+
 @dataclass(frozen=True)
 class Facts:
     """O que se sabe de um nó agora. `None` é "não medido", nunca zero."""
@@ -62,6 +66,7 @@ class Facts:
     charging: bool | None = None
     temperature_c: float | None = None
     open_tasks: int | None = None
+    mem_total_mb: int | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {field.name: getattr(self, field.name) for field in fields(self)}
@@ -101,7 +106,19 @@ def read_facts(raw: object) -> Facts:
         charging=charging if isinstance(charging, bool) else None,
         temperature_c=temperature(data.get("temperature_c")),
         open_tasks=_count(data.get("open_tasks")),
+        mem_total_mb=_count(data.get("mem_total_mb")),
     )
+
+
+def limits(facts: Facts) -> Profile | None:
+    """Limites do perfil, apertados em aparelho de pouca memória: nada pesado, uma tarefa por vez.
+
+    None se o perfil for desconhecido. Memória total não medida não aperta nem afrouxa.
+    """
+    profile = PROFILES.get(facts.profile or "")
+    if profile is None or facts.mem_total_mb is None or facts.mem_total_mb > LOW_MEMORY_MB:
+        return profile
+    return replace(profile, heavy=False, max_open_tasks=1)
 
 
 @dataclass(frozen=True)
@@ -130,7 +147,7 @@ class Verdict:
 
 def judge(needs: Requirements, facts: Facts, capabilities: Mapping[str, str]) -> Verdict:
     """Elegibilidade: capacidade, perfil, memória, disco, bateria, temperatura e fila."""
-    profile = PROFILES.get(facts.profile or "")
+    profile = limits(facts)
     if profile is None:
         return Verdict((Refusal("perfil", "perfil do nó desconhecido"),), ())
     refused: list[Refusal] = []
@@ -149,7 +166,9 @@ def judge(needs: Requirements, facts: Facts, capabilities: Mapping[str, str]) ->
             later = state == TEMPORARILY_UNAVAILABLE
             refused.append(Refusal("capacidade", f"{name} está {state}", later))
     if not light and not profile.heavy:
-        refused.append(Refusal("perfil", f"perfil {facts.profile} não aceita tarefa pesada"))
+        why = " em aparelho de pouca memória" if PROFILES[facts.profile or ""].heavy else ""
+        detail = f"perfil {facts.profile} não aceita tarefa pesada{why}"
+        refused.append(Refusal("perfil", detail))
 
     wanted = needs.min_memory_mb + profile.reserve_memory_mb
     if facts.mem_available_mb is None:

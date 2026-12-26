@@ -1,9 +1,13 @@
-"""Rotinas embutidas e fechadas: o ryx não executa comando arbitrário vindo de config."""
+"""Rotinas embutidas e fechadas: o ryx não executa comando arbitrário vindo de config.
+
+Também cuida do início opcional no boot do Android (`ryx automation boot`).
+"""
 
 from __future__ import annotations
 
 import argparse
 import math
+import os
 import signal
 import threading
 import time
@@ -12,11 +16,13 @@ from contextlib import contextmanager
 from dataclasses import dataclass, fields
 from typing import Any
 
-from ryx import capabilities
+from ryx import boot, capabilities
 from ryx.backup import BackupError, create_backup, prune_backups
 from ryx.modules import UserError, add_apply_flags, report
 from ryx.modules.diagnostics import run_checks as doctor_checks
-from ryx.permissions import Risk, decide
+from ryx.modules.shell import write_atomic
+from ryx.permissions import Risk, decide, inside
+from ryx.platform import run_status
 from ryx.registry import Context, ModuleSpec
 from ryx.state import StateError, load_state, update_state
 
@@ -308,6 +314,56 @@ def _crontab(ctx: Context) -> int:
     return 0
 
 
+def _boot(ctx: Context, args: argparse.Namespace, status: capabilities.Status = run_status) -> int:
+    path, found = boot.boot_file(ctx.paths.home), boot.inspect(ctx.paths.home)
+    if args.boot_action == "status":
+        ctx.out(f"{path}: {found}")
+        if found == boot.MANAGED:
+            ctx.out("só roda com o app Termux:Boot instalado e aberto uma vez; o ryx não confere")
+            if ctx.config.get("worker", "profile") == "personal":
+                ctx.out("aviso: o perfil agora é personal; tire com: ryx automation boot remove")
+        return 0
+    if found == boot.FOREIGN:
+        raise UserError(f"{path} {found}; não mexo nele. Resolva à mão")
+    if args.boot_action == "remove":
+        if found == boot.MISSING:
+            ctx.out(f"{path}: nada a fazer")
+            return 0
+        decision = decide(Risk.REVERSIBLE, args.apply, args.yes)
+        if not decision.execute:
+            ctx.out(f"[simulação] apagar {path} ({decision.reason})")
+            return 0
+        path.unlink()
+        ctx.out(f"{path}: apagado")
+        return 0
+    prefix = ctx.platform.prefix
+    if not ctx.platform.is_termux or not prefix:
+        raise UserError("início no boot só existe no Termux")
+    if ctx.config.get("worker", "profile") == "personal":
+        raise UserError(
+            "perfil personal não liga nada no boot; se este aparelho é só para tarefas, "
+            'ponha [worker] profile = "worker" na config'
+        )
+    if not inside(ctx.paths.home, path):
+        raise UserError(f"{path} aponta para fora do HOME; não gravo ali")
+    text = boot.render(prefix, os.environ)
+    decision = decide(Risk.SENSITIVE, args.apply, args.yes)
+    if not decision.execute:
+        ctx.out(f"[simulação] gravar {path} ({decision.reason}):")
+        for line in text.splitlines():
+            ctx.out(f"  {line}")
+        return 0
+    # No boot não há PYTHONPATH: sem o pacote instalado, o script falharia calado.
+    result = status(["env", "-u", "PYTHONPATH", *boot.command(prefix), "--version"])
+    if result is None or result[0] != 0:
+        raise UserError("o ryx não está instalado no Python do Termux; rode sh install.sh antes")
+    write_atomic(path, text)
+    os.chmod(path, 0o700)
+    ctx.out(f"{path}: gravado; roda uma vez depois de ligar o aparelho")
+    ctx.out("falta instalar o app Termux:Boot e abrir uma vez; o ryx não confere isso")
+    return 0
+
+
 def add_parser(subparsers: argparse._SubParsersAction) -> None:
     parser = subparsers.add_parser("automation", help=SPEC.summary)
     actions = parser.add_subparsers(dest="action", required=True)
@@ -316,6 +372,11 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     run_parser = actions.add_parser("run")
     run_parser.add_argument("name")
     add_apply_flags(run_parser)
+    boot_parser = actions.add_parser("boot", help="roda a fila uma vez quando o Android liga")
+    boot_actions = boot_parser.add_subparsers(dest="boot_action", required=True)
+    boot_actions.add_parser("status")
+    for name in ("install", "remove"):
+        add_apply_flags(boot_actions.add_parser(name))
 
 
 def run(args: argparse.Namespace, ctx: Context) -> int:
@@ -323,4 +384,6 @@ def run(args: argparse.Namespace, ctx: Context) -> int:
         return _list(ctx)
     if args.action == "crontab":
         return _crontab(ctx)
+    if args.action == "boot":
+        return _boot(ctx, args)
     return _run(ctx, args)

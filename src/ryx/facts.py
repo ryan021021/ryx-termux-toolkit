@@ -6,7 +6,14 @@ import json
 import shutil
 from pathlib import Path
 
-from ryx.capabilities import BATTERY_COMMAND, READABLE, Status, Which, read_mem_available_mb
+from ryx.capabilities import (
+    BATTERY_COMMAND,
+    READABLE,
+    Status,
+    Which,
+    read_mem_available_mb,
+    read_mem_total_mb,
+)
 from ryx.platform import run_status
 from ryx.scheduler import Facts, percent, temperature
 
@@ -82,4 +89,5 @@ def measure_facts(
         charging=charging,
         temperature_c=heat,
         open_tasks=open_tasks,
+        mem_total_mb=read_mem_total_mb(meminfo),
     )

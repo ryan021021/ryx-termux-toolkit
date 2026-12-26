@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from argparse import Namespace
+from dataclasses import replace
 from datetime import UTC
 from pathlib import Path
 from types import SimpleNamespace
@@ -47,6 +48,10 @@ class RunChecksTest(unittest.TestCase):
         self.assertEqual(worst(list(checks.values())), OK)
         self.assertIn("Termux", checks["ambiente"].detail)
 
+    def test_diagnostico_do_android_entra_no_doctor(self):
+        self.ctx = replace(self.ctx, platform=replace(self.ctx.platform, android_sdk=36))
+        self.assertIn("sinal 9", self.checks()["processos"].detail)
+
     def test_python_antigo_e_falha(self):
         self.assertEqual(self.checks(version_info=(3, 10))["python"].status, FAIL)
         self.assertEqual(self.checks(version_info=(3, 11))["python"].status, OK)
@@ -83,6 +88,44 @@ class RunChecksTest(unittest.TestCase):
         self.assertEqual(self.checks()["config"].status, FAIL)
         write(self.ctx.paths.state_file, "{quebrado")
         self.assertEqual(self.checks()["estado"].status, FAIL)
+
+
+class AndroidChecksTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+
+    def checks(self, sdk=34, total_kb=4_000_000, termux=True, **moved):
+        ctx, _ = make_ctx(self.root, termux=termux)
+        ctx = replace(ctx, platform=replace(ctx.platform, android_sdk=sdk))
+        ctx = replace(ctx, paths=replace(ctx.paths, **moved))
+        meminfo = write(self.root / "meminfo", f"MemTotal: {total_kb} kB\n")
+        return by_name(diagnostics.android_checks(ctx, meminfo))
+
+    def test_fora_do_termux_nao_diz_nada(self):
+        self.assertEqual(self.checks(termux=False), {})
+
+    def test_android_12_avisa_do_sinal_9_sem_alarmar(self):
+        self.assertEqual(self.checks(sdk=30), {})
+        found = self.checks(sdk=31)["processos"]
+        self.assertEqual(found.status, OK)
+        self.assertIn("sinal 9", found.detail)
+
+    def test_versao_nao_medida_e_dita(self):
+        found = self.checks(sdk=None)["processos"]
+        self.assertEqual(found.status, WARN)
+        self.assertIn("não medida", found.detail)
+
+    def test_pouca_memoria(self):
+        self.assertNotIn("memória total", self.checks(total_kb=2049 * 1024))
+        self.assertIn("2048 MB", self.checks(total_kb=2048 * 1024)["memória total"].detail)
+
+    def test_pastas_no_armazenamento_compartilhado(self):
+        shared = Path("/storage/emulated/0/ryx")
+        self.assertEqual(self.checks(state_dir=shared)["armazenamento"].status, FAIL)
+        self.assertEqual(self.checks(backup_dir=shared)["armazenamento"].status, WARN)
+        self.assertNotIn("armazenamento", self.checks())
 
 
 class MemInfoTest(unittest.TestCase):

@@ -58,6 +58,9 @@ Só leitura. Fora do Termux só avisa.
 | `ryx automation run backup-config [--apply]` | reversível | backup de config e estado |
 | `ryx automation run prune-backups [--apply --yes]` | sensível | apaga backups além de `backup.keep` |
 | `ryx automation crontab` | leitura | imprime linhas de cron **sugeridas** (não instala) |
+| `ryx automation boot status` | leitura | diz se o script de boot do ryx existe e se mudou |
+| `ryx automation boot install [--apply --yes]` | sensível | grava `~/.termux/boot/ryx-tasks`, que roda a fila uma vez quando o Android liga |
+| `ryx automation boot remove [--apply]` | reversível | apaga esse script |
 
 Cada rotina tem um orçamento (v2.1 §23), mostrado no `list`. Antes de rodar, `run` recusa e explica:
 rotina desligada (`enabled`), em pausa (`cooldown_seconds`, contado da última execução gravada, com
@@ -66,6 +69,10 @@ sem `allow_cellular_data`. Na execução, tenta até `max_attempts` vezes e cort
 `max_runtime_seconds` (onde não há SIGALRM, como no Windows, avisa que o limite não vale). Rotinas
 que gravam guardam o último resultado em `state.json`, na chave `automation`; rotinas de leitura não
 guardam histórico, então não entram em pausa.
+
+O `boot` só existe no Termux e precisa do app Termux:Boot (da mesma origem do Termux), instalado e aberto uma vez; o ryx
+não confere isso. No perfil `personal` a instalação é recusada. O script roda `ryx tasks run --apply` e termina: não segura
+o aparelho acordado. Script que não é do ryx, ou que mudou depois, nunca é trocado nem apagado. Detalhes na ADR-0010.
 
 ## `tasks`
 
@@ -85,8 +92,9 @@ Limites: caminho com `..`, absoluto, com barra invertida ou `:` é recusado no e
 depois não escapa da pasta de config). Arquivo maior que 16 MiB é recusado. Uma tarefa `RUNNING` cujo lease
 (60 s para `checksum`, 30 s para `validate-config`) venceu volta à fila com nova tentativa, até 2 tentativas no total; depois vira `FAILED`.
 Resultado que chega depois do lease ou depois de uma recuperação é descartado.
-Se `tasks.lock` ficar para trás (processo morto no meio de uma alteração), a fila recusa escrever até você apagá-lo
-com a certeza de que nenhum `ryx` está rodando.
+Fechar o Termux ou mandar SIGTERM devolve a tarefa à fila na hora (a tentativa conta). Se o Android matar o processo com o
+sinal 9, a tarefa volta quando o lease vencer. `tasks.lock` fica sempre no lugar e não trava nada sozinho; só no Windows
+pode ser preciso apagá-lo depois de um processo morto.
 
 ## `node`
 
@@ -150,17 +158,22 @@ de 50% ou na tomada), `worker` ou `dedicated`. Os limites estão na ADR-0008 e a
 variável de chave existe no ambiente (`sim`/`não`). **Nunca imprime o valor da chave.**
 
 `ryx ai status` — estado de cada adaptador (ADR-0009), medido na hora: `HEALTHY`, `DEGRADED` (modelo carregando),
-`UNAVAILABLE`, `AUTHENTICATION_REQUIRED`, `CONFIGURATION_REQUIRED` ou `FAILED`.
+`AUTHENTICATED` (conta conectada, uso não provado), `DISABLED`, `UNAVAILABLE`, `AUTHENTICATION_REQUIRED`,
+`CONFIGURATION_REQUIRED` ou `FAILED`. Não gasta nada.
 
-`ryx ai ask "pergunta" [--adapter llama] [--max-tokens N] [--yes]` — pergunta ao modelo do `llama-server` que você
-ligou neste aparelho. `--yes` é exigido em celular de perfil pessoal, ou quando não dá para saber se é móvel.
+`ryx ai ask "pergunta" [--adapter llama|claude] [--max-tokens N] [--yes] [--share]` — pergunta ao modelo do
+`llama-server` que você ligou neste aparelho, ou ao Claude Code. `--yes` é exigido em celular de perfil pessoal, ou quando não dá para saber se é móvel.
 
-`ryx ai propose "pedido" [--adapter rules|llama] [--yes]` — sugere uma tarefa e mostra o comando; **não executa nada**.
+`ryx ai propose "pedido" [--adapter rules|llama|claude] [--yes] [--share]` — sugere uma tarefa e mostra o comando; **não executa nada**.
 O `rules`, que é o padrão, entende só `TIPO ARQUIVO`, por exemplo `"checksum config.toml"`.
 
 Para usar o modelo local, instale o llama.cpp, ligue com `llama-server -m MODELO.gguf --host 127.0.0.1 --port 8080` e
 ponha na config `[ai]` `adapter = "llama"` e `llama_url = "http://127.0.0.1:8080"`. Se o servidor usar `--api-key`,
-exporte a chave em `RYX_LLAMA_API_KEY`. O ryx não baixa modelo e não fala com nada fora do aparelho.
+exporte a chave em `RYX_LLAMA_API_KEY`. O ryx não baixa modelo.
+
+O adaptador `claude` **manda o pedido para fora do aparelho e gasta a sua conta**. Vem desligado. Para ligar, instale e
+conecte o Claude Code e ponha na config `[ai]` `claude_max_usd = 0.05`, que é o teto por pergunta pela estimativa do
+Claude Code. Cada pedido ainda exige `--share`. Ele responde só texto: não lê arquivos nem roda comandos.
 
 ## Configuração
 

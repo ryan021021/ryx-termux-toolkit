@@ -61,7 +61,7 @@ sh scripts/verify-install.sh
 
 ```sh
 sh uninstall.sh --dry-run
-sh uninstall.sh                    # remove o bloco do shell e o pacote; mantém config, estado e backups
+sh uninstall.sh                    # remove o bloco do shell, o script de boot e o pacote; mantém config, estado e backups
 sh uninstall.sh --purge --yes      # também apaga o que o install.sh copiou (backups/ fica)
 ```
 

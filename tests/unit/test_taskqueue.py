@@ -3,11 +3,13 @@ import json
 import os
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
 from ryx import taskqueue
+from ryx.locks import exclusive
 from ryx.state import StateError
 from ryx.taskqueue import (
     CANCELLED,
@@ -155,14 +157,44 @@ class QueueTest(unittest.TestCase):
     def test_lock_ocupado_recusa_alteracao_sem_corromper(self):
         self.queue().submit("checksum", {"path": "config.toml"})
         antes = self.queue_file.read_text(encoding="utf-8")
-        (self.queue_file.parent / "tasks.lock").write_text("123", encoding="ascii")
-        with self.assertRaisesRegex(TaskError, "outra operação"):
+        lock = exclusive(self.queue_file.parent / "tasks.lock")
+        with lock, self.assertRaisesRegex(TaskError, "outra operação"):
             self.queue().submit("checksum", {"path": "config.toml"})
         self.assertEqual(self.queue_file.read_text(encoding="utf-8"), antes)
 
     def test_lock_e_liberado_ao_terminar(self):
         self.queue().submit("checksum", {"path": "config.toml"})
-        self.assertFalse((self.queue_file.parent / "tasks.lock").exists())
+        with exclusive(self.queue_file.parent / "tasks.lock"):
+            pass
+
+    def test_arquivo_de_trava_que_sobrou_nao_para_a_fila(self):
+        """Era o defeito: morto pelo sinal 9, o ryx deixava a trava e a fila nunca mais andava."""
+        write(self.queue_file.parent / "tasks.lock", "123")
+        self.assertEqual(self.queue().submit("checksum", {"path": "config.toml"})["state"], QUEUED)
+
+    def interrupted(self, attempts=2):
+        def stop(_root, _args):
+            raise KeyboardInterrupt
+
+        real = taskqueue.KINDS["checksum"]
+        kind = replace(real, execute=stop, max_attempts=attempts)
+        task = self.queue().submit("checksum", {"path": "config.toml"})
+        with mock.patch.dict(taskqueue.KINDS, {"checksum": kind}):
+            with self.assertRaises(KeyboardInterrupt):
+                self.queue().run_pending()
+        return self.queue().get(task["id"])
+
+    def test_interrupcao_devolve_a_tarefa_na_hora(self):
+        task = self.interrupted()
+        self.assertEqual((task["state"], task["owner"], task["attempts"]), (QUEUED, None, 1))
+        self.assertIn("interrompida", task["error"])
+        (done,) = self.queue().run_pending()
+        self.assertEqual(done["state"], SUCCEEDED)
+
+    def test_interrupcao_sem_conseguir_gravar_continua_interrompendo(self):
+        busy = mock.patch.object(taskqueue.TaskQueue, "_finish", side_effect=TaskError("ocupada"))
+        with busy:
+            self.assertEqual(self.interrupted()["state"], RUNNING)  # o lease recupera depois
 
     # ---- máquina de estados --------------------------------------------------------------------
 

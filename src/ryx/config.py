@@ -25,10 +25,11 @@ BUILTIN_DEFAULTS: dict[str, dict[str, Any]] = {
         "adapter": "rules",
         "llama_url": "",
         "timeout_seconds": 120,
+        "claude_max_usd": 0.0,
     },
     "worker": {"profile": "personal"},
 }
-AI_ADAPTERS = ("rules", "llama")
+AI_ADAPTERS = ("rules", "llama", "claude")
 LOCAL_URL_RE = re.compile(r"^http://(127\.0\.0\.1|\[::1\]):([1-9][0-9]{0,4})/?")
 LOG_LEVELS = ("debug", "info", "warning", "error")
 LOG_LEVELS_TEXT = ", ".join(LOG_LEVELS)
@@ -56,6 +57,10 @@ def _check_value(section: str, key: str, value: Any, example: Any) -> str | None
     where = f"{section}.{key}"
     if isinstance(example, int) and (isinstance(value, bool) or not isinstance(value, int)):
         return f"{where}: precisa ser inteiro"
+    if isinstance(example, float) and (
+        isinstance(value, bool) or not isinstance(value, (int, float))
+    ):
+        return f"{where}: precisa ser número"
     if isinstance(example, str) and not isinstance(value, str):
         return f"{where}: precisa ser texto"
     if isinstance(example, list) and (
@@ -74,6 +79,8 @@ def _check_value(section: str, key: str, value: Any, example: Any) -> str | None
         return f"{where}: só o próprio aparelho, no formato http://127.0.0.1:PORTA"
     if where == "ai.timeout_seconds" and not 1 <= value <= 600:
         return f"{where}: use de 1 a 600"
+    if where == "ai.claude_max_usd" and not 0 <= value <= 5:
+        return f"{where}: use de 0 (desligado) a 5"
     if where == "worker.profile" and value not in PROFILES:
         return f"{where}: use um de {', '.join(sorted(PROFILES))}"
     return None

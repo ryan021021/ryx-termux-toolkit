@@ -91,14 +91,33 @@ entre dois aparelhos (MESH1, BLOCKED).
 Fora da F3 por enquanto: custo de transferência, prazo por tarefa, tipo de rede, reuso de modelo, orçamento e
 confiabilidade recente. Nenhum tipo de tarefa pesado existe; a recusa é provada com um tipo de teste.
 
-## Atualização em 25/12/2026 (F4, parcial)
+## Atualização em 25/12/2026 (F4 no Linux)
 
-A F4 **não está concluída**: falta a integração com um agente externo. Decisões na ADR-0009, ainda PROPOSTA.
+A saída da F4 está cumprida no Linux: os três adaptadores passam no mesmo teste de contrato e dizem quando não estão
+disponíveis. Em Termux nada disso foi testado. Decisões na ADR-0009, ainda PROPOSTA.
 
 | Item da F4 | Estado | Evidência |
 |---|---|---|
 | Executor determinístico | feito (`rules`) | `test_providers.py::ContratoTest` |
 | Inferência local | feito no Linux (`llama`); modelo real e Termux NOT VERIFIED | `LlamaTest`; `tests/integration/test_llama_server.py`, opcional e NOT RUN no CI |
-| Uma integração de agente verificada | BLOCKED: o teste real gasta a assinatura ou os créditos do mantenedor e pede autorização | — |
+| Uma integração de agente verificada | feito (`claude`): 3 perguntas reais em 25/12/2026, autorizadas pelo mantenedor; no CI, com um `claude` falso | `ClaudeTest`; resultado na ADR-0009 |
 | Indisponível reportado como indisponível | feito | `LlamaTest::test_estado`; `test_servidor_desligado_ou_que_nao_fala_http` |
-| §19: credencial ausente, limite de uso, vazamento para fora, troca automática | feito para os dois adaptadores | `test_falhas_viram_codigo_estavel`; `test_endereco_de_fora_nunca_abre_conexao`; `test_falha_nao_troca_de_adaptador` |
+| §19: credencial ausente, limite de uso, vazamento para fora, troca automática | feito | `test_falhas_viram_codigo_estavel`; `test_endereco_de_fora_nunca_abre_conexao`; `test_falha_nao_troca_de_adaptador` |
+
+## Atualização em 26/12/2026 (F5 no Linux)
+
+**Exceção à ordem das fases:** o mantenedor autorizou em 26/12/2026 abrir a F5 no Linux, sem contar nada como testado em
+aparelho. A F5 segue **não concluída**: a saída exige aparelho real. Decisões na ADR-0010, PROPOSTA.
+
+| Item da F5 | Estado | Evidência |
+|---|---|---|
+| Detecção | feito no Linux: Android, API e versão do Termux | `test_platform.py` |
+| Perfis de pouca memória | feito no Linux; limite de 2 GB não calibrado | `test_pouca_memoria_aperta_o_perfil` |
+| Boot opcional | script feito; no aparelho, NOT RUN (A15-12) | `test_automation.py::BootTest` |
+| Interrupção segura | feito no Linux com processos reais | `test_interrupt.py` |
+| Armazenamento e bateria | armazenamento no `doctor`; bateria já vinha da F3 | `AndroidChecksTest`; `ExclusaoTest` |
+| Diagnóstico Android | feito no Linux; no aparelho, NOT RUN (A15-11) | `AndroidChecksTest` |
+| Testes de instalar e remover | feito no Linux | `test_script_de_boot_do_ryx_sai_e_o_alterado_fica` |
+| Teste em aparelho real | NOT RUN | `scripts/verificar-a15.sh` |
+
+Fora da F5 por enquanto: horário de silêncio, limite de dados móveis e perfil `inference`.

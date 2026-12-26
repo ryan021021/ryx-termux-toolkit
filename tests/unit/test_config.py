@@ -63,6 +63,12 @@ class ConfigTest(unittest.TestCase):
         errors = validate({"ai": {"adapter": "nuvem", "timeout_seconds": 0}})
         self.assertEqual(len(errors), 2)
 
+    def test_teto_do_claude(self):
+        for value in (0, 0.0, 0.05, 5):
+            self.assertEqual(validate({"ai": {"claude_max_usd": value}}), [], value)
+        for value in (-0.1, 5.1, True, "1", float("nan"), float("inf")):
+            self.assertEqual(len(validate({"ai": {"claude_max_usd": value}})), 1, value)
+
     def test_secao_e_chave_desconhecidas_sao_recusadas(self):
         with self.assertRaisesRegex(ConfigError, r"chave desconhecida: server\.porta"):
             self.load("[server]\nporta = 1\n")
