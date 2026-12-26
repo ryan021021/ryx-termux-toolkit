@@ -1,0 +1,63 @@
+{
+  "sobre": "Lista de tudo o que há em assets/. Conferida por scripts/validate-assets.py.",
+  "assets": [
+    {
+      "id": "banner",
+      "nome": "Faixa do README",
+      "caminho": "banner.svg",
+      "formato": "svg",
+      "variante": "nome e slogan, só texto",
+      "versao": "1",
+      "dimensoes": { "largura": 640, "altura": 160 },
+      "largura_minima": 320,
+      "fundo": "próprio, obsidian; serve em página clara e escura",
+      "origem": "letras geométricas próprias, em contorno vetorial; sem fonte e sem traçado automático",
+      "licenca": "MIT, a do projeto",
+      "validacao": {
+        "estado": "PASS",
+        "como": "validate-assets.py e revisão visual no Chromium em 1280, 640, 328 e 160 px, fundo claro e escuro"
+      }
+    },
+    {
+      "id": "logo-texto",
+      "nome": "Marca quadrada só de texto",
+      "caminho": "logo.svg",
+      "formato": "svg",
+      "variante": "nome em duas linhas, só texto; não é o emblema do Kraken",
+      "versao": "1",
+      "dimensoes": { "largura": 128, "altura": 128 },
+      "largura_minima": 48,
+      "fundo": "próprio, obsidian; serve em página clara e escura",
+      "origem": "letras geométricas próprias, em contorno vetorial; sem fonte e sem traçado automático",
+      "licenca": "MIT, a do projeto",
+      "validacao": {
+        "estado": "PASS",
+        "como": "validate-assets.py e revisão visual no Chromium de 512 a 48 px, fundo claro e escuro; em 24 e 16 px não se lê"
+      }
+    },
+    {
+      "id": "terminal-preview",
+      "nome": "Exemplo de terminal",
+      "caminho": "terminal-preview.svg",
+      "formato": "svg",
+      "variante": "saída real de ryx ai status com a configuração padrão",
+      "versao": "1",
+      "dimensoes": { "largura": 760, "altura": 224 },
+      "largura_minima": 640,
+      "fundo": "próprio, obsidian; serve em página clara e escura",
+      "origem": "texto do próprio comando, na fonte monoespaçada de quem abre",
+      "licenca": "MIT, a do projeto",
+      "validacao": {
+        "estado": "PASS",
+        "como": "validate-assets.py, teste que compara com o comando e revisão visual no Chromium em 800 e 360 px, fundo claro e escuro"
+      }
+    }
+  ],
+  "bloqueados": [
+    { "id": "kraken-master", "nome": "Ilustração mestre do Kraken", "estado": "BLOCKED", "motivo": "a arte aprovada não está no repositório" },
+    { "id": "kraken-emblema", "nome": "Emblema, versão simplificada e monocromática", "estado": "BLOCKED", "motivo": "depende da ilustração mestre" },
+    { "id": "logo-principal", "nome": "Logo principal, criatura com o nome", "estado": "BLOCKED", "motivo": "depende do emblema" },
+    { "id": "icones", "nome": "Favicon, ícone de aplicativo e de terminal, de 16 a 64 px", "estado": "BLOCKED", "motivo": "depende do emblema simplificado; a marca de texto não se lê abaixo de 48 px" },
+    { "id": "imagem-social", "nome": "Imagem de prévia para redes e documentação", "estado": "BLOCKED", "motivo": "depende do logo principal" }
+  ]
+}
