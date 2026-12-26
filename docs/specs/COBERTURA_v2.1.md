@@ -103,3 +103,21 @@ disponíveis. Em Termux nada disso foi testado. Decisões na ADR-0009, ainda PRO
 | Uma integração de agente verificada | feito (`claude`): 3 perguntas reais em 25/12/2026, autorizadas pelo mantenedor; no CI, com um `claude` falso | `ClaudeTest`; resultado na ADR-0009 |
 | Indisponível reportado como indisponível | feito | `LlamaTest::test_estado`; `test_servidor_desligado_ou_que_nao_fala_http` |
 | §19: credencial ausente, limite de uso, vazamento para fora, troca automática | feito | `test_falhas_viram_codigo_estavel`; `test_endereco_de_fora_nunca_abre_conexao`; `test_falha_nao_troca_de_adaptador` |
+
+## Atualização em 26/12/2026 (F5 no Linux)
+
+**Exceção à ordem das fases:** o mantenedor autorizou em 26/12/2026 abrir a F5 no Linux, sem contar nada como testado em
+aparelho. A F5 segue **não concluída**: a saída exige aparelho real. Decisões na ADR-0010, PROPOSTA.
+
+| Item da F5 | Estado | Evidência |
+|---|---|---|
+| Detecção | feito no Linux: Android, API e versão do Termux | `test_platform.py` |
+| Perfis de pouca memória | feito no Linux; limite de 2 GB não calibrado | `test_pouca_memoria_aperta_o_perfil` |
+| Boot opcional | script feito; no aparelho, NOT RUN (A15-12) | `test_automation.py::BootTest` |
+| Interrupção segura | feito no Linux com processos reais | `test_interrupt.py` |
+| Armazenamento e bateria | armazenamento no `doctor`; bateria já vinha da F3 | `AndroidChecksTest`; `ExclusaoTest` |
+| Diagnóstico Android | feito no Linux; no aparelho, NOT RUN (A15-11) | `AndroidChecksTest` |
+| Testes de instalar e remover | feito no Linux | `test_script_de_boot_do_ryx_sai_e_o_alterado_fica` |
+| Teste em aparelho real | NOT RUN | `scripts/verificar-a15.sh` |
+
+Fora da F5 por enquanto: horário de silêncio, limite de dados móveis e perfil `inference`.

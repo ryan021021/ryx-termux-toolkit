@@ -516,6 +516,13 @@ class CliTest(ServerCase):
             self.cli("ask", yes=True)
         self.cli("propose", "checksum config.toml", adapter="rules")  # sem modelo, sem trava
 
+    def test_celular_worker_de_pouca_memoria_tambem_pede_yes(self):
+        self.facts = Facts("worker", True, 1500, 9000, 80, False, 30.0, 0, mem_total_mb=1900)
+        with self.assertRaisesRegex(UserError, "pouca memória"):
+            self.cli("ask")
+        self.facts = Facts("worker", True, 1500, 9000, 80, False, 30.0, 0, mem_total_mb=3800)
+        self.assertEqual(self.cli("ask"), 0)
+
     def test_claude_so_com_teto_e_share(self):
         extra = {"adapter": "claude", "env": self.fake.env, "max_tokens": None}
         with self.assertRaisesRegex(UserError, "--share"):

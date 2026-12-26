@@ -14,6 +14,7 @@ Comece sempre por `ryx doctor` (ou `ryx doctor --json`) e `ryx info`.
 | `backup verify` falha | arquivo truncado, adulterado ou sem o `.sha256` ao lado | recrie o backup; não restaure um arquivo que não passa |
 | Disco < 100 MB no `doctor` | pouco espaço | libere espaço; `ryx backup prune --apply --yes` remove backups antigos |
 | `ryx server status` só avisa | não está no Termux | esperado; o módulo só inspeciona o Termux |
+| O Termux some com `[Process completed (signal 9)]` | o Android 12+ encerra processos quando há muitos (32 somando todos os apps) ou uso alto de CPU | abra de novo e rode `ryx tasks run --apply`: a tarefa cortada volta à fila quando o prazo dela vence |
 | Saída 1 num script | alguma checagem do `doctor` é FALHA | leia a linha `[FALHA]`; use `--json` para tratar |
 
 ## Isolar para testar

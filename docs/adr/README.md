@@ -14,3 +14,4 @@ Mudar uma decisão aceita exige ADR nova que aponte a antiga.
 | [0007](0007-catalogo-de-apps.md) | Catálogo de apps: manifesto por app, recusa por padrão | PROPOSTA |
 | [0008](0008-agendador.md) | Agendador: elimina antes de escolher | ACEITA para o Linux |
 | [0009](0009-adaptadores-de-ia.md) | Adaptadores de IA: contrato único, local e sem troca automática | PROPOSTA |
+| [0010](0010-termux-e-interrupcao.md) | Termux: interrupção segura e nada liga sozinho | PROPOSTA |

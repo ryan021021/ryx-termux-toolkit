@@ -95,10 +95,11 @@ def _check_device(ctx: Context, provider: Provider, yes: bool) -> None:
         raise UserError(f"este aparelho não aguenta agora: {why}")
     if provider.external:
         return  # o modelo roda fora; aqui só valem os limites acima
-    if found.mobile is not False and not scheduler.PROFILES[profile].heavy and not yes:
+    limits = scheduler.limits(found)
+    if found.mobile is not False and not (limits and limits.heavy) and not yes:
         raise UserError(
-            "rodar modelo é tarefa pesada e este aparelho é de perfil pessoal (ou não deu para "
-            "saber se é móvel); se quiser mesmo assim, acrescente --yes"
+            "rodar modelo é tarefa pesada, e este aparelho é de perfil pessoal ou de pouca memória "
+            "(ou não deu para saber se é móvel); se quiser mesmo assim, acrescente --yes"
         )
 
 

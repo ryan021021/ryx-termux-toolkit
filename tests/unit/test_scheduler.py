@@ -63,6 +63,26 @@ class ExclusaoTest(unittest.TestCase):
         self.assertFalse(verdict.retry)
         self.assertEqual(codes(HARD, PC), [])
 
+    def test_pouca_memoria_aperta_o_perfil(self):
+        small = replace(PHONE, profile="worker", mem_total_mb=scheduler.LOW_MEMORY_MB)
+        verdict = scheduler.judge(HARD, small, {})
+        self.assertIn("pouca memória", verdict.refusals[0].detail)
+        self.assertEqual(codes(EASY, small), [])
+        self.assertEqual(codes(EASY, replace(small, open_tasks=1)), ["fila"])
+        big = replace(small, mem_total_mb=scheduler.LOW_MEMORY_MB + 1)
+        self.assertEqual(codes(HARD, big), [])
+        self.assertEqual(codes(EASY, replace(big, open_tasks=1)), [])
+
+    def test_memoria_total_nao_medida_nao_muda_o_perfil(self):
+        self.assertIs(scheduler.limits(PC), scheduler.PROFILES["worker"])
+        self.assertIsNone(scheduler.limits(replace(PC, profile="turbo")))
+
+    def test_memoria_total_atravessa_a_rede(self):
+        sent = replace(PC, mem_total_mb=1900)
+        self.assertEqual(scheduler.read_facts(sent.as_dict()).mem_total_mb, 1900)
+        old = {k: v for k, v in sent.as_dict().items() if k != "mem_total_mb"}
+        self.assertIsNone(scheduler.read_facts(old).mem_total_mb)  # nó de versão anterior
+
     def test_tipo_sem_peso_declarado_e_pesado(self):
         self.assertEqual(codes(Requirements(), PHONE), ["perfil"])
 
@@ -172,6 +192,10 @@ class MedidaTest(unittest.TestCase):
         return facts.measure_facts(
             is_termux, "personal", self.root / "a" / "b", 0, str, lambda _argv: reply, path
         )
+
+    def test_memoria_total_vem_do_kernel(self):
+        found = self.measure(None, meminfo="MemTotal: 1945600 kB\nMemAvailable: 972800 kB\n")
+        self.assertEqual((found.mem_total_mb, found.mem_available_mb), (1900, 950))
 
     def test_perfil_simulado_do_a15(self):
         raw = json.loads((FIXTURES / "profile_a15.json").read_text(encoding="utf-8"))

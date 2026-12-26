@@ -5,6 +5,10 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 ## [Unreleased]
 
 ### Adicionado
+- Termux (ADR-0010, v2.1 fase 5, só no Linux por enquanto): `ryx automation boot` grava, mostra e remove um script opcional
+  do Termux:Boot; aparelho de até 2 GB fica sem tarefa pesada e com uma tarefa por vez; o `doctor` avisa do sinal 9 do
+  Android 12+, de pouca memória e de pasta do ryx no armazenamento compartilhado; o `info` mostra a API do Android e a
+  versão do Termux. O `uninstall.sh` tira o script de boot.
 - Adaptadores de IA (ADR-0009, v2.1 fase 4, no Linux): `ryx ai status`, `ask` e `propose`, com `rules` (sem modelo, o
   padrão), `llama` (o `llama-server` que você liga no próprio aparelho) e `claude` (o Claude Code, que gasta a sua conta:
   desligado por padrão, com teto por pergunta e `--share`). Sem troca automática e sem executar o que o modelo sugere.
@@ -46,6 +50,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 - `docs/COMPATIBILITY.md`: matriz de compatibilidade com PASS, FAIL, BLOCKED, NOT RUN e NOT VERIFIED.
 
 ### Corrigido
+- A fila de tarefas não para mais quando um `ryx` morre com o sinal 9: a trava agora é do kernel. Fechar o Termux ou
+  mandar SIGTERM devolve a tarefa à fila na hora, com saída 129 ou 143.
 - Restauração de backup (T7 e T8 do modelo de ameaças): o arquivo é aberto uma vez só e cada conteúdo é conferido de novo
   ao gravar; pasta do destino trocada por link no meio não é seguida; arquivo que aparece durante a restauração não é
   apagado sem `--overwrite`; falta de espaço é recusada antes de gravar. A leitura tem tetos de memória, e um backup

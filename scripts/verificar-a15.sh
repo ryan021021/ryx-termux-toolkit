@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Roda no aparelho (Termux) as checagens A15-6 e A15-7 de docs/COMPATIBILITY.md.
+# Roda no aparelho (Termux) as checagens A15-6, A15-7 e A15-11 de docs/COMPATIBILITY.md.
 #
 #   sh scripts/verificar-a15.sh antes    # suíte, doctor, automation e enfileira uma tarefa
 #   (feche o Termux de verdade: notificação → Exit; abra de novo)
@@ -68,6 +68,18 @@ print(d.get("node_state", ""), d.get("severity", ""))
     resultado A15-6 PASS
   else
     resultado A15-6 FAIL
+  fi
+
+  say "== A15-11: diagnóstico do Android"
+  "$PYTHON" -P -m ryx info 2>&1 | grep -E 'android|termux' | tee -a "$RELATORIO" || true
+  if grep -q '] *processos: ' "$RELATORIO"; then
+    if grep -q '] *processos: .*não medida' "$RELATORIO"; then
+      resultado A15-11 FAIL
+    else
+      resultado A15-11 PASS
+    fi
+  else
+    say "A15-11: NOT RUN (fora do Termux, ou Android anterior ao 12)"
   fi
 
   say "== A15-7: enfileirar"

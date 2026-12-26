@@ -4,10 +4,12 @@ import threading
 import time
 import unittest
 from argparse import Namespace
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
+from ryx import boot
 from ryx.backup import create_backup, list_backups
 from ryx.modules import OK, Check, UserError, automation
 from ryx.permissions import Risk
@@ -327,6 +329,108 @@ class BudgetRuntimeTest(unittest.TestCase):
         automation.run(args("list"), self.ctx)
         linha = next(line for line in self.lines if line.startswith("teste "))
         self.assertIn("pausa de 60s, só na tomada", linha)
+
+
+class BootTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name).resolve()
+        self.make("worker")
+        self.path = boot.boot_file(self.ctx.paths.home)
+        self.calls = []
+
+    def make(self, profile, termux=True):
+        self.ctx, self.lines = make_ctx(self.root, termux, {"worker": {"profile": profile}})
+
+    def boot(self, action, apply=True, yes=True, code=0):
+        def status(command, *_args, **_kwargs):
+            self.calls.append(command)
+            return None if code is None else (code, "")
+
+        ns = Namespace(action="boot", boot_action=action, apply=apply, yes=yes)
+        return automation._boot(self.ctx, ns, status)
+
+    def test_instala_confere_e_remove(self):
+        self.assertEqual(self.boot("install"), 0)
+        self.assertEqual(boot.inspect(self.ctx.paths.home), boot.MANAGED)
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o700)
+        text = self.path.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("#!/data/data/com.termux/files/usr/bin/sh\n"))
+        self.assertTrue(text.endswith("/bin/python3 -P -m ryx tasks run --apply\n"))
+        self.assertNotIn("wake-lock", text)
+        self.assertEqual(self.boot("install"), 0)  # de novo, por cima do próprio
+        self.assertEqual(self.boot("remove"), 0)
+        self.assertFalse(self.path.exists())
+        self.assertEqual(self.boot("remove"), 0)
+        self.assertIn("nada a fazer", self.lines[-1])
+
+    def test_sem_apply_e_sem_yes_so_mostra(self):
+        for flags in ({"apply": False}, {"yes": False}):
+            self.boot("install", **flags)
+            self.assertFalse(self.path.exists())
+            self.assertIn("tasks run --apply", self.lines[-1])
+        self.boot("install")
+        self.boot("remove", apply=False)
+        self.assertTrue(self.path.exists())
+
+    def test_so_no_termux_e_nunca_no_perfil_pessoal(self):
+        for make, why in ((("personal",), "personal"), (("worker", False), "só existe no Termux")):
+            self.make(*make)
+            with self.assertRaisesRegex(UserError, why):
+                self.boot("install")
+        info = replace(self.ctx.platform, prefix="/usr")  # Linux comum com PREFIX definido
+        self.ctx = replace(self.ctx, platform=info)
+        with self.assertRaisesRegex(UserError, "só existe no Termux"):
+            self.boot("install")
+        self.assertFalse(self.path.exists())
+
+    def test_ryx_que_nao_roda_sem_pythonpath_e_recusado(self):
+        for code in (1, None):
+            with self.assertRaisesRegex(UserError, "não está instalado"):
+                self.boot("install", code=code)
+        self.assertEqual(self.calls[0][:3], ["env", "-u", "PYTHONPATH"])
+        self.assertFalse(self.path.exists())
+
+    def test_arquivo_alheio_ou_alterado_nao_e_tocado(self):
+        self.boot("install")
+        mine = self.path.read_text(encoding="utf-8")
+        for text in ("#!/bin/sh\necho meu\n", mine + "echo extra\n", ""):
+            write(self.path, text)
+            for action in ("install", "remove"):
+                with self.assertRaisesRegex(UserError, "não mexo"):
+                    self.boot(action)
+            self.assertEqual(self.path.read_text(encoding="utf-8"), text)
+
+    def test_link_simbolico_nao_e_seguido(self):
+        target = write(self.ctx.paths.home / "alvo", boot.render("/x", {}))
+        self.path.parent.mkdir(parents=True)
+        self.path.symlink_to(target)
+        with self.assertRaisesRegex(UserError, "não mexo"):
+            self.boot("remove")
+        self.path.unlink()
+        self.path.parent.rmdir()
+        outside = self.root / "fora"
+        outside.mkdir()
+        self.path.parent.symlink_to(outside)
+        with self.assertRaisesRegex(UserError, "fora do HOME"):
+            self.boot("install")
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def test_pastas_escolhidas_vao_no_script_sem_virar_comando(self):
+        text = boot.render("/p", {"RYX_HOME": "/a b;$(id)", "XDG_STATE_HOME": "/s", "OUTRA": "x"})
+        self.assertIn("export RYX_HOME='/a b;$(id)'\n", text)
+        self.assertIn("export XDG_STATE_HOME=/s\n", text)
+        self.assertNotIn("OUTRA", text)
+
+    def test_status_nao_promete_o_que_nao_mede(self):
+        self.boot("status")
+        self.assertIn(boot.MISSING, self.lines[-1])
+        self.boot("install")
+        self.make("personal")
+        self.boot("status")
+        self.assertIn("o ryx não confere", self.lines[1])
+        self.assertIn("aviso", self.lines[2])
 
 
 if __name__ == "__main__":
