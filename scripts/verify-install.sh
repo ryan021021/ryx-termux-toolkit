@@ -34,6 +34,12 @@ else
   ok "manifesto da instalação"
 fi
 
+if "$PYTHON" -P -c 'from ryx.panel import load_assets; load_assets()' >/dev/null 2>&1; then
+  ok "arquivos do painel no pacote"
+else
+  fail "faltam os arquivos do painel no pacote (rode install.sh)"
+fi
+
 if "$PYTHON" -P -m ryx doctor --json >/dev/null 2>&1; then
   ok "doctor sem falhas"
 else

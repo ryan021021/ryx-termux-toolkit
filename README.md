@@ -66,7 +66,8 @@ Referência completa: [docs/COMMANDS.md](docs/COMMANDS.md).
 
 - A CI roda a suíte no Ubuntu e no macOS. Em aparelho real só houve algumas checagens; o que passou e o que falta
   está em [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
-- Sem sistema de plugins, sem painel web e sem agendamento por horário (o `ryx automation crontab` só
+- O painel (`ryx panel`) é local e simples: só em `127.0.0.1`, com o comando aberto, e a única ação é cancelar tarefa na fila.
+- Sem sistema de plugins e sem agendamento por horário (o `ryx automation crontab` só
   *sugere* linhas). O `ryx scheduler` escolhe em que nó rodar, não quando.
 - `packages install` só funciona no Termux e depende do `pkg`.
 - Detalhes por módulo em [docs/MODULES.md](docs/MODULES.md).
