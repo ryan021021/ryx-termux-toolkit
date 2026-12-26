@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Painel do nó · KRAKEN MESH</title>
+<link rel="stylesheet" href="/panel.css">
+<script src="/panel.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#conteudo">Ir para o conteúdo</a>
+<header class="top">
+  <div class="brand">
+    <p class="name">KRAKEN MESH</p>
+    <p class="tagline" lang="en">MANY DEVICES. ONE SWARM. YOUR RULES.</p>
+  </div>
+  <div class="fresh">
+    <p id="medido">Medindo este nó…</p>
+    <button type="button" id="atualizar">Atualizar</button>
+  </div>
+</header>
+<p id="aviso" class="notice" role="status"></p>
+<noscript><p class="notice bad">O painel precisa de JavaScript. Na linha de comando, use ryx doctor e ryx tasks list.</p></noscript>
+<main id="conteudo" tabindex="-1" aria-busy="true">
+  <section id="resumo" aria-labelledby="t-resumo">
+    <h1 id="t-resumo">Medindo este nó…</h1>
+    <div data-body="resumo"></div>
+  </section>
+  <div class="cols">
+    <div class="col">
+      <section aria-labelledby="t-tarefas">
+        <h2 id="t-tarefas">Tarefas neste nó</h2>
+        <div data-body="tarefas"><p class="quiet">Carregando…</p></div>
+      </section>
+      <section aria-labelledby="t-saida">
+        <h2 id="t-saida">Pedidos a outros nós</h2>
+        <div data-body="saida"><p class="quiet">Carregando…</p></div>
+      </section>
+    </div>
+    <div class="col">
+      <section aria-labelledby="t-pares">
+        <h2 id="t-pares">Mesh</h2>
+        <div data-body="pares"><p class="quiet">Carregando…</p></div>
+      </section>
+      <section aria-labelledby="t-ia">
+        <h2 id="t-ia">Adaptadores de IA</h2>
+        <div data-body="ia"><p class="quiet">Carregando…</p></div>
+      </section>
+    </div>
+  </div>
+  <div class="cols even">
+    <div class="col">
+      <section aria-labelledby="t-checagens">
+        <h2 id="t-checagens">Checagens</h2>
+        <div data-body="checagens"><p class="quiet">Carregando…</p></div>
+      </section>
+    </div>
+    <div class="col">
+      <section aria-labelledby="t-capacidades">
+        <h2 id="t-capacidades">Capacidades</h2>
+        <div data-body="capacidades"><p class="quiet">Carregando…</p></div>
+      </section>
+    </div>
+  </div>
+  <section aria-labelledby="t-registro">
+    <h2 id="t-registro">Registro</h2>
+    <div data-body="registro"><p class="quiet">Carregando…</p></div>
+  </section>
+</main>
+<dialog id="confirma" aria-labelledby="t-confirma">
+  <h2 id="t-confirma">Cancelar esta tarefa?</h2>
+  <div id="simulacao"></div>
+  <div class="actions">
+    <button type="button" id="voltar">Voltar</button>
+    <button type="button" id="confirmar" class="danger" disabled>Cancelar a tarefa</button>
+  </div>
+</dialog>
+</body>
+</html>

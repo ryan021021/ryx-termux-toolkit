@@ -22,6 +22,7 @@ MODULE_NAMES = [
     "tasks",
     "node",
     "scheduler",
+    "panel",
 ]
 
 

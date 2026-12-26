@@ -152,6 +152,19 @@ liberaram o tipo com `ryx node grant`. Se ninguém responder, o pedido fica na f
 O perfil em `[worker] profile` diz quanto este aparelho aceita: `personal` (padrão: só tarefa leve, com bateria a partir
 de 50% ou na tomada), `worker` ou `dedicated`. Os limites estão na ADR-0008 e ainda não foram calibrados em aparelho.
 
+## `panel`
+
+`ryx panel [--port N]` abre um painel no navegador deste aparelho (ADR-0012) e fica em primeiro plano até o Ctrl-C.
+Só escuta em `127.0.0.1`, numa porta sorteada ou na de `--port` (1024 a 65535). O comando mostra um endereço com um token
+que vale um acesso; para abrir em outro navegador, rode de novo.
+
+Mostra o mesmo que `doctor`, `scheduler facts`, `tasks list`, `node list`, `node outbox`, a config de `[ai]` e o fim do
+`ryx.log`, se existir. O que não foi medido aparece como "desconhecido". Abrir não chama par pela rede nem modelo de IA:
+para medir a presença use `ryx node check`; para o estado dos adaptadores, `ryx ai status`.
+
+A única ação é cancelar tarefa em `QUEUED`: a tela simula, pede confirmação e faz o mesmo que
+`ryx tasks cancel ID --apply`. Módulo desligado em `modules.toml` some do painel também.
+
 ## `ai`
 
 `ryx ai check` — para cada provedor em `ai.providers` (`claude`, `gemini`, `codex`): instalado?, versão e se a
