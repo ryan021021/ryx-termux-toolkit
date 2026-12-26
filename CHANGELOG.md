@@ -5,6 +5,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 ## [Unreleased]
 
 ### Adicionado
+- Adaptadores de IA (ADR-0009, v2.1 fase 4, parcial): `ryx ai status`, `ask` e `propose`, com `rules` (sem modelo, o
+  padrão) e `llama` (o `llama-server` que você liga no próprio aparelho). Sem adaptador pago, sem troca automática e sem
+  executar o que o modelo sugere. Config nova em `[ai]`: `adapter`, `llama_url` e `timeout_seconds`.
 - Agendador (ADR-0008, v2.1 fase 3, no Linux): `ryx scheduler facts`, `explain` e `run` eliminam os nós que não podem
   (permissão, rede, perfil, memória, disco, bateria, temperatura, fila), ordenam os outros e dizem o motivo. O conteúdo só
   sai do nó com `--share`. Quem recebe a tarefa confere de novo com as próprias medidas. Perfil em `[worker] profile`,
@@ -42,6 +45,10 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 - `docs/COMPATIBILITY.md`: matriz de compatibilidade com PASS, FAIL, BLOCKED, NOT RUN e NOT VERIFIED.
 
 ### Corrigido
+- Restauração de backup (T7 e T8 do modelo de ameaças): o arquivo é aberto uma vez só e cada conteúdo é conferido de novo
+  ao gravar; pasta do destino trocada por link no meio não é seguida; arquivo que aparece durante a restauração não é
+  apagado sem `--overwrite`; falta de espaço é recusada antes de gravar. A leitura tem tetos de memória, e um backup
+  passa a ter no máximo 50 mil arquivos e 16 MiB de manifesto; acima disso, a criação falha com o motivo.
 - Testes do `doctor` alinhados ao contrato do T111 (campos aditivos; estado do nó medido também no texto).
 - `uninstall.sh --purge` apaga só `templates/` e `config/` da pasta de dados; `backups/` fica.
 - `bootstrap.sh` exige `RYX_COMMIT` (ou `RYX_INSECURE=1`); limpa a pasta temporária e sai com 130 em Ctrl-C.

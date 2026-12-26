@@ -20,6 +20,11 @@ services = ["sshd"]
 
 [ai]
 providers = ["claude", "gemini", "codex"]
+# Quem atende `ryx ai ask` e `ryx ai propose`: rules (sem modelo) ou llama (llama-server local).
+adapter = "rules"
+# Só o próprio aparelho: http://127.0.0.1:PORTA. Vazio: adaptador llama não configurado.
+llama_url = ""
+timeout_seconds = 120
 
 # Quanto este aparelho aceita de tarefa vinda de outro nó: personal (só leve, bateria acima de 50%
 # ou na tomada), worker ou dedicated. Ver docs/adr/0008-agendador.md.
