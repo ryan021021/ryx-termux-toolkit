@@ -15,8 +15,10 @@ import json
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Mapping
 from contextlib import suppress
@@ -211,6 +213,8 @@ class LlamaServer:
     def _request(self, method: str, path: str, body: object, timeout: float) -> tuple[int, Any]:
         host, port = parse_local_url(self._url)
         deadline = self._clock() + timeout
+        expired = threading.Event()
+        guard: threading.Timer | None = None
         # http.client não lê HTTP_PROXY nem segue redirecionamento: o pedido fica no aparelho.
         connection = http.client.HTTPConnection(host, port, timeout=timeout)
         headers = {"Content-Type": "application/json", "Connection": "close"}
@@ -221,6 +225,16 @@ class LlamaServer:
         try:
             connection.request(method, path, payload, headers)
             sock = connection.sock
+
+            def cut() -> None:
+                expired.set()
+                with suppress(OSError):
+                    sock.shutdown(socket.SHUT_RDWR)
+
+            # O timeout do socket vale por leitura: cabeçalho que pinga passaria do prazo.
+            guard = threading.Timer(max(0, deadline - self._clock()), cut)
+            guard.daemon = True
+            guard.start()
             response = connection.getresponse()
             raw = b""
             while not response.isclosed():  # fecha sozinha ao ler o último byte
@@ -234,6 +248,8 @@ class LlamaServer:
                 raw += chunk
                 if len(raw) > MAX_REPLY_BYTES:
                     raise ProviderError("bad_response", "resposta grande demais")
+            if expired.is_set():
+                raise TimeoutError
             status = response.status
         except TimeoutError as exc:
             # Fechar a conexão faz o llama-server cancelar a geração.
@@ -242,9 +258,13 @@ class LlamaServer:
             why = "nenhum llama-server nesse endereço"
             raise ProviderError("unavailable", why, True) from exc
         except (OSError, http.client.HTTPException, ValueError) as exc:
+            if expired.is_set():
+                raise ProviderError("timeout", f"sem resposta em {timeout:g} s", True) from exc
             why = f"falha na conversa com o llama-server ({type(exc).__name__})"
             raise ProviderError("unavailable", why, True) from exc
         finally:
+            if guard is not None:
+                guard.cancel()
             if response is not None:  # com "Connection: close" a conexão já largou a resposta
                 response.close()
             connection.close()

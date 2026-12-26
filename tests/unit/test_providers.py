@@ -298,6 +298,20 @@ class LlamaTest(ServerCase):
         self.assertEqual(self.fail_code(lambda: slow.generate("oi", 1)), ("timeout", True))
         self.assertLess(time.monotonic() - started, 3)
 
+    def test_prazo_vale_para_o_cabecalho(self):
+        def drip(handler):
+            handler.wfile.write(b"HTTP/1.1 200 OK\r\nX-Lento: ")
+            for _ in range(60):  # cada byte chega a tempo; o cabeçalho inteiro, não
+                handler.wfile.write(b"a")
+                handler.wfile.flush()
+                time.sleep(0.05)
+
+        self.server.routes["/completion"] = drip
+        started = time.monotonic()
+        slow = LlamaServer(self.server.url, 0.3)
+        self.assertEqual(self.fail_code(lambda: slow.generate("oi", 1)), ("timeout", True))
+        self.assertLess(time.monotonic() - started, 1.5)
+
     def test_prazo_estourado_fecha_a_conexao(self):
         """É o fechamento que faz o llama-server parar de gerar."""
         closed = threading.Event()
