@@ -32,6 +32,11 @@ elif grep -q '^# incompleto' "$DATA/.ryx-manifest"; then
   fail "a última instalação foi interrompida (rode install.sh de novo)"
 else
   ok "manifesto da instalação"
+  # O pip troca o pacote antes da cópia: se ela não chegou a começar, só a versão denuncia.
+  copied=$(sed -n 's/^# origem: \(ryx [^ ,]*\).*/\1/p' "$DATA/.ryx-manifest" | head -n 1)
+  if [ -n "$copied" ] && [ -n "$version" ] && [ "$copied" != "$version" ]; then
+    fail "templates e config são do $copied, mas o pacote é o $version (rode install.sh)"
+  fi
 fi
 
 if "$PYTHON" -P -c 'from ryx.panel import load_assets; load_assets()' >/dev/null 2>&1; then

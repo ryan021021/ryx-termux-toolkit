@@ -59,6 +59,7 @@ class ScriptTestCase(unittest.TestCase):
             [SH, script, *args],
             env={**self.env, **(env or {})},
             cwd=cwd,
+            stdin=subprocess.DEVNULL,  # sem isto, rodar a suíte num terminal pararia na pergunta
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -468,6 +469,16 @@ class BootstrapTest(ScriptTestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("STUB-INSTALL --dry-run", out)
         self.assertIn("commit conferido", out)
+        self.assertNotIn("era temporária", out)
+        self.assertIn("era temporária", self.sh("bootstrap.sh", "--yes", env=env)[1])
+
+    def test_senha_na_url_nao_aparece_na_saida(self):
+        url = "https://eu:segredo@127.0.0.1:1/ryx.git"
+        env = {"RYX_REPO_URL": url, "RYX_COMMIT": "0" * 40}
+        code, out, _ = self.sh("bootstrap.sh", env=env)
+        self.assertNotEqual(code, 0)
+        self.assertIn("127.0.0.1", out)
+        self.assertNotIn("segredo", out)
 
     def test_commit_diferente_aborta_antes_de_instalar(self):
         remote, _ = self.make_remote()

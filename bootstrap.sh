@@ -21,7 +21,8 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/ryx.XXXXXX")
 trap 'rm -rf -- "$WORK"' EXIT
 trap 'exit 130' HUP INT TERM
 
-say "baixando $RYX_REPO_URL ($RYX_REF)"
+# Senha na URL não pode ir parar no log.
+say "baixando $(printf '%s' "$RYX_REPO_URL" | sed 's#//[^/@]*@#//***@#') ($RYX_REF)"
 git clone --quiet --depth 1 --branch "$RYX_REF" -- "$RYX_REPO_URL" "$WORK/ryx"
 
 if [ -n "${RYX_COMMIT:-}" ]; then
@@ -33,3 +34,7 @@ else
 fi
 
 sh "$WORK/ryx/install.sh" "$@"
+case " $* " in
+  *" --dry-run "* | *" --help "* | *" -h "*) ;;
+  *) say "a cópia baixada era temporária e já some: para desfazer, use o uninstall.sh de um clone do mesmo repositório" ;;
+esac
