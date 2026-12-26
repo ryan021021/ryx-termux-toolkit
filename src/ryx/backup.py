@@ -23,6 +23,7 @@ from typing import IO
 from ryx.mesh import mesh_files
 from ryx.paths import Paths
 from ryx.permissions import inside, safe_relative
+from ryx.text import printable
 
 MANIFEST = "manifest.json"
 MANIFEST_VERSION = 1
@@ -34,6 +35,7 @@ MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 MAX_FILES = 50_000
 MAX_RUN_BYTES = 32 * 1024 * 1024  # cabem o manifesto e 50 mil cabeçalhos de 512 bytes seguidos
 MAX_SIDECAR_BYTES = 4096
+MAX_MESSAGE = 8000
 READ_ERRORS = (tarfile.TarError, EOFError, zlib.error, gzip.BadGzipFile)
 # Com dir_fd dá para gravar sem seguir link que apareça no meio do caminho. O Windows não tem.
 FOLLOWS_NO_LINK = (
@@ -51,7 +53,13 @@ PRIVATE_DIR = 0o700
 
 
 class BackupError(RuntimeError):
-    """Backup impossível, corrompido ou inseguro; a mensagem diz o motivo."""
+    """Backup impossível, corrompido ou inseguro; a mensagem diz o motivo.
+
+    O motivo pode citar nome vindo do próprio backup, então sai limpo para o terminal.
+    """
+
+    def __init__(self, message: str) -> None:
+        super().__init__(printable(message, MAX_MESSAGE))
 
 
 @dataclass(frozen=True)
@@ -254,7 +262,7 @@ def create_backup(paths: Paths, sources: list[Path], now: datetime | None = None
             archive.unlink(missing_ok=True)
             archive.with_name(archive.name + ".sha256").unlink(missing_ok=True)
         raise
-    return BackupResult(archive, len(files), skipped)
+    return BackupResult(archive, len(files), [printable(note, MAX_MESSAGE) for note in skipped])
 
 
 def _read_manifest(tar: tarfile.TarFile) -> list[dict]:
@@ -320,7 +328,7 @@ def _verify_open(archive: Path, raw: IO[bytes]) -> tuple[list[str], list[dict]]:
                     problems.append(f"{member}: conteúdo difere do manifesto")
     except (*READ_ERRORS, OSError, ValueError, RecursionError, BackupError) as exc:
         problems.append(f"arquivo ilegível: {exc}")
-    return problems, entries
+    return [printable(problem, MAX_MESSAGE) for problem in problems], entries
 
 
 def verify_backup(archive: Path) -> list[str]:

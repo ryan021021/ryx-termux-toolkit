@@ -297,6 +297,13 @@ class BackupTest(unittest.TestCase):
         problems = verify_backup(self.root / "nao-existe.tar.gz")
         self.assertTrue(any("não existe" in p for p in problems), problems)
 
+    @unittest.skipIf(IS_WINDOWS, "nome com escape só existe em POSIX")
+    def test_nome_de_arquivo_ignorado_nao_mexe_no_terminal(self):
+        (self.home / "dir" / "\x1b[2Jlink").symlink_to(self.a)
+        skipped = create_backup(self.paths, [self.home / "dir"], NOW).skipped
+        self.assertEqual(len(skipped), 1)
+        self.assertTrue(skipped[0].isprintable(), skipped)
+
     @unittest.skipIf(IS_WINDOWS, "permissão POSIX")
     def test_sidecar_0600_e_pasta_de_backups_0700(self):
         archive = create_backup(self.paths, [self.a], NOW).archive

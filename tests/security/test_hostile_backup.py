@@ -142,6 +142,16 @@ class HostileBackupTest(unittest.TestCase):
         with self.assertRaisesRegex(BackupError, "modo inválido"):
             restore_backup(archive, self.dest)
 
+    def test_texto_do_manifesto_nao_mexe_no_terminal(self):
+        evil = "\x1b]0;PWN\x07\n\x1b[2J"
+        archive = forge(self.root, [entry("home/a", member=evil)], {"files/0": b"conteudo"})
+        for problem in verify_backup(archive):
+            self.assertTrue(problem.isprintable(), problem)
+        twice = [entry(f"home/{evil}"), entry(f"home/{evil}")]
+        with self.assertRaisesRegex(BackupError, "destino repetido") as caught:
+            restore_backup(forge(self.root, twice, {"files/0": b"conteudo"}), self.dest)
+        self.assertTrue(str(caught.exception).isprintable())
+
     def test_modo_nao_vira_setuid(self):
         archive = forge(self.root, [entry("home/a", mode=0o4777)], {"files/0": b"conteudo"})
         restore_backup(archive, self.dest)
