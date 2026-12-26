@@ -19,9 +19,8 @@ aparelho, e só há um aparelho. O preparo que cabe no Linux está feito.
 | Segundo aparelho para os passos 5 a 12 do MVP; sem ele, não lançar como runtime distribuído (§26) | mantenedor |
 | CI verde no commit que vai sair, com os três jobs do macOS | push e execução da CI |
 | Ligar o relato privado de vulnerabilidade no GitHub (*Settings* → *Security*): o [SECURITY.md](../SECURITY.md) manda usar, e está desligado | mantenedor |
-| Escolher a versão, fechar a seção do `CHANGELOG.md` e criar a tag | mantenedor |
+| Criar a tag `v0.1.0` e pôr a data na seção do `CHANGELOG.md`, só depois do teste no aparelho | mantenedor |
 | Conferir a marca KRAKEN MESH no INPI, EUIPO e USPTO antes de divulgar ([ADR-0013](adr/0013-marca-kraken-mesh.md)) | mantenedor |
-| Decidir se o pacote será assinado, e com qual chave | mantenedor |
 
 ## Entregas da fase 8
 
@@ -33,7 +32,7 @@ aparelho, e só há um aparelho. O preparo que cabe no Linux está feito.
 | Arquitetura | **PASS** | [ARCHITECTURE.md](ARCHITECTURE.md) descreve os módulos que `ryx modules` lista | — |
 | CONTRIBUTING | **PASS** | venv, `pip install -e ".[dev]"`, testes e lint, na ordem do arquivo | no ensaio, com internet |
 | Licença | **PASS** | `LICENSE` MIT, igual ao `pyproject.toml`; vai no pacote | nenhuma dependência a conferir |
-| CHANGELOG | **BLOCKED** | `generate-release-notes.py 0.1.0` funciona | tudo o que veio depois está em `[Unreleased]`; falta escolher a versão |
+| CHANGELOG | **PASS** | `generate-release-notes.py 0.1.0` traz tudo; versão 0.1.0 e pacote sem assinatura decididos em 26/12/2026 | falta a data, que é a da tag |
 | Checagens reproduzíveis | **PASS** | seção "Portões" abaixo, com os comandos | — |
 | Artefato com integridade | **PASS** | `build-release.py` com Python 3.13 e 3.11: mesmos bytes; `sha256sum -c` e `--check` recusam cópia adulterada | sem assinatura: não prova quem fez |
 | Remoção testada | **PASS** | ensaio: `.bashrc` volta ao original, pacote e pasta de dados saem, config fica igual e o estado continua lá | no Termux, NOT RUN |

@@ -4,12 +4,14 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 
 ## [Unreleased]
 
+## [0.1.0]
+
 ### Adicionado
 - `install.sh` mostra o plano e pergunta antes de mudar qualquer coisa; `--yes` dispensa a pergunta e, sem terminal na
   entrada, ele avisa e segue. **Script que chama o `install.sh` num terminal precisa de `--yes`.** O manifesto guarda a
   versão e o commit de origem, e a atualização diz para onde voltar.
 - `uninstall.sh --purge --dry-run` lista cada arquivo; `verify-install.sh` acusa pacote e recursos de versões diferentes.
-- Marca KRAKEN MESH só de texto (ADR-0013, proposta): faixa e logo novos, `assets/tokens.json`, `assets/manifest.json` e
+- Marca KRAKEN MESH só de texto (ADR-0013): faixa e logo novos, `assets/tokens.json`, `assets/manifest.json` e
   `scripts/validate-assets.py`. A imagem do terminal agora é a saída real de `ryx ai status`; a anterior era inventada.
 - Painel: páginas Políticas e Compatibilidade na aba Sistema, e aviso na aba Mesh de liberação de par que deixou de valer.
   Só leitura.
@@ -68,8 +70,16 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
   de cada tipo de tarefa.
 - `ryx doctor` mostra `nó: <estado> (severidade: …)`; `--json` acrescenta `node_state` e `severity`.
 - `docs/COMPATIBILITY.md`: matriz de compatibilidade com PASS, FAIL, BLOCKED, NOT RUN e NOT VERIFIED.
+- CLI `ryx` com os módulos `shell`, `diagnostics`, `packages`, `server`, `automation` e `ai`.
+- Escritas são simulação (dry-run) por padrão; só `--apply` grava; operação sensível exige também `--yes`.
+- Backup em `.tar.gz` com manifesto e SHA-256, verificação e restauração que recusa caminho fora do destino.
+- Bloco gerenciado no `~/.bashrc`/`~/.zshrc` (instalação idempotente, remoção só do bloco, backup antes de gravar).
+- `install.sh`, `uninstall.sh`, `bootstrap.sh` e scripts de verificação.
+- Testes unitários, de integração, de instalador e de segurança; workflows de CI (testes, lint, segurança).
 
 ### Corrigido
+- Backup feito com o relógio atrasado continua sendo o mais novo na ordem, e o `prune` não o apaga.
+- `modules.toml`: módulo escrito fora de `[modules]` é recusado, em vez de ignorado calado.
 - Backup: nome com barra invertida ou nomes que colidem não geram mais backup impossível de restaurar; o `prune` não conta
   arquivo vazio; a restauração confere choques de arquivo e pasta antes de gravar; o que ficou de fora é avisado, também em
   `automation run backup-config`; o arquivo vai ao disco antes de ganhar o nome.
@@ -135,16 +145,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 - `ryx doctor` e `ryx server`: só `PasswordAuthentication no` conta como desligado; aviso de teclado interativo com PAM.
 - `ryx backup create --path PASTA` não leva a chave privada do nó; ela só entra se pedida pelo nome.
 
-## [0.1.0] - 2026-10-20
-
-### Adicionado
-- CLI `ryx` com os módulos `shell`, `diagnostics`, `packages`, `server`, `automation` e `ai`.
-- Escritas são simulação (dry-run) por padrão; só `--apply` grava; operação sensível exige também `--yes`.
-- Backup em `.tar.gz` com manifesto e SHA-256, verificação e restauração que recusa caminho fora do destino.
-- Bloco gerenciado no `~/.bashrc`/`~/.zshrc` (instalação idempotente, remoção só do bloco, backup antes de gravar).
-- `install.sh`, `uninstall.sh`, `bootstrap.sh` e scripts de verificação.
-- Testes unitários, de integração, de instalador e de segurança; workflows de CI (testes, lint, segurança).
-
 ### Limitações conhecidas
-- Ainda não validado em aparelho real; a CI nunca rodou (o repositório é local).
-- Sem plugins, sem painel web e sem agendador próprio (veja `docs/MODULES.md`).
+- Experimental. Esta versão foi testada no Linux e no macOS; em aparelho Android, ainda não.
+- Mesh testado só com dois nós na mesma máquina. Tarefas remotas só de leitura.
+- Instalar precisa de internet, porque o `pip` baixa o `setuptools`. O pacote não é assinado.

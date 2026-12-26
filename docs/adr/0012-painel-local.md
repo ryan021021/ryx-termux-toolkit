@@ -1,6 +1,6 @@
 # ADR-0012: Painel local, só enquanto o comando está aberto
 
-Estado: PROPOSTA (26/12/2026). Implementado e testado no Linux; em aparelho, NOT RUN.
+Estado: ACEITA para o Linux (26/12/2026). Implementado e testado no Linux; em aparelho, NOT RUN.
 
 ## Contexto
 

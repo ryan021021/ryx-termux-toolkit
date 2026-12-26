@@ -1,6 +1,6 @@
 # ADR-0009: Adaptadores de IA, com contrato único, local e sem troca automática
 
-Estado: PROPOSTA (25/12/2026). Três adaptadores implementados: `rules`, `llama` e `claude`.
+Estado: ACEITA para o Linux (26/12/2026). Três adaptadores implementados: `rules`, `llama` e `claude`.
 
 ## Contexto
 
