@@ -277,9 +277,13 @@ def _member_hash(tar: tarfile.TarFile, member: str) -> str | None:
     if not MEMBER_RE.match(member):
         return None
     try:
-        handle = tar.extractfile(member)
+        info = tar.getmember(member)
     except KeyError:
         return None
+    # O ryx só grava arquivo comum. Um esparso de poucos bytes seria lido como terabytes de zeros.
+    if not info.isreg() or info.issparse():
+        return None
+    handle = tar.extractfile(info)
     return None if handle is None else _sha256(handle)
 
 
@@ -304,9 +308,12 @@ def _verify_open(archive: Path, raw: IO[bytes]) -> tuple[list[str], list[dict]]:
     try:
         with _open_archive(raw) as tar:
             entries = _read_manifest(tar)
+            hashes: dict[str, str | None] = {}  # citar o mesmo membro mil vezes não lê mil vezes
             for entry in entries:
                 member = str(entry.get("member", ""))
-                actual = _member_hash(tar, member)
+                if member not in hashes:
+                    hashes[member] = _member_hash(tar, member)
+                actual = hashes[member]
                 if actual is None:
                     problems.append(f"{member}: ausente ou nome inválido")
                 elif actual != entry.get("sha256"):
@@ -330,7 +337,7 @@ def verify_backup(archive: Path) -> list[str]:
 def _entry_mode(entry: dict) -> int:
     try:
         return int(entry.get("mode", 0o600)) & 0o777
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise BackupError(f"modo inválido no manifesto: {entry.get('mode')!r}") from exc
 
 

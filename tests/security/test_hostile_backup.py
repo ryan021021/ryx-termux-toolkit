@@ -138,6 +138,9 @@ class HostileBackupTest(unittest.TestCase):
         with self.assertRaises(BackupError):
             restore_backup(archive, self.dest)
         self.assertFalse((self.dest / "home" / "a").exists())
+        archive = forge(self.root, [entry("home/a", mode=float("inf"))], {"files/0": b"conteudo"})
+        with self.assertRaisesRegex(BackupError, "modo inválido"):
+            restore_backup(archive, self.dest)
 
     def test_modo_nao_vira_setuid(self):
         archive = forge(self.root, [entry("home/a", mode=0o4777)], {"files/0": b"conteudo"})
@@ -465,6 +468,29 @@ class TamanhoTest(unittest.TestCase):
             self.assertEqual(verify_backup(archive), [])
         with mock.patch.object(backup, "MAX_FILES", 4):
             self.assert_refused(archive, "mais de 4 arquivos")
+
+    def test_membro_esparso_nao_e_lido(self):
+        # Alguns bytes no disco que o tarfile entregaria como 1 TiB de zeros.
+        size = 2**40
+        info = tarfile.TarInfo("files/0")
+        info.pax_headers = {"GNU.sparse.size": str(size), "GNU.sparse.map": f"{size},0"}
+        archive = forge(self.root, [entry("home/a")], {info: b""})
+        real, read = tarfile.ExFileObject.read, []
+
+        def counted(handle, *args):
+            read.append(1)
+            self.assertLess(len(read), 50, "está lendo o conteúdo esparso")
+            return real(handle, *args)
+
+        with mock.patch.object(tarfile.ExFileObject, "read", counted, create=True):
+            self.assert_refused(archive, "files/0: ausente ou nome inválido")
+
+    def test_mesmo_membro_citado_muitas_vezes_e_lido_uma_vez(self):
+        entries = [entry(f"home/{index}") for index in range(50)]
+        archive = forge(self.root, entries, {"files/0": b"conteudo"})
+        with mock.patch.object(backup, "_member_hash", wraps=backup._member_hash) as hashed:
+            self.assertEqual(verify_backup(archive), [])
+        self.assertEqual(hashed.call_count, 1)
 
     def test_sidecar_gigante_le_so_o_comeco(self):
         archive = forge(self.root, [entry("home/a")], {"files/0": b"conteudo"})
