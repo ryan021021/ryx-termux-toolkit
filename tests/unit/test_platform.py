@@ -10,11 +10,18 @@ class DetectTest(unittest.TestCase):
     def test_termux_por_variavel(self):
         calls = []
         info = detect(
-            {"TERMUX_VERSION": "0.118"}, "Linux", "aarch64", lambda c: calls.append(c) or "14"
+            {"TERMUX_VERSION": "0.118"}, "Linux", "aarch64", lambda c: calls.append(c) or "34"
         )
         self.assertTrue(info.is_termux)
-        self.assertEqual(info.android_release, "14")
-        self.assertEqual(calls, [["getprop", "ro.build.version.release"]])
+        self.assertEqual((info.android_release, info.android_sdk), ("34", 34))
+        self.assertEqual(info.termux_version, "0.118")
+        props = ["ro.build.version.release", "ro.build.version.sdk"]
+        self.assertEqual(calls, [["getprop", prop] for prop in props])
+
+    def test_sdk_que_nao_e_numero_fica_sem_medida(self):
+        for text in (None, "", "16-beta", "-1"):
+            info = detect({"TERMUX_VERSION": "0.118"}, "Linux", "aarch64", lambda _c, t=text: t)
+            self.assertIsNone(info.android_sdk)
 
     def test_termux_pelo_prefix(self):
         info = detect({"PREFIX": TERMUX_PREFIX}, "Linux", "aarch64", lambda _c: None)
@@ -38,7 +45,10 @@ class DetectTest(unittest.TestCase):
         keys = set(detect({}, "Linux", "x", lambda _c: None).as_dict())
         self.assertEqual(
             keys,
-            {"system", "machine", "python", "is_termux", "prefix", "android_release", "shell"},
+            {
+                *("system", "machine", "python", "is_termux", "prefix", "shell"),
+                *("android_release", "android_sdk", "termux_version"),
+            },
         )
 
 

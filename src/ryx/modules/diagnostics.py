@@ -12,9 +12,10 @@ from datetime import datetime
 from pathlib import Path
 
 from ryx import __version__, capabilities, mesh
-from ryx.capabilities import read_mem_available_mb
+from ryx.capabilities import read_mem_available_mb, read_mem_total_mb
 from ryx.modules import FAIL, OK, WARN, Check, report, server, worst
 from ryx.registry import Context, ModuleSpec
+from ryx.scheduler import LOW_MEMORY_MB
 from ryx.state import StateError, load_state
 
 # Severidades (§22)
@@ -38,6 +39,8 @@ MIN_PYTHON = capabilities.MIN_PYTHON
 DISK_FAIL_MB = 100
 DISK_WARN_MB = 500
 MEM_WARN_MB = 200
+PHANTOM_KILLER_SDK = 31  # Android 12
+SHARED_STORAGE = ("/sdcard", "/storage/", "/data/media/", "/mnt/")
 COMMANDS = {"git": "pkg install git", "ssh": "pkg install openssh", "curl": "pkg install curl"}
 
 
@@ -66,6 +69,39 @@ def mesh_checks(
     settings = sshd_settings() if sshd_settings else server.read_sshd_settings(prefix)
     found = [Check("mesh", OK, f"{count} par(es) autorizado(s)")]
     return found + server.sshd_config_checks(settings, ctx.paths.home)
+
+
+def android_checks(ctx: Context, meminfo: Path) -> list[Check]:
+    """O que muda no Android e dá para saber sem root. Fora do Termux, não diz nada."""
+    if not ctx.platform.is_termux:
+        return []
+    found = []
+    exposed = [
+        name
+        for name in ("config_dir", "state_dir", "backup_dir")
+        if str(getattr(ctx.paths, name).resolve()).startswith(SHARED_STORAGE)
+    ]
+    if exposed:
+        found.append(
+            Check(
+                "armazenamento",
+                FAIL if exposed != ["backup_dir"] else WARN,
+                f"{', '.join(exposed)} no armazenamento compartilhado: outros apps podem ler",
+                "deixe as pastas do ryx dentro do HOME do Termux",
+            )
+        )
+    sdk = ctx.platform.android_sdk
+    if sdk is None:
+        found.append(Check("processos", WARN, "versão do Android não medida (getprop)"))
+    elif sdk >= PHANTOM_KILLER_SDK:
+        # Não é defeito do aparelho nem algo que o ryx deva desligar: só avisa.
+        detail = "o Android 12+ pode encerrar o Termux (sinal 9); tarefa cortada volta à fila"
+        found.append(Check("processos", OK, detail))
+    total = read_mem_total_mb(meminfo)
+    if total is not None and total <= LOW_MEMORY_MB:
+        detail = f"{total} MB no total: pouca memória, uma tarefa por vez e nada pesado"
+        found.append(Check("memória total", OK, detail))
+    return found
 
 
 def run_checks(
@@ -138,6 +174,7 @@ def run_checks(
         checks.append(Check("estado", OK, "legível"))
     except StateError as exc:
         checks.append(Check("estado", FAIL, str(exc), "mova o state.json e rode de novo"))
+    checks.extend(android_checks(ctx, meminfo))
     checks.extend(mesh_checks(ctx, sshd_settings))
     return checks
 

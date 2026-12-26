@@ -25,6 +25,9 @@ adapter = "rules"
 # Só o próprio aparelho: http://127.0.0.1:PORTA. Vazio: adaptador llama não configurado.
 llama_url = ""
 timeout_seconds = 120
+# Adaptador claude (Claude Code, gasta a sua conta): teto por pergunta em US$, pela estimativa do
+# próprio Claude Code. 0 deixa desligado.
+claude_max_usd = 0.0
 
 # Quanto este aparelho aceita de tarefa vinda de outro nó: personal (só leve, bateria acima de 50%
 # ou na tomada), worker ou dedicated. Ver docs/adr/0008-agendador.md.

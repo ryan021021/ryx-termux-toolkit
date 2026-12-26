@@ -19,6 +19,7 @@ from ryx.backup import (
     verify_backup,
 )
 from ryx.config import Config, ConfigError, load_config, load_modules_flags
+from ryx.interrupt import Interrupted, graceful
 from ryx.logger import get_logger
 from ryx.modules import UserError, add_apply_flags
 from ryx.paths import Paths, find_resource, resolve_paths
@@ -162,7 +163,17 @@ def main(
     env: Mapping[str, str] | None = None,
     out: Callable[[str], None] = print,
 ) -> int:
-    env = os.environ if env is None else env
+    try:
+        with graceful():
+            return _main(argv, os.environ if env is None else env, out)
+    except Interrupted as exc:
+        print("interrompido", file=sys.stderr)
+        return 128 + exc.signum
+    except KeyboardInterrupt:
+        return 130
+
+
+def _main(argv: Sequence[str] | None, env: Mapping[str, str], out: Callable[[str], None]) -> int:
     paths = resolve_paths(env)
     try:
         config, flags, config_error = _load(paths, env)
@@ -179,8 +190,6 @@ def main(
         return EXIT_FAIL
     except SystemExit as exc:  # argparse: --help, --version e erro de uso
         return exc.code if isinstance(exc.code, int) else 2
-    except KeyboardInterrupt:
-        return 130
 
 
 if __name__ == "__main__":

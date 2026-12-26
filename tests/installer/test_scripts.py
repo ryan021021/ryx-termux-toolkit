@@ -14,6 +14,7 @@ import time
 import unittest
 from pathlib import Path
 
+from ryx import boot
 from tests.helpers import FIXTURES, REPO
 
 SH = shutil.which("sh")
@@ -191,6 +192,22 @@ class UninstallTest(ScriptTestCase):
         self.assertEqual(code, 0)
         self.assertFalse(self.data.exists())
         self.assertTrue((self.ryx_home / "config" / "config.toml").is_file())
+
+    def test_script_de_boot_do_ryx_sai_e_o_alterado_fica(self):
+        self.installed()
+        path = boot.boot_file(self.home)
+        path.parent.mkdir(parents=True)
+        text = boot.render("/data/data/com.termux/files/usr", {})
+        path.write_text(text, encoding="utf-8")
+        self.sh("uninstall.sh", "--dry-run", "--no-pip")
+        self.assertTrue(path.exists())
+        self.assertEqual(self.sh("uninstall.sh", "--no-pip")[0], 0)
+        self.assertFalse(path.exists())
+        path.write_text(text + "echo meu\n", encoding="utf-8")
+        code, out, _ = self.sh("uninstall.sh", "--no-pip")
+        self.assertEqual(code, 0)
+        self.assertIn("não tirei o script de boot", out)
+        self.assertTrue(path.exists())
 
     def test_sem_purge_mantem_os_recursos(self):
         self.installed()
@@ -393,6 +410,7 @@ class ScriptsDirTest(ScriptTestCase):
         code, out, _ = self.a15("antes")
         self.assertEqual(code, 0, out)
         self.assertIn("RESULTADO A15-6: PASS", out)
+        self.assertIn("A15-11: NOT RUN", out)
         self.assertTrue((self.ryx_home / "relatorio-antes.txt").is_file())
         code, out, _ = self.a15("depois")
         self.assertEqual(code, 0, out)

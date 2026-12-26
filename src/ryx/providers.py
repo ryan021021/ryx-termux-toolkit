@@ -1,7 +1,8 @@
 """Adaptadores de IA (ADR-0009): um contrato só, cada adaptador diz o que sabe fazer.
 
 Regras deste arquivo:
-- Nada sai do aparelho: o único endereço aceito é o loopback, por IP, e proxy é ignorado.
+- `rules` e `llama` não saem do aparelho: o único endereço aceito é o loopback, por IP, sem proxy.
+- `claude` sai do aparelho e gasta: nasce desligado, tem teto por pergunta e `external` avisa a CLI.
 - Falha é falha. Não existe troca automática para outro adaptador, pago ou não.
 - Texto de modelo é entrada não confiável: passa por `clean` antes da tela e por `parse_action`
   antes de virar proposta. Nada aqui executa o que o modelo escreveu.
@@ -11,6 +12,10 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
+import shutil
+import subprocess
+import tempfile
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -28,6 +33,8 @@ UNAVAILABLE = "UNAVAILABLE"
 DEGRADED = "DEGRADED"
 FAILED = "FAILED"
 HEALTHY = "HEALTHY"
+AUTHENTICATED = "AUTHENTICATED"  # conta conectada; só usar prova o resto
+DISABLED = "DISABLED"
 
 MAX_PROMPT_BYTES = 16 * 1024
 MAX_TOKENS = 1024
@@ -62,11 +69,13 @@ class Reply:
     stop: str  # "end" (terminou), "limit" (bateu no teto) ou "unknown"
     prompt_tokens: int | None = None
     output_tokens: int | None = None
+    cost_usd: float | None = None  # estimativa de quem respondeu, não a fatura
 
 
 class Provider(Protocol):
     name: str
     supports: frozenset[str]
+    external: bool  # o pedido sai do aparelho?
 
     def probe(self) -> Status: ...
 
@@ -145,6 +154,7 @@ class Rules:
 
     name = "rules"
     supports = frozenset({PROPOSE})
+    external = False
 
     def probe(self) -> Status:
         return Status(HEALTHY, "regras fixas, sem modelo e sem rede")
@@ -175,12 +185,12 @@ def _count(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
-_PROPOSE_PROMPT = (
+_PROPOSE_RULES = (
     "Escolha uma tarefa para o pedido e responda só com JSON.\n"
     "checksum: calcula o SHA-256 de um arquivo.\n"
     "validate-config: confere um arquivo de configuração.\n"
-    "Pedido: {request}\nJSON: "
 )
+_PROPOSE_PROMPT = _PROPOSE_RULES + "Pedido: {request}\nJSON: "
 
 
 class LlamaServer:
@@ -188,6 +198,7 @@ class LlamaServer:
 
     name = "llama"
     supports = frozenset({GENERATE, PROPOSE})
+    external = False
 
     def __init__(
         self, url: str, timeout_s: float, key: str = "", clock: Callable[[], float] = time.monotonic
@@ -310,9 +321,133 @@ class LlamaServer:
         return reply
 
 
+# ---------------------------------------------------------------- Claude Code
+
+
+class ClaudeCode:
+    """Claude Code (`claude -p`), com a conta que a pessoa já conectou. Só texto: sem ferramentas.
+
+    `--safe-mode` desliga hooks, plugins, CLAUDE.md e MCP da pessoa; `--tools ""` tira as
+    ferramentas embutidas; a pasta de trabalho é vazia e a sessão não é gravada.
+    """
+
+    name = "claude"
+    supports = frozenset({GENERATE, PROPOSE})
+    external = True
+
+    def __init__(self, max_usd: float, timeout_s: float, env: Mapping[str, str]) -> None:
+        self._max_usd, self._timeout = max_usd, timeout_s
+        self._env = {name: value for name, value in env.items() if name != KEY_VAR}
+
+    def _run(self, args: list[str], text: str, timeout: float) -> tuple[int, Any]:
+        binary = shutil.which("claude", path=self._env.get("PATH", os.defpath))
+        if binary is None:
+            raise ProviderError("unavailable", "Claude Code não instalado")
+        try:
+            with tempfile.TemporaryDirectory(prefix="ryx-ai-") as empty:
+                done = subprocess.run(  # noqa: S603
+                    [binary, *args],
+                    input=text.encode("utf-8"),
+                    capture_output=True,
+                    check=False,
+                    timeout=timeout,
+                    env=self._env,
+                    cwd=empty,
+                )
+        except subprocess.TimeoutExpired as exc:
+            why = f"sem resposta em {timeout:g} s (o que já foi gerado pode ter custado)"
+            raise ProviderError("timeout", why) from exc
+        except OSError as exc:
+            why = f"não consegui rodar o Claude Code ({type(exc).__name__})"
+            raise ProviderError("unavailable", why) from exc
+        try:
+            if len(done.stdout) > MAX_REPLY_BYTES:
+                raise ValueError
+            return done.returncode, json.loads(done.stdout)
+        except (ValueError, RecursionError) as exc:
+            why = f"o Claude Code não respondeu em JSON (saída {done.returncode})"
+            raise ProviderError("bad_response", why) from exc
+
+    def probe(self) -> Status:
+        """Não faz pergunta nenhuma, então não gasta."""
+        if self._max_usd <= 0:
+            return Status(DISABLED, "gasta a sua conta; para ligar, defina ai.claude_max_usd")
+        try:
+            _code, data = self._run(["auth", "status", "--json"], "", PROBE_TIMEOUT_S * 3)
+        except ProviderError as exc:
+            missing = exc.code in ("unavailable", "timeout")
+            return Status(UNAVAILABLE if missing else FAILED, str(exc))
+        if not isinstance(data, dict) or data.get("loggedIn") is not True:
+            return Status(AUTHENTICATION_REQUIRED, "entre na conta com: claude auth login")
+        # Só o método: o resto da resposta pode trazer dados da conta.
+        method = clean(str(data.get("authMethod")))[:40].replace("\n", " ")
+        return Status(AUTHENTICATED, f"conta conectada ({method}); o uso só é provado ao usar")
+
+    def _ask(self, system: str, text: str, extra: list[str]) -> dict[str, Any]:
+        check_prompt(text)
+        if self._max_usd <= 0:
+            raise ProviderError("disabled", "claude está desligado: defina ai.claude_max_usd")
+        args = ["-p", "--output-format", "json", "--safe-mode", "--strict-mcp-config"]
+        args += ["--tools", "", "--no-session-persistence", "--system-prompt", system]
+        args += ["--max-budget-usd", f"{self._max_usd:.4f}", *extra]
+        code, data = self._run(args, text, self._timeout)
+        if not isinstance(data, dict):
+            raise ProviderError("bad_response", "resposta com formato inesperado")
+        # `subtype` fica "success" até em erro de API: quem manda é `is_error`.
+        if code == 0 and data.get("is_error") is False and data.get("subtype") == "success":
+            return data
+        if data.get("subtype") == "error_max_budget_usd":
+            raise ProviderError("budget", "parou no teto de gasto (ai.claude_max_usd)")
+        status = _count(data.get("api_error_status"))
+        if status in (http.client.UNAUTHORIZED, http.client.FORBIDDEN):
+            raise ProviderError("auth", "a conta foi recusada: rode claude auth login")
+        if status == http.client.TOO_MANY_REQUESTS:
+            raise ProviderError("rate_limit", "limite de uso da conta atingido", True)
+        # O texto do erro pode repetir o pedido ou dados da conta, então só o código aparece.
+        why = f"o Claude Code falhou (saída {code}, HTTP {status or 'não informado'})"
+        raise ProviderError("failed", why, status is not None and status >= 500)
+
+    @staticmethod
+    def _reply(data: Mapping[str, Any], text: str) -> Reply:
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        parts = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+        read = [_count(usage.get(part)) for part in parts]
+        known = [value for value in read if value is not None]
+        cost = data.get("total_cost_usd")
+        valid = isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost >= 0
+        stop = {"end_turn": "end", "max_tokens": "limit"}.get(
+            str(data.get("stop_reason")), "unknown"
+        )
+        return Reply(
+            clean(text),
+            stop,
+            sum(known) if known else None,
+            _count(usage.get("output_tokens")),
+            float(cost) if valid else None,
+        )
+
+    def generate(self, prompt: str, max_tokens: int) -> Reply:
+        """`max_tokens` não se aplica: quem limita é o teto de gasto."""
+        system = "Responda ao pedido em texto simples. Você não tem ferramentas nem arquivos."
+        data = self._ask(system, prompt, [])
+        text = data.get("result")
+        if not isinstance(text, str) or not text.strip():
+            raise ProviderError("bad_response", "resposta sem texto")
+        return self._reply(data, text)
+
+    def propose(self, request: str) -> Reply:
+        schema = json.dumps(action_schema())
+        data = self._ask(_PROPOSE_RULES, request, ["--json-schema", schema])
+        if not isinstance(data.get("structured_output"), dict):
+            raise ProviderError("bad_response", "resposta sem a proposta")
+        return self._reply(data, json.dumps(data["structured_output"]))
+
+
 def build(name: str, settings: Mapping[str, Any], env: Mapping[str, str]) -> Provider:
     if name == "rules":
         return Rules()
     if name == "llama":
         return LlamaServer(settings["llama_url"], settings["timeout_seconds"], env.get(KEY_VAR, ""))
+    if name == "claude":
+        return ClaudeCode(settings["claude_max_usd"], settings["timeout_seconds"], env)
     raise ProviderError("invalid", f"adaptador desconhecido: {name!r}")

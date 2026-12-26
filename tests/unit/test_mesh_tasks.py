@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 from ryx import mesh, mesh_tasks, taskqueue
+from ryx.locks import exclusive
 from ryx.modules import UserError, node
 from ryx.scheduler import HEAVY, Facts, Requirements
 from tests.helpers import make_ctx, write
@@ -212,10 +213,9 @@ class RecebeTest(Base):
         self.assertIn("já usada", other["error"])
 
     def test_fila_ocupada_pede_para_repetir(self):
-        lock = write(self.b.state_dir / taskqueue.LOCK_NAME, "1")
-        reply = self.submit_raw()
+        with exclusive(self.b.state_dir / taskqueue.LOCK_NAME):
+            reply = self.submit_raw()
         self.assertEqual((reply["ok"], reply["retry"]), (False, True))
-        lock.unlink()
         self.assertNotIn("retry", self.submit_raw(kind="outro"))
 
     def test_limite_por_par_vale_na_fila_mesmo_sem_o_do_perfil(self):
@@ -390,10 +390,9 @@ class FilaDeSaidaTest(Base):
         self.assertEqual(order, [keys[n] for n in ("high", "normal", "normal2", "low")])
 
     def test_ocupado_fica_pendente_e_recusa_vira_falha(self):
-        lock = write(self.b.state_dir / taskqueue.LOCK_NAME, "1")
         key = self.enqueue()
-        self.assertEqual(self.deliver(key)[0]["state"], "PENDING")
-        lock.unlink()
+        with exclusive(self.b.state_dir / taskqueue.LOCK_NAME):
+            self.assertEqual(self.deliver(key)[0]["state"], "PENDING")
         self.assertEqual(self.deliver(key)[0]["state"], "SUCCEEDED")
         missing, _ = self.deliver(self.enqueue({"path": "nao-existe"}))
         self.assertEqual(missing["state"], "FAILED")
