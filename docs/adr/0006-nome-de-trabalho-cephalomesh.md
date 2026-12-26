@@ -1,6 +1,6 @@
 # ADR-0006 — Nome de trabalho: cephalomesh
 
-Estado: ACEITA (21/10/2026; o mantenedor delegou a escolha). Complementa a ADR-0005, sem substituí-la no código.
+Estado: SUBSTITUÍDA pela [ADR-0013](0013-marca-kraken-mesh.md) (26/12/2026). Era ACEITA (21/10/2026; o mantenedor delegou a escolha). Complementa a ADR-0005, sem substituí-la no código.
 
 ## Contexto
 

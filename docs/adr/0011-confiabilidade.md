@@ -1,6 +1,6 @@
 # ADR-0011: Confiabilidade: na dúvida, o pedido fica pendente e a tarefa pode repetir
 
-Estado: PROPOSTA (26/12/2026). Implementado e testado no Linux, com os dois nós na mesma máquina; em aparelho, NOT RUN.
+Estado: ACEITA para o Linux (26/12/2026). Implementado e testado no Linux, com os dois nós na mesma máquina; em aparelho, NOT RUN.
 
 ## Contexto
 

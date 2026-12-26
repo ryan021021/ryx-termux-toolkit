@@ -1,6 +1,6 @@
 # Guia da marca
 
-Vale para `assets/` e para o painel. Decisão: [ADR-0013](adr/0013-marca-kraken-mesh.md), ainda proposta.
+Vale para `assets/` e para o painel. Decisão: [ADR-0013](adr/0013-marca-kraken-mesh.md). A busca de marca registrada ainda não foi feita.
 
 - **Nome:** `KRAKEN MESH`. **Slogan:** `MANY DEVICES. ONE SWARM. YOUR RULES.` O comando é `ryx`.
 - **Sem substituto do Kraken.** A arte aprovada não está no repositório; até chegar, a marca é só texto.

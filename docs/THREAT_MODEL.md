@@ -87,8 +87,6 @@ serviços do projeto `celular` (só os achados que afetam o ryx entram aqui).
 T7 e T8 foram corrigidos em 25/12/2026, com o que ainda resta escrito na linha de cada um. Sem prazo, propostos em
 26/12/2026 e à espera do mantenedor:
 
-- Relógio atrasado: a ordem dos backups vem da data no nome, então um backup feito com o relógio atrasado parece o mais
-  velho e o `prune` pode apagá-lo.
 - P7: o cookie do painel é visível a outro servidor em `127.0.0.1` aberto no mesmo navegador.
 - Par autorizado pode repetir `capabilities` e gastar bateria: cada pedido mede o aparelho.
 - Par que mente medidas ótimas atrai tarefas enviadas com `--share`. Ele só vê o que o dono aceitou compartilhar, e o

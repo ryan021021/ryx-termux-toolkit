@@ -157,6 +157,11 @@ class ModulesFlagsTest(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, "precisa ser true ou false"):
             load_modules_flags(write(self.root / "y.toml", '[modules]\na = "sim"\n'), ["a"])
 
+    def test_modulo_fora_da_tabela_e_recusado(self):
+        path = write(self.root / "f.toml", "b = false\n[modules]\na = true\n")
+        with self.assertRaisesRegex(ConfigError, r"ponha b dentro de \[modules\]"):
+            load_modules_flags(path, ["a", "b"])
+
     def test_modules_que_nao_e_tabela_e_recusado(self):
         for text in ("modules = 3", 'modules = ["a"]', 'modules = "sim"'):
             with (

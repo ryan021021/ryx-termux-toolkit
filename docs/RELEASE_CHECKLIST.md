@@ -4,7 +4,7 @@
 portões passando" ([v2.1 §18](specs/KRAKEN_MESH_v2.1.md)). O checklist não está completo: nada da versão atual rodou em
 aparelho, e só há um aparelho. O preparo que cabe no Linux está feito.
 
-- Commit conferido: `bd9e616`. Depois dele só mudou documentação. Instalar do pacote, conferir e remover foram refeitos nele;
+- Commit conferido: `d61f6e2`. Depois dele só mudou documentação. Instalar do pacote, conferir e remover: `bd9e616`;
   os ensaios de recuperação à mão são anteriores: `ce15256` e `1d2575a`.
 - Máquina: Linux x86_64, Python 3.13.18, git 2.43.0. Onde diz "ensaio", foi uma pasta temporária com venv e `pip` de verdade.
 - **PASS** só com comando rodado nesse commit. **FAIL**: rodou e achou defeito. **BLOCKED**: falta algo fora do código.
@@ -19,9 +19,8 @@ aparelho, e só há um aparelho. O preparo que cabe no Linux está feito.
 | Segundo aparelho para os passos 5 a 12 do MVP; sem ele, não lançar como runtime distribuído (§26) | mantenedor |
 | CI verde no commit que vai sair, com os três jobs do macOS | push e execução da CI |
 | Ligar o relato privado de vulnerabilidade no GitHub (*Settings* → *Security*): o [SECURITY.md](../SECURITY.md) manda usar, e está desligado | mantenedor |
-| Escolher a versão, fechar a seção do `CHANGELOG.md` e criar a tag | mantenedor |
+| Criar a tag `v0.1.0` e pôr a data na seção do `CHANGELOG.md`, só depois do teste no aparelho | mantenedor |
 | Conferir a marca KRAKEN MESH no INPI, EUIPO e USPTO antes de divulgar ([ADR-0013](adr/0013-marca-kraken-mesh.md)) | mantenedor |
-| Decidir se o pacote será assinado, e com qual chave | mantenedor |
 
 ## Entregas da fase 8
 
@@ -33,7 +32,7 @@ aparelho, e só há um aparelho. O preparo que cabe no Linux está feito.
 | Arquitetura | **PASS** | [ARCHITECTURE.md](ARCHITECTURE.md) descreve os módulos que `ryx modules` lista | — |
 | CONTRIBUTING | **PASS** | venv, `pip install -e ".[dev]"`, testes e lint, na ordem do arquivo | no ensaio, com internet |
 | Licença | **PASS** | `LICENSE` MIT, igual ao `pyproject.toml`; vai no pacote | nenhuma dependência a conferir |
-| CHANGELOG | **BLOCKED** | `generate-release-notes.py 0.1.0` funciona | tudo o que veio depois está em `[Unreleased]`; falta escolher a versão |
+| CHANGELOG | **PASS** | `generate-release-notes.py 0.1.0` traz tudo; versão 0.1.0 e pacote sem assinatura decididos em 26/12/2026 | falta a data, que é a da tag |
 | Checagens reproduzíveis | **PASS** | seção "Portões" abaixo, com os comandos | — |
 | Artefato com integridade | **PASS** | `build-release.py` com Python 3.13 e 3.11: mesmos bytes; `sha256sum -c` e `--check` recusam cópia adulterada | sem assinatura: não prova quem fez |
 | Remoção testada | **PASS** | ensaio: `.bashrc` volta ao original, pacote e pasta de dados saem, config fica igual e o estado continua lá | no Termux, NOT RUN |
@@ -43,17 +42,17 @@ aparelho, e só há um aparelho. O preparo que cabe no Linux está feito.
 
 ```text
 ryx-termux-toolkit-0.1.0.tar.gz
-sha256:                      cc1f1a399c25ff275dc1722ee09277001405ebfe28cf131fd32e248f74ea790b
-tar sem compressão, sha256:  053f4a1e5f94d9f8d46c5fd4f1bc91986a3369fcd1b87ff07fca31c8b995f2ea
+sha256:                      638269ea59a9a1a6257beac96e9e03bd6d7d76dc79e51829386e58614d876de4
+tar sem compressão, sha256:  6e822a652e7090fef59f80be19258659919f1099e2cd6653e48f377d566955ec
 ```
 
-Para repetir: `python scripts/build-release.py --ref bd9e616`. É um ensaio, não um lançamento: o commit não tem tag.
+Para repetir: `python scripts/build-release.py --ref d61f6e2`. É um ensaio, não um lançamento: o commit não tem tag.
 
 ## Portões
 
 | Portão | Comando | Estado | Resultado |
 |---|---|---|---|
-| Testes unitários | `python3 -m unittest discover -s tests/unit -t .` | **PASS** | 678 testes, nenhum pulado; também no Python 3.11 |
+| Testes unitários | `python3 -m unittest discover -s tests/unit -t .` | **PASS** | 680 testes, nenhum pulado; também no Python 3.11 |
 | Segurança | o mesmo com `tests/security` | **PASS** | 78 testes, nenhum pulado; também no Python 3.11 |
 | Integração | o mesmo com `tests/integration` | **PASS** | 65 testes, nenhum pulado, como root e com o `llama-server`; sem os dois, 9 são pulados |
 | `llama-server` real | `tests/integration/test_llama_server.py` | **PASS** | os 4 testes, dentro dos 65 acima, com `RYX_TEST_LLAMA_SERVER` e `RYX_TEST_GGUF` |
@@ -64,7 +63,7 @@ Para repetir: `python scripts/build-release.py --ref bd9e616`. É um ensaio, nã
 | Arquivos da marca | `python scripts/validate-assets.py` | **PASS** | 3 arquivos, nenhum problema |
 | CI neste commit | `tests`, `lint` e `security` | **NOT RUN** | sem resultado quando esta página foi escrita |
 | `pip install --user` fora de venv | job "Instalação isolada" da CI | **NOT RUN** | localmente o `pip` só rodou dentro de venv |
-| macOS neste commit | CI | **NOT RUN** | no `4ae9659` os três passaram; no `2b7197f` dois não acharam máquina e foram cancelados |
+| macOS neste commit | CI | **NOT RUN** | no `b572728` (PR 7) o 3.11 passou, depois de o `44adcbb` falhar por defeito do próprio teste |
 
 ## MVP em 16 passos (§26)
 

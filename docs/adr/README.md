@@ -10,11 +10,11 @@ Mudar uma decisão aceita exige ADR nova que aponte a antiga.
 | [0003](0003-capacidades-com-frescor.md) | Capacidades com estado e frescor | ACEITA |
 | [0004](0004-transporte-do-mesh.md) | Transporte e identidade do mesh pelo OpenSSH | ACEITA (v1 no Linux; revisão independente pendente) |
 | [0005](0005-nome-provisorio.md) | Nome provisório, pacote continua `ryx` | ACEITA |
-| [0006](0006-nome-de-trabalho-cephalomesh.md) | Nome de trabalho: cephalomesh | ACEITA |
+| [0006](0006-nome-de-trabalho-cephalomesh.md) | Nome de trabalho: cephalomesh | SUBSTITUÍDA pela 0013 |
 | [0007](0007-catalogo-de-apps.md) | Catálogo de apps: manifesto por app, recusa por padrão | PROPOSTA |
 | [0008](0008-agendador.md) | Agendador: elimina antes de escolher | ACEITA para o Linux |
-| [0009](0009-adaptadores-de-ia.md) | Adaptadores de IA: contrato único, local e sem troca automática | PROPOSTA |
-| [0010](0010-termux-e-interrupcao.md) | Termux: interrupção segura e nada liga sozinho | PROPOSTA |
-| [0011](0011-confiabilidade.md) | Confiabilidade: na dúvida, pendente; a tarefa pode repetir | PROPOSTA |
-| [0012](0012-painel-local.md) | Painel local, só enquanto o comando está aberto | PROPOSTA |
-| [0013](0013-marca-kraken-mesh.md) | Marca KRAKEN MESH, só em texto por enquanto | PROPOSTA |
+| [0009](0009-adaptadores-de-ia.md) | Adaptadores de IA: contrato único, local e sem troca automática | ACEITA para o Linux |
+| [0010](0010-termux-e-interrupcao.md) | Termux: interrupção segura e nada liga sozinho | ACEITA para o Linux |
+| [0011](0011-confiabilidade.md) | Confiabilidade: na dúvida, pendente; a tarefa pode repetir | ACEITA para o Linux |
+| [0012](0012-painel-local.md) | Painel local, só enquanto o comando está aberto | ACEITA para o Linux |
+| [0013](0013-marca-kraken-mesh.md) | Marca KRAKEN MESH, só em texto por enquanto | ACEITA (busca de marca pendente) |

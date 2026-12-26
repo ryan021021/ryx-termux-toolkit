@@ -1,6 +1,6 @@
 # ADR-0013: Marca KRAKEN MESH, só em texto por enquanto
 
-Estado: PROPOSTA (26/12/2026). Se aceita, substitui o nome da ADR-0006 e a proibição de material de marca da ADR-0005.
+Estado: ACEITA (26/12/2026). Substitui o nome da ADR-0006 e a proibição de material de marca da ADR-0005.
 
 ## Contexto
 

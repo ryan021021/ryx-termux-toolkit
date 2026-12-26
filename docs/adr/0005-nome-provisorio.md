@@ -1,6 +1,6 @@
 # ADR-0005 — Nome provisório, pacote continua `ryx`
 
-Estado: ACEITA (20/10/2026).
+Estado: ACEITA (20/10/2026). A proibição de material de marca foi substituída pela [ADR-0013](0013-marca-kraken-mesh.md).
 
 ## Contexto
 

@@ -254,6 +254,8 @@ def create_backup(paths: Paths, sources: list[Path], now: datetime | None = None
         raise BackupError(f"não daria para restaurar; renomeie um dos arquivos: {exc}") from exc
     _private_dir(paths.backup_dir)
     stamp = (now or datetime.now()).strftime("%Y%m%d-%H%M%S")
+    # Com o relógio atrasado, o backup novo pareceria o mais velho e o prune o apagaria.
+    stamp = max([stamp, *(_archive_key(path)[0] for path in list_backups(paths)[-1:])])
     fd, tmp = tempfile.mkstemp(dir=paths.backup_dir, prefix=".backup-", suffix=".tmp")
     archive: Path | None = None
     try:
