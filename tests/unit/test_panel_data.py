@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from ryx import mesh, mesh_tasks, panel_data
-from ryx.modules import UserError
+from ryx import mesh, mesh_tasks, panel_data, scheduler
+from ryx.modules import UserError, automation, packages
 from ryx.panel_data import Service
+from ryx.permissions import Risk
+from ryx.state import update_state
 from ryx.taskqueue import TaskError, open_queue
 from tests.helpers import make_ctx, write
 
@@ -203,6 +207,258 @@ class SnapshotTest(PanelCase):
             self.now += panel_data.MEASURE_TTL_S + 1
             self.service.snapshot()
             self.assertEqual(measure.call_count, 2)
+
+
+class PolicyTest(PanelCase):
+    def config(self, text):
+        write(self.ctx.paths.user_config, text)
+
+    def policy(self, **facts):
+        base = dict.fromkeys(scheduler.Facts().as_dict())
+        with mock.patch.object(panel_data, "measure_node", lambda _ctx: {**base, **facts}):
+            self.now += panel_data.MEASURE_TTL_S + 1
+            return self.service.snapshot()["policy"]
+
+    def test_limites_do_perfil_que_esta_na_config(self):
+        self.assertEqual(self.policy(mem_total_mb=8000)["profile"], "personal")
+        self.config('[worker]\nprofile = "worker"\n[ai]\nclaude_max_usd = 0.25\n')
+        found = self.policy(mem_total_mb=8000, mobile=True)
+        wanted = scheduler.PROFILES["worker"]
+        self.assertEqual(found["limits"], {name: getattr(wanted, name) for name in found["limits"]})
+        self.assertIn("max_open_tasks", found["limits"])
+        self.assertEqual((found["tightened"], found["mobile"]), (False, True))
+        self.assertEqual((found["ai_max_usd"], found["ai_enabled"]), (0.25, True))
+
+    def test_perfil_trocado_vale_na_hora_mesmo_com_medida_guardada(self):
+        self.service.snapshot()
+        self.config('[worker]\nprofile = "dedicated"\n')
+        self.assertEqual(self.service.snapshot()["policy"]["profile"], "dedicated")
+
+    def test_pouca_memoria_aperta_e_memoria_nao_medida_fica_desconhecida(self):
+        self.config('[worker]\nprofile = "worker"\n')
+        small = self.policy(mem_total_mb=1800)
+        self.assertEqual(
+            (small["tightened"], small["limits"]["heavy"], small["limits"]["max_open_tasks"]),
+            (True, False, 1),
+        )
+        unknown = self.policy()
+        self.assertIsNone(unknown["tightened"])
+        self.assertIsNone(unknown["mobile"])
+        self.assertTrue(unknown["limits"]["heavy"])
+
+    def routines(self, **budget):
+        """O que o painel diz de `backup-config` com esse orçamento."""
+        old = automation.ROUTINES["backup-config"]
+        new = replace(old, budget=replace(old.budget, **budget))
+        with mock.patch.dict(automation.ROUTINES, {old.name: new}):
+            items = self.service.snapshot()["routines"]["items"]
+        self.assertEqual([item["name"] for item in items], list(automation.ROUTINES))
+        return next(item for item in items if item["name"] == old.name)
+
+    def test_rotina_traz_o_orcamento_inteiro(self):
+        given = {
+            "max_attempts": 4,
+            "cooldown_seconds": 90,
+            "max_runtime_seconds": 7,
+            "allow_cellular_data": True,
+        }
+        found = self.routines(**given)
+        self.assertEqual({name: found[name] for name in given}, given)
+        self.assertTrue(found["enabled"])
+        self.assertFalse(found["require_charging"])
+        self.assertIsNone(found["refusal"])
+
+    def test_confirmacao_e_a_que_a_cli_pede(self):
+        self.assertFalse(self.routines(require_confirmation=False)["needs_yes"])
+        self.assertTrue(self.routines(require_confirmation=True)["needs_yes"])
+        for item in self.service.snapshot()["routines"]["items"]:
+            if automation.ROUTINES[item["name"]].risk is Risk.SENSITIVE:
+                self.assertTrue(item["needs_yes"], item["name"])
+
+    def test_rotina_desligada_ou_em_pausa_traz_o_motivo_da_cli(self):
+        off = self.routines(enabled=False)
+        self.assertFalse(off["enabled"])
+        self.assertIn("desligada", off["refusal"])
+        run = {"last_run_at": automation._now()}
+        update_state(
+            self.ctx.paths.state_file,
+            lambda state: state["automation"].update({"backup-config": run}),
+        )
+        self.assertIn("em pausa", self.routines(cooldown_seconds=600)["refusal"])
+        self.assertIsNone(self.routines()["refusal"])
+
+    def test_rotina_com_historico_ilegivel_nao_aparece_como_pronta(self):
+        write(self.ctx.paths.state_file, "{")
+        self.assertIn("ilegível", self.routines(cooldown_seconds=600)["refusal"])
+
+    def test_tomada_e_medida_uma_vez_por_janela(self):
+        reply = (None, "sem medida")
+        with mock.patch.object(
+            automation.capabilities, "read_charging", return_value=reply
+        ) as read:
+            for _ in range(2):
+                self.assertIn("exige carregador", self.routines(require_charging=True)["refusal"])
+            self.assertEqual(read.call_count, 1)
+            self.now += panel_data.MEASURE_TTL_S + 1
+            self.routines(require_charging=True)
+            self.assertEqual(read.call_count, 2)
+
+    def test_abrir_nao_roda_rotina_nem_grava(self):
+        before = tree(self.root)
+        with mock.patch.object(automation, "_execute", side_effect=AssertionError("rodou")):
+            found = self.service.snapshot()
+        self.assertEqual(found["routines"]["status"], "ok")
+        self.assertEqual(tree(self.root), before)
+
+    def test_modulos_ligados_e_desligados(self):
+        write(
+            self.ctx.paths.config_dir / "modules.toml",
+            "[modules]\nautomation = false\nai = false\npackages = false\n",
+        )
+        found = self.service.snapshot()
+        off = [item["name"] for item in found["modules"]["items"] if not item["enabled"]]
+        self.assertEqual(off, ["packages", "automation", "ai"])
+        self.assertEqual(found["routines"]["status"], "off")
+        self.assertFalse(found["policy"]["ai_enabled"])
+        gates = {item["name"]: item for item in found["gates"]["items"]}
+        self.assertEqual(
+            [name for name, item in gates.items() if not item["enabled"]],
+            ["Rodar a fila ao ligar o aparelho", "Instalar pacotes", "Limite de tempo das rotinas"],
+        )
+        self.assertIsNone(gates["Instalar pacotes"]["ok"])
+
+    def test_config_invalida_vira_erro_e_nao_o_padrao(self):
+        for name, modules in (("config.toml", "ok"), ("modules.toml", "error")):
+            with self.subTest(name):
+                path = write(self.ctx.paths.config_dir / name, "[modules]\nnada = 1\n")
+                found = self.service.snapshot()
+                for section in ("policy", "routines", "gates"):
+                    self.assertEqual(found[section]["status"], "error", section)
+                self.assertNotIn("limits", found["policy"])
+                self.assertEqual(found["modules"]["status"], modules)
+                self.assertEqual(found["platform"]["status"], "ok")
+                path.unlink()
+
+
+class CompatibilityTest(PanelCase):
+    def use(self, **changes):
+        self.ctx.platform = replace(self.ctx.platform, **changes)
+
+    def gates(self):
+        items = self.service.snapshot()["gates"]["items"]
+        return {item["name"]: (item["ok"], item["detail"]) for item in items}
+
+    def test_plataforma_e_a_detectada_e_o_que_faltou_e_nulo(self):
+        self.use(machine="", android_release=None)
+        found = self.service.snapshot()["platform"]
+        self.assertEqual((found["system"], found["is_termux"]), ("Linux", False))
+        self.assertEqual(found["python"], self.ctx.platform.python)
+        for name in ("machine", "android_release", "android_sdk", "termux_version"):
+            self.assertIsNone(found[name], name)
+
+    def test_fora_do_termux_o_motivo_e_o_do_comando(self):
+        found = self.gates()
+        self.assertEqual(
+            found["Rodar a fila ao ligar o aparelho"],
+            (False, "início no boot só existe no Termux"),
+        )
+        self.assertEqual(
+            found["Checar o servidor SSH"], (False, "fora do Termux; nada para checar")
+        )
+        self.assertFalse(found["Instalar pacotes"][0])
+
+    def test_no_termux_o_boot_depende_do_perfil_e_nada_e_gravado(self):
+        self.use(is_termux=True, prefix="/data/data/com.termux/files/usr")
+        ok, why = self.gates()["Rodar a fila ao ligar o aparelho"]
+        self.assertFalse(ok)
+        self.assertIn("perfil personal", why)
+        write(self.ctx.paths.user_config, '[worker]\nprofile = "worker"\n')
+        before = tree(self.root)
+        found = self.gates()
+        self.assertEqual(tree(self.root), before)
+        self.assertEqual(
+            found["Rodar a fila ao ligar o aparelho"],
+            (True, "script do Termux:Boot: não instalado"),
+        )
+        self.assertTrue(found["Checar o servidor SSH"][0])
+        self.assertEqual(self.lines, [])
+
+    def test_no_termux_nao_abre_conexao_com_o_sshd(self):
+        self.use(is_termux=True)
+        with mock.patch("ryx.modules.server.run_checks", side_effect=AssertionError("conexão")):
+            self.assertTrue(self.gates()["Checar o servidor SSH"][0])
+
+    def test_instalar_pacotes_segue_a_mesma_condicao_do_comando(self):
+        """O comando só confere depois do --apply, então a condição do painel é presa aqui."""
+        args = mock.Mock(apply=True, yes=False, add=[])
+        done = mock.Mock(returncode=0)
+        for termux in (True, False):
+            for pkg in ("/usr/bin/pkg", None):
+                self.use(is_termux=termux)
+                with (
+                    self.subTest(termux=termux, pkg=pkg),
+                    mock.patch("shutil.which", return_value=pkg),
+                    mock.patch.object(packages, "package_status", return_value={"git": False}),
+                    mock.patch.object(packages.subprocess, "run", return_value=done),
+                ):
+                    try:
+                        packages._install(self.ctx, args)
+                        accepted = True
+                    except UserError:
+                        accepted = False
+                    self.assertEqual(panel_data._packages_gate(self.ctx)[0], accepted)
+
+    def test_sem_flock_e_sem_sigalrm_fica_bloqueado(self):
+        with (
+            mock.patch.object(panel_data.locks, "KERNEL_LOCK", False),
+            mock.patch.object(panel_data, "signal", object()),
+        ):
+            found = self.gates()
+        self.assertFalse(found["Limite de tempo das rotinas"][0])
+        self.assertFalse(found["Trava da fila à prova de queda"][0])
+        self.assertEqual(self.gates()["Trava da fila à prova de queda"][0], os.name == "posix")
+
+
+class WaitingTest(PanelCase):
+    def waiting(self):
+        return self.service.snapshot()["mesh"]["waiting"]
+
+    def test_sem_liberacao_ou_com_a_que_vale_nada_espera(self):
+        self.add_peer()
+        self.assertEqual(self.waiting(), [])
+        mesh_tasks.grant(self.ctx.paths, PEER, "checksum")
+        self.assertEqual(self.waiting(), [])
+
+    def test_liberacao_que_caducou_espera_a_pessoa(self):
+        self.add_peer(grants={"checksum": "0" * 64, "apagar-tudo": "0" * 64})
+        self.queue.submit_remote(PEER, "a" * 32, "checksum", {"path": "a.txt"})
+        self.queued()  # tarefa deste nó não conta
+        gone, stale = self.waiting()
+        self.assertEqual(
+            (gone["kind"], gone["can_renew"], gone["queued"]), ("apagar-tudo", False, 0)
+        )
+        self.assertEqual(
+            (stale["kind"], stale["can_renew"], stale["queued"]), ("checksum", True, 1)
+        )
+        self.assertEqual((stale["peer"], stale["name"]), (PEER, "bancada"))
+        self.assertNotIn("0" * 64, json.dumps(stale))
+        mesh_tasks.grant(self.ctx.paths, PEER, "checksum")
+        self.assertEqual(self.waiting(), [])
+
+    def test_fila_ilegivel_deixa_a_contagem_desconhecida(self):
+        self.add_peer(grants={"checksum": "0" * 64})
+        write(self.queue.path, "{")
+        self.assertIsNone(self.waiting()[0]["queued"])
+
+    def test_par_revogado_nao_espera_decisao(self):
+        self.add_peer(state="REVOKED", grants={"checksum": "0" * 64})
+        self.assertEqual(self.waiting(), [])
+
+    def test_liberacoes_com_formato_errado_viram_erro(self):
+        self.add_peer(grants=["checksum"])
+        found = self.service.snapshot()["mesh"]
+        self.assertEqual(found["status"], "error")
+        self.assertIn("formato inválido", found["detail"])
 
 
 class CancelTest(PanelCase):

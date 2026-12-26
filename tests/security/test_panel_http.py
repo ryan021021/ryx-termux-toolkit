@@ -195,6 +195,29 @@ class HeadersTest(PanelServerCase):
         for sink in ("innerHTML", "outerHTML", "insertAdjacent", "document.write", "eval("):
             self.assertNotIn(sink, script)
 
+    def test_toda_secao_desenhada_tem_lugar_na_pagina(self):
+        page = (STATIC / "panel.html").read_text(encoding="utf-8")
+        script = (STATIC / "panel.js").read_text(encoding="utf-8")
+        drawn = set(re.findall(r'\bdraw\("([a-z]+)"', script))
+        self.assertEqual(drawn, set(re.findall(r'data-body="([a-z]+)"', page)))
+        views = re.findall(r'"([a-z]+)"', re.search(r"const VIEWS = \[(.*?)\]", script)[1])
+        self.assertEqual(views, re.findall(r'class="view" id="v-([a-z]+)"', page))
+        for view in views:
+            self.assertIn(f'href="#{view}"', page)
+
+    def test_politica_so_se_le(self):
+        for path in ("/api/policy", "/api/routines", "/api/modules", "/api/mesh/grant"):
+            with self.subTest(path):
+                self.assertEqual(self.post({"id": "x"}, path=path)[0], 404)
+
+    def test_chave_guardada_na_config_nao_sai_no_estado(self):
+        secret = "sk-" + "a1B2" * 8
+        write(self.ctx.paths.user_config, f'[ai]\nllama_url = "{secret}"\n')
+        write(self.ctx.paths.config_dir / "modules.toml", f'[modules]\n"{secret}" = true\n')
+        body = self.ask("GET", "/api/state")[2]
+        self.assertEqual(json.loads(body)["policy"]["status"], "error")
+        self.assertNotIn(secret.encode(), body)
+
     def test_metodo_nao_suportado(self):
         for method in ("PUT", "DELETE", "HEAD", "OPTIONS", "TRACE", "XYZZY"):
             with self.subTest(method):
