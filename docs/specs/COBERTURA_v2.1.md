@@ -171,4 +171,7 @@ Situação item a item em [RELEASE_CHECKLIST.md](../RELEASE_CHECKLIST.md).
 | Lançamento | BLOCKED | checklist, "O que falta para lançar" |
 
 §21: a cópia de `templates/` e `config/` agora faz backup do que altera, troca cada arquivo de uma vez e marca a
-interrupção. Ainda fora do contrato: pedir aprovação antes de mudança grande.
+interrupção. O `install.sh` mostra o plano e pede aprovação no terminal; sem terminal, avisa e segue; `--yes` dispensa a
+pergunta. Origem, pip e pasta de dados são conferidos antes do pip, e o manifesto guarda a versão e o commit
+(`tests/installer/test_approval.py`). Em aparelho, NOT RUN. Limite: a integridade do pacote é conferida por quem baixa, com o
+`SHA256SUMS`, sem assinatura.

@@ -17,21 +17,26 @@ Só lê. Sai com 1 se faltar Python 3.11+.
 ## 2. Instalar
 
 ```sh
-sh install.sh --dry-run     # mostra tudo o que faria
-sh install.sh               # instala
+sh install.sh --dry-run     # só mostra o plano
+sh install.sh               # mostra o plano, pergunta e instala
 ```
 
 O que o `install.sh` faz, nesta ordem:
 
-1. confere o Python;
-2. instala com o `pip`, a partir de uma cópia temporária do código: `--user` no computador, sem `--user` no Termux ou
+1. confere Python, `pip`, a origem e a pasta de dados; se algo não serve, para antes de mudar qualquer coisa;
+2. mostra o plano (sistema, versão e commit de origem, comando do `pip`, arquivos a guardar ou apagar) e pergunta. Só `s`
+   ou `sim` (`y`, `yes`) seguem; recusar sai com 1 e não muda nada;
+3. instala com o `pip`, a partir de uma cópia temporária do código: `--user` no computador, sem `--user` no Termux ou
    dentro de um venv. Depois confere se o `ryx` abre e se a versão é a certa. Se algo falhar, para aqui, sem tocar no resto;
-3. copia `templates/` e `config/` para a pasta de dados (`~/.local/share/ryx`) e grava o manifesto
-   `.ryx-manifest` ali, com o SHA-256 de cada arquivo copiado;
-4. roda `python -m ryx doctor` e mostra o resultado; se o doctor reportar FALHA, a última linha diz
+4. copia `templates/` e `config/` para a pasta de dados (`~/.local/share/ryx`) e grava o manifesto
+   `.ryx-manifest` ali, com o SHA-256 de cada arquivo copiado e a origem;
+5. roda `python -m ryx doctor` e mostra o resultado; se o doctor reportar FALHA, a última linha diz
    `doctor reportou FALHA` (e com `--strict` o script sai com 1).
 
-Opções: `--dry-run`, `--no-pip` (só copia recursos; para desenvolvimento com `PYTHONPATH=src`),
+Sem terminal na entrada (CI, pipe), não há a quem perguntar: ele mostra o plano, avisa e segue. Resposta por pipe não é
+lida: `echo n | sh install.sh` instala. Num script rodado em terminal, use `--yes`.
+
+Opções: `--dry-run` (nunca grava, nem com `--yes`), `--yes`, `--no-pip` (só copia recursos; para desenvolvimento com `PYTHONPATH=src`),
 `--skip-doctor`, `--strict` (sai com 1 se o doctor reportar FALHA). Variáveis: `PYTHON`, `RYX_HOME` (isola os dados
 numa pasta; o pacote Python continua indo para onde o `pip` instala), `RYX_PIP_ARGS` (argumentos extras do pip).
 
@@ -43,7 +48,8 @@ Se o `ryx` não for encontrado depois, acrescente `~/.local/bin` ao `PATH` ou us
 sh scripts/verify-install.sh
 ```
 
-Só lê. Sai com 1 se faltar arquivo, se a última instalação foi interrompida ou se o `doctor` apontar falha.
+Só lê. Sai com 1 se faltar arquivo, se a última instalação foi interrompida, se o pacote e os
+recursos copiados forem de versões diferentes ou se o `doctor` apontar falha.
 
 ## 4. Bloco do shell (opcional)
 
@@ -82,6 +88,7 @@ assinado. Guarde a pasta extraída, porque o `uninstall.sh` está nela.
 ## Atualizar
 
 Pegue o código novo e rode `sh install.sh` de novo, com as mesmas variáveis. Config, estado e backups não são tocados.
+O fim da saída diz qual era a versão anterior e o commit, quando registrados, para você saber para onde voltar.
 
 - Arquivo que você mudou na pasta de dados é guardado como `<nome>.ryx-bak` antes de ser trocado, e a saída diz qual.
 - Arquivo que saiu da versão nova é apagado; se você o mudou, fica.
@@ -101,6 +108,7 @@ remove uma instalação incompleta.
 ```sh
 sh uninstall.sh --dry-run
 sh uninstall.sh                    # remove o bloco do shell, o script de boot e o pacote; mantém config, estado e backups
+sh uninstall.sh --purge --dry-run  # lista cada arquivo que o --purge apagaria
 sh uninstall.sh --purge --yes      # também apaga o que o install.sh copiou (backups/ fica)
 ```
 

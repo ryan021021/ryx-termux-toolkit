@@ -1,6 +1,8 @@
-<p align="center"><img src="assets/banner.svg" alt="ryx-termux-toolkit" width="640"></p>
+<p align="center"><img src="assets/banner.svg" alt="KRAKEN MESH. MANY DEVICES. ONE SWARM. YOUR RULES." width="640"></p>
 
 # ryx-termux-toolkit
+
+KRAKEN MESH é o nome do produto; o pacote e o comando continuam `ryx`.
 
 Toolkit modular de linha de comando para o **Termux** (Android): diagnóstico do ambiente, bloco gerenciado no
 `.bashrc`/`.zshrc`, pacotes recomendados, estado do servidor, rotinas de backup e detecção de CLIs de IA.

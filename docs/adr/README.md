@@ -17,3 +17,4 @@ Mudar uma decisão aceita exige ADR nova que aponte a antiga.
 | [0010](0010-termux-e-interrupcao.md) | Termux: interrupção segura e nada liga sozinho | PROPOSTA |
 | [0011](0011-confiabilidade.md) | Confiabilidade: na dúvida, pendente; a tarefa pode repetir | PROPOSTA |
 | [0012](0012-painel-local.md) | Painel local, só enquanto o comando está aberto | PROPOSTA |
+| [0013](0013-marca-kraken-mesh.md) | Marca KRAKEN MESH, só em texto por enquanto | PROPOSTA |
