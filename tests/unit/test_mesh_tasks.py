@@ -438,6 +438,50 @@ class FilaDeSaidaTest(Base):
         after = mesh_tasks._update(self.a, key, state="FAILED", error="tarde")
         self.assertEqual(after["state"], "SUCCEEDED")
 
+    def test_pedido_cancelado_por_outro_processo_antes_do_envio_nao_sai(self):
+        key = self.enqueue()
+        real = mesh_tasks.load_outbox
+
+        def load_then_cancel(paths):
+            items = real(paths)
+            mesh_tasks.cancel(self.a, key, "feita em outro nó")
+            return items
+
+        calls = iter([load_then_cancel])  # só a primeira leitura, a de antes da trava
+        with mock.patch.object(mesh_tasks, "load_outbox", lambda paths: next(calls, real)(paths)):
+            item, _ = self.deliver(key)
+        self.assertEqual((item["state"], item["attempts"], self.delivered), ("CANCELLED", 0, 0))
+
+    def test_dois_envios_ao_mesmo_tempo_contam_dois(self):
+        key = self.enqueue()
+
+        def nested(*args, **kwargs):
+            """Outro `sync` leu o mesmo pedido antes de este contar o envio."""
+            with mock.patch.object(mesh_tasks, "load_outbox", real):
+                self.deliver(key)
+            return snapshot
+
+        self.cut = "ida"
+        real, snapshot = mesh_tasks.load_outbox, mesh_tasks.load_outbox(self.a)
+        calls = iter([nested])
+        with mock.patch.object(mesh_tasks, "load_outbox", lambda paths: next(calls, real)(paths)):
+            self.deliver(key)
+        self.assertEqual(real(self.a)[0]["attempts"], 2)
+
+    def test_resposta_atrasada_do_par_antigo_nao_conclui_o_pedido_repassado(self):
+        """O agendador passou o pedido adiante enquanto um `sync` ainda esperava o primeiro par."""
+        for reply in ({"ok": False, "error": "tarefa não liberada"}, {"ok": True, "result": None}):
+            key = self.enqueue()
+
+            def slow(*_args, key=key, reply=reply, **_kwargs):
+                mesh_tasks.reassign(self.a, key, "c" * 16)
+                return reply
+
+            with self.subTest(reply=reply):
+                item, _ = mesh_tasks.deliver(self.a, key, self.clock, slow)
+                self.assertEqual((item["state"], item["peer"]), ("PENDING", "c" * 16))
+                self.assertIsNone(item["error"])
+
     def test_limites_da_fila(self):
         with mock.patch.object(mesh_tasks, "OUTBOX_PENDING_LIMIT", 2):
             self.enqueue()
@@ -504,6 +548,63 @@ class FalhaTest(Base):
         self.assertEqual([i["state"] for i in mesh_tasks.load_outbox(self.a)], ["PENDING"] * 2)
         peers.write_text(good, encoding="utf-8")
         self.assertEqual([i["key"] for i in self.sync() if i["state"] == "SUCCEEDED"], keys)
+
+    def test_presenca_que_nao_grava_nao_joga_a_resposta_fora(self):
+        real = mesh_tasks._save_store
+
+        def save(paths, name, items):
+            if name == "contacts.json":
+                raise problem
+            real(paths, name, items)
+
+        for problem in (OSError(28, "sem espaço"), mesh.MeshBusy("mesh ocupado")):
+            with (
+                self.subTest(problem=problem),
+                mock.patch.object(mesh_tasks, "_save_store", save),
+            ):
+                self.assertEqual(self.deliver(self.enqueue())[0]["state"], "SUCCEEDED")
+                self.cut = "ida"  # e a falha do par continua sendo a do par
+                self.assertEqual(self.deliver(self.enqueue())[0]["state"], "PENDING")
+                self.cut = None
+
+    def test_problema_deste_no_nao_queima_os_pedidos(self):
+        """Sem ssh (no meio de um pkg upgrade) ou com a chave estragada, nada saiu daqui."""
+        files = mesh.mesh_files(self.a)
+
+        def no_ssh(*_args, **_kwargs):
+            raise FileNotFoundError("ssh")
+
+        def damage(path, content):
+            def apply():
+                good = path.read_bytes()
+                path.unlink() if content is None else path.write_bytes(content)
+                return lambda: path.write_bytes(good)
+
+            return apply
+
+        def without_ssh():
+            patcher = mock.patch.object(self, "runner", no_ssh)
+            patcher.start()
+            return patcher.stop
+
+        cases = {
+            "sem ssh": without_ssh,
+            "chave vazia": damage(files.pub, b""),
+            "chave fora do utf-8": damage(files.pub, b"\xff\xfe"),
+            "sem identidade": damage(files.node, None),
+        }
+        for name, apply in cases.items():
+            keys = [self.enqueue(), self.enqueue()]
+            undo = apply()
+            with self.subTest(name=name):
+                with self.assertRaises(mesh.MeshError):
+                    self.sync()
+                waiting = [
+                    i["key"] for i in mesh_tasks.load_outbox(self.a) if i["state"] == "PENDING"
+                ]
+                self.assertEqual(waiting, keys)
+            undo()
+            self.sync()
 
     def test_fila_do_par_estragada_deixa_o_pedido_pendente(self):
         self.cut = "volta"
@@ -626,6 +727,27 @@ class RevogaTest(Base):
         done = mesh_tasks.revoke(self.b, self.b.home, self.id_a.node_id, "cmd")
         self.assertEqual((done.cancelled, done.loose, done.problem), (1, [], None))
         self.assertEqual(self.queue_b().get(local["id"])["state"], "QUEUED")
+
+    def test_repetir_revoke_ou_deny_termina_a_limpeza_da_fila(self):
+        """Fila ocupada ou processo morto deixam tarefas que tomam vaga deste nó."""
+        busy = mock.patch.object(
+            taskqueue.TaskQueue, "cancel_remote", side_effect=taskqueue.TaskBusy("ocupada")
+        )
+        self.leave_queued()
+        with busy, self.assertRaisesRegex(mesh.MeshError, "continuam na fila"):
+            mesh_tasks.deny(self.b, self.id_a.node_id, "checksum")
+        mesh_tasks.deny(self.b, self.id_a.node_id, "checksum")
+        self.assertEqual(self.states(), ["CANCELLED"])
+        self.grant()
+        self.leave_queued()
+        with busy:
+            done = mesh_tasks.revoke(self.b, self.b.home, self.id_a.node_id, "cmd")
+        self.assertIn("continuam na fila", done.problem)
+        done = mesh_tasks.revoke(self.b, self.b.home, self.id_a.node_id, "cmd")
+        self.assertEqual((done.cancelled, done.problem), (1, None))
+        self.assertEqual(self.queue_b().open_count(), 0)
+        with self.assertRaisesRegex(mesh.MeshError, "já revogado"):
+            mesh_tasks.revoke(self.b, self.b.home, self.id_a.node_id, "cmd")
 
     def test_tarefa_de_par_revogado_nao_roda_mesmo_que_tenha_ficado(self):
         self.leave_queued()

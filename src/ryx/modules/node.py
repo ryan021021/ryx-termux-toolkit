@@ -7,6 +7,7 @@ como liberar um tipo de tarefa para um par.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import sys
@@ -130,7 +131,7 @@ def _revoke(args: argparse.Namespace, ctx: Context) -> int:
     if not decision.execute:
         ctx.out(f"[simulação] revogar {args.peer_id} e tirar a linha dele ({decision.reason})")
         return 0
-    done = mesh_tasks.revoke(ctx.paths, ctx.paths.home, args.peer_id, mesh.forced_command())
+    done = mesh_tasks.revoke(ctx.paths, ctx.paths.home, args.peer_id)
     ctx.out(f"par {args.peer_id} revogado; a linha dele saiu do bloco do ryx no authorized_keys")
     if done.cancelled:
         ctx.out(f"{done.cancelled} tarefa(s) dele cancelada(s) na fila")
@@ -195,6 +196,9 @@ def _rpc(args: argparse.Namespace, ctx: Context) -> int:
     except Exception as exc:
         caught.append(exc)
         reply = mesh.refusal(exc)
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        # O protocolo é UTF-8, seja qual for o idioma do sshd; surrogate solto do par vira "?".
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     ctx.out(json.dumps(reply, ensure_ascii=False, sort_keys=True))
     if not reply["ok"]:
         origin = os.environ.get("SSH_CONNECTION", "local").split(" ")[0]
