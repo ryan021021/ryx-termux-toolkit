@@ -213,6 +213,18 @@ class PareamentoTest(Base):
         with self.assertRaisesRegex(mesh.MeshError, "já revogado"):
             mesh.revoke(self.paths, self.home, self.peer_id, self.command)
 
+    def test_mesma_chave_pareada_por_dois_processos_ao_mesmo_tempo(self):
+        """Com a chave em dois pares, revogar um deixaria o outro valendo."""
+        key = self.peer_key
+        plans = [
+            mesh.plan_pair(self.paths, peer_id, "par", key.line, key.fingerprint)
+            for peer_id in (self.peer_id, "f" * 16)
+        ]
+        mesh.apply_pair(self.paths, self.home, plans[0], self.command)
+        with self.assertRaisesRegex(mesh.MeshError, "já pertence"):
+            mesh.apply_pair(self.paths, self.home, plans[1], self.command)
+        self.assertEqual(self.authorized().count(key.line), 1)
+
     def test_disco_cheio_nao_estraga_o_authorized_keys(self):
         """Vazio, ele trancaria o dono do lado de fora do próprio ssh."""
         self.pair()

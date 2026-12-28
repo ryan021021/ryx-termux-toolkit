@@ -440,12 +440,17 @@ def plan_pair(
     if peer_id == own.node_id or key.blob == own.key.blob:
         raise MeshError("um nó não pode parear consigo mesmo")
     peers = load_peers(paths)
-    for other_id, other in peers.items():
-        if other_id != peer_id and other["key"] == key.line and other["state"] == "AUTHORIZED":
-            raise MeshError(f"essa chave já pertence ao par {other_id} ({other['name']})")
+    _refuse_shared(peers, peer_id, key)
     _refuse_loose(paths.home, key)
     previous = peers.get(peer_id, {}).get("state")
     return PairPlan(peer_id, name, key, endpoint, previous, _revoked_with(peers, key))
+
+
+def _refuse_shared(peers: Mapping[str, Mapping[str, Any]], peer_id: str, key: PublicKey) -> None:
+    """Chave em dois pares: revogar um deixaria o outro valendo."""
+    for other_id, other in peers.items():
+        if other_id != peer_id and other["key"] == key.line and other["state"] == "AUTHORIZED":
+            raise MeshError(f"essa chave já pertence ao par {other_id} ({other['name']})")
 
 
 def _revoked_with(peers: Mapping[str, Mapping[str, Any]], key: PublicKey) -> str | None:
@@ -677,6 +682,7 @@ def apply_pair(
     files = mesh_files(paths)
     with locked(files):
         peers = load_peers(paths)
+        _refuse_shared(peers, plan.peer_id, plan.key)  # outro processo pode ter pareado agora
         revoked = _revoked_with(peers, plan.key)
         if revoked is not None and not accept_revoked:
             raise MeshError(
