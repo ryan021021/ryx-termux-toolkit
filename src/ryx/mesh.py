@@ -928,6 +928,12 @@ def new_message(
     return message if body is None else {**message, "body": dict(body)}
 
 
+def _ssh_path(path: Path) -> str:
+    """Caminho para `-o`: sem aspas o ssh o parte no espaço, e `%x` ele troca por outra coisa."""
+    text = str(path).replace("%", "%%").replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{text}"'
+
+
 def ssh_argv(paths: Paths, endpoint: Mapping[str, Any], peer_id: str) -> list[str]:
     """Sem config do usuário (-F /dev/null), só a chave do ryx, host key fixada no pareamento."""
     files = mesh_files(paths)
@@ -936,8 +942,8 @@ def ssh_argv(paths: Paths, endpoint: Mapping[str, Any], peer_id: str) -> list[st
         "-T",
         "-F",
         os.devnull,
-        "-i",
-        str(files.key),
+        "-o",
+        f"IdentityFile={_ssh_path(files.key)}",
         "-o",
         "IdentitiesOnly=yes",
         "-o",
@@ -945,7 +951,7 @@ def ssh_argv(paths: Paths, endpoint: Mapping[str, Any], peer_id: str) -> list[st
         "-o",
         "StrictHostKeyChecking=yes",
         "-o",
-        f"UserKnownHostsFile={files.known_hosts}",
+        f"UserKnownHostsFile={_ssh_path(files.known_hosts)}",
         "-o",
         f"HostKeyAlias={host_alias(peer_id)}",
         "-o",
