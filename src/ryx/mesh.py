@@ -379,6 +379,28 @@ def make_endpoint(host: str, port: int, user: str, host_key: str) -> Endpoint:
     return Endpoint(host, port, user, parse_public_key(host_key))
 
 
+def _check_peer(peer_id: str, peer: Any) -> None:
+    """Levanta MeshError se faltar ou estiver estragado um campo que o resto do mesh usa."""
+    ok = (
+        NODE_ID_RE.fullmatch(peer_id)
+        and isinstance(peer, dict)
+        and peer.get("state") in TRUST_STATES
+        and all(isinstance(peer.get(field), str) for field in ("key", "name", "fingerprint"))
+    )
+    if not ok:
+        raise MeshError("campo ausente ou com formato inválido")
+    parse_public_key(peer["key"])
+    if "endpoint" not in peer:
+        return
+    where = peer["endpoint"]
+    texts = isinstance(where, dict) and all(
+        isinstance(where.get(field), str) for field in ("host", "user", "host_key")
+    )
+    if not texts or not isinstance(where.get("port"), int):
+        raise MeshError("endereço com formato inválido")
+    make_endpoint(where["host"], where["port"], where["user"], where["host_key"])
+
+
 def load_peers(paths: Paths) -> dict[str, dict[str, Any]]:
     files = mesh_files(paths)
     data = read_json(files.peers, "lista de pares")
@@ -390,15 +412,11 @@ def load_peers(paths: Paths) -> dict[str, dict[str, Any]]:
     if not isinstance(peers, dict):
         raise StoreError(files.peers, "lista de pares", "'peers' precisa ser um objeto")
     for peer_id, peer in peers.items():
-        ok = (
-            NODE_ID_RE.fullmatch(peer_id)
-            and isinstance(peer, dict)
-            and peer.get("state") in TRUST_STATES
-            and isinstance(peer.get("key"), str)
-            and isinstance(peer.get("name"), str)
-        )
-        if not ok:
-            raise StoreError(files.peers, "lista de pares", f"par {peer_id!r} inválido")
+        try:
+            _check_peer(peer_id, peer)
+        except MeshError as exc:
+            detail = f"par {peer_id!r} inválido: {exc}"
+            raise StoreError(files.peers, "lista de pares", detail) from exc
     return peers
 
 

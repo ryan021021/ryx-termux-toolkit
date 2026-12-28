@@ -384,6 +384,26 @@ class PareamentoTest(Base):
             with self.subTest(text=text), self.assertRaises(mesh.MeshError):
                 mesh.load_peers(self.paths)
 
+    def test_registros_com_campo_estragado_dizem_qual_arquivo(self):
+        self.pair(endpoint=mesh.make_endpoint("10.0.0.5", 8022, "u0_a1", key_line()))
+        path = mesh.mesh_files(self.paths).peers
+        good = json.loads(path.read_text(encoding="utf-8"))
+        endpoint = good["peers"][self.peer_id]["endpoint"]
+        for field, value in (
+            ("key", "ssh-ed25519 AAAA"),
+            ("fingerprint", None),
+            ("endpoint", []),
+            ("endpoint", {**endpoint, "port": "22"}),
+            ("endpoint", {**endpoint, "host": "-oProxyCommand=x"}),
+            ("endpoint", {**endpoint, "host_key": None}),
+            ("endpoint", {k: v for k, v in endpoint.items() if k != "host_key"}),
+        ):
+            bad = {**good["peers"][self.peer_id], field: value}
+            path.write_text(json.dumps({**good, "peers": {self.peer_id: bad}}), encoding="utf-8")
+            with self.subTest(field=field, value=value):
+                with self.assertRaisesRegex(mesh.StoreError, "peers.json"):
+                    mesh.load_peers(self.paths)
+
 
 class ComandoForcadoTest(unittest.TestCase):
     def test_repassa_ryx_home_e_pythonpath(self):
