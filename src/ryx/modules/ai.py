@@ -37,7 +37,7 @@ def check_provider(
     which: Callable[[str], str | None] = shutil.which,
     runner: Callable[[list[str]], str | None] = run_text,
 ) -> Check:
-    if not NAME_RE.match(name):
+    if not NAME_RE.fullmatch(name):
         raise UserError(f"nome de provider inválido: {name!r}")
     path = which(name)
     if path is None:
