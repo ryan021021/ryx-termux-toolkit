@@ -438,6 +438,36 @@ class FilaDeSaidaTest(Base):
         after = mesh_tasks._update(self.a, key, state="FAILED", error="tarde")
         self.assertEqual(after["state"], "SUCCEEDED")
 
+    def test_pedido_cancelado_por_outro_processo_antes_do_envio_nao_sai(self):
+        key = self.enqueue()
+        real = mesh_tasks.load_outbox
+
+        def load_then_cancel(paths):
+            items = real(paths)
+            mesh_tasks.cancel(self.a, key, "feita em outro nó")
+            return items
+
+        calls = iter([load_then_cancel])  # só a primeira leitura, a de antes da trava
+        with mock.patch.object(mesh_tasks, "load_outbox", lambda paths: next(calls, real)(paths)):
+            item, _ = self.deliver(key)
+        self.assertEqual((item["state"], item["attempts"], self.delivered), ("CANCELLED", 0, 0))
+
+    def test_dois_envios_ao_mesmo_tempo_contam_dois(self):
+        key = self.enqueue()
+
+        def nested(*args, **kwargs):
+            """Outro `sync` leu o mesmo pedido antes de este contar o envio."""
+            with mock.patch.object(mesh_tasks, "load_outbox", real):
+                self.deliver(key)
+            return snapshot
+
+        self.cut = "ida"
+        real, snapshot = mesh_tasks.load_outbox, mesh_tasks.load_outbox(self.a)
+        calls = iter([nested])
+        with mock.patch.object(mesh_tasks, "load_outbox", lambda paths: next(calls, real)(paths)):
+            self.deliver(key)
+        self.assertEqual(real(self.a)[0]["attempts"], 2)
+
     def test_limites_da_fila(self):
         with mock.patch.object(mesh_tasks, "OUTBOX_PENDING_LIMIT", 2):
             self.enqueue()

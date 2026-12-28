@@ -416,14 +416,18 @@ def cancel(paths: Paths, key: str, why: str) -> None:
     _update(paths, key, state=CANCELLED, error=why)
 
 
-def _update(paths: Paths, key: str, **values: Any) -> dict[str, Any]:
-    """Grava só por cima de item PENDING: resposta atrasada não muda um estado final."""
+def _update(paths: Paths, key: str, sending: bool = False, **values: Any) -> dict[str, Any]:
+    """Grava só por cima de item PENDING: resposta atrasada não muda um estado final.
+
+    `sending` soma um envio ao que está no disco: outro processo pode ter contado o dele.
+    """
     with mesh.locked(mesh.mesh_files(paths)):
         items = load_outbox(paths)
         for item in items:
             if item["key"] == key:
                 if item["state"] == PENDING:
                     item.update(values)
+                    item["attempts"] += sending
                     _save_store(paths, "outbox.json", items)
                 return copy.deepcopy(item)
     raise MeshError(f"pedido não encontrado na fila de saída: {key}")
@@ -472,7 +476,9 @@ def deliver(
         why = f"limite de {OUTBOX_MAX_ATTEMPTS} envios sem confirmação: pode ter rodado no par"
         return _update(paths, key, state=EXPIRED, error=why), True
     # Conta antes de enviar: se este processo morrer no meio, fica registrado que houve envio.
-    _update(paths, key, attempts=item["attempts"] + 1)
+    item = _update(paths, key, sending=True)
+    if item["state"] != PENDING:  # cancelado ou concluído por outro processo depois da leitura
+        return item, True
     body = {"key": key, "kind": item["kind"], "args": item["args"]}
     try:
         reply = contact(paths, item["peer"], "submit", body, now, caller)
