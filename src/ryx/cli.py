@@ -98,10 +98,7 @@ BACKUP_ACTIONS: dict[str, Callable[[argparse.Namespace, Context], int]] = {
 
 
 def _backup(args: argparse.Namespace, ctx: Context) -> int:
-    handler = BACKUP_ACTIONS.get(args.action)
-    if handler is None:
-        raise UserError(f"ação de backup desconhecida: {args.action}")
-    return handler(args, ctx)
+    return BACKUP_ACTIONS[args.action](args, ctx)
 
 
 def _modules(registry: Registry) -> Callable[[argparse.Namespace, Context], int]:
