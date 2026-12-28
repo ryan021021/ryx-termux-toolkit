@@ -728,6 +728,27 @@ class RevogaTest(Base):
         self.assertEqual((done.cancelled, done.loose, done.problem), (1, [], None))
         self.assertEqual(self.queue_b().get(local["id"])["state"], "QUEUED")
 
+    def test_repetir_revoke_ou_deny_termina_a_limpeza_da_fila(self):
+        """Fila ocupada ou processo morto deixam tarefas que tomam vaga deste nó."""
+        busy = mock.patch.object(
+            taskqueue.TaskQueue, "cancel_remote", side_effect=taskqueue.TaskBusy("ocupada")
+        )
+        self.leave_queued()
+        with busy, self.assertRaisesRegex(mesh.MeshError, "continuam na fila"):
+            mesh_tasks.deny(self.b, self.id_a.node_id, "checksum")
+        mesh_tasks.deny(self.b, self.id_a.node_id, "checksum")
+        self.assertEqual(self.states(), ["CANCELLED"])
+        self.grant()
+        self.leave_queued()
+        with busy:
+            done = mesh_tasks.revoke(self.b, self.b.home, self.id_a.node_id, "cmd")
+        self.assertIn("continuam na fila", done.problem)
+        done = mesh_tasks.revoke(self.b, self.b.home, self.id_a.node_id, "cmd")
+        self.assertEqual((done.cancelled, done.problem), (1, None))
+        self.assertEqual(self.queue_b().open_count(), 0)
+        with self.assertRaisesRegex(mesh.MeshError, "já revogado"):
+            mesh_tasks.revoke(self.b, self.b.home, self.id_a.node_id, "cmd")
+
     def test_tarefa_de_par_revogado_nao_roda_mesmo_que_tenha_ficado(self):
         self.leave_queued()
         before = self.executions

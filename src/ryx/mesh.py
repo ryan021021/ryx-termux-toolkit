@@ -102,6 +102,10 @@ class StoreError(MeshError):
         self.what = what
 
 
+class AlreadyRevoked(MeshError):
+    """O par já estava revogado e a linha dele já tinha saído."""
+
+
 class SetupError(MeshError):
     """Falta algo neste nó para chamar qualquer par (ssh, identidade): nada foi enviado."""
 
@@ -723,7 +727,7 @@ def revoke(
                 f"authorized_keys: {exc}. Corrija e repita o comando"
             ) from exc
         if repeated and backup is None:
-            raise MeshError(f"par já revogado: {peer_id}")
+            raise AlreadyRevoked(f"par já revogado: {peer_id}")
         return backup
 
 

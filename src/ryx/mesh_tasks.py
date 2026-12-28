@@ -106,13 +106,16 @@ def deny(paths: Paths, peer_id: str, kind: str) -> None:
     with mesh.locked(mesh.mesh_files(paths)):
         peers = mesh.load_peers(paths)
         peer = peers.get(peer_id)
-        if peer is None or kind not in granted(peer_id, peer):
-            raise MeshError(f"{kind} não está liberado para {peer_id}")
-        del peer["grants"][kind]
-        mesh.save_peers(paths, peers)
-    _cancelled, problem = _drop_tasks(paths, peer_id, kind)
+        repeated = peer is None or kind not in granted(peer_id, peer)
+        if peer is not None and not repeated:
+            del peer["grants"][kind]
+            mesh.save_peers(paths, peers)
+    # Repetir o comando termina a limpeza que a fila ocupada ou uma queda deixou pela metade.
+    cancelled, problem = _drop_tasks(paths, peer_id, kind)
     if problem:
         raise MeshError(f"liberação retirada, mas {problem}")
+    if repeated and not cancelled:
+        raise MeshError(f"{kind} não está liberado para {peer_id}")
 
 
 def _drop_tasks(paths: Paths, peer_id: str, kind: str | None = None) -> tuple[int, str | None]:
@@ -134,9 +137,19 @@ class Revocation:
 def revoke(
     paths: Paths, home: Path, peer_id: str, command: str | None = None, now: Clock = time.time
 ) -> Revocation:
-    """`mesh.revoke` completo: também esvazia a fila do par e diz se a chave dele sobrou solta."""
-    backup = mesh.revoke(paths, home, peer_id, command, now)
+    """`mesh.revoke` completo: também esvazia a fila do par e diz se a chave dele sobrou solta.
+
+    Repetir termina a limpeza da fila que tenha ficado pela metade.
+    """
+    repeated: mesh.AlreadyRevoked | None = None
+    backup = None
+    try:
+        backup = mesh.revoke(paths, home, peer_id, command, now)
+    except mesh.AlreadyRevoked as exc:
+        repeated = exc
     cancelled, problem = _drop_tasks(paths, peer_id)
+    if repeated is not None and not cancelled and problem is None:
+        raise repeated
     key = mesh.parse_public_key(mesh.load_peers(paths)[peer_id]["key"])
     return Revocation(backup, cancelled, mesh.loose_keys(home, key), problem)
 
