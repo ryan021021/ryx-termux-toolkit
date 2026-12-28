@@ -16,7 +16,11 @@ RYX_REF=${RYX_REF:-main}
 command -v git >/dev/null 2>&1 || die "git não encontrado (no Termux: pkg install git)"
 
 # Modelo explícito: no macOS, `mktemp -d` sem modelo ignora $TMPDIR (usa a pasta do usuário).
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/ryx.XXXXXX")
+# No Android não existe /tmp: sem TMPDIR (cron, ssh, serviço), a pasta temporária do Termux é $PREFIX/tmp.
+if [ -n "${TMPDIR:-}" ]; then TMP_BASE=$TMPDIR
+elif [ -d "${PREFIX:-}/tmp" ]; then TMP_BASE=${PREFIX:-}/tmp
+else TMP_BASE=/tmp; fi
+WORK=$(mktemp -d "$TMP_BASE/ryx.XXXXXX")
 # Ctrl-C, kill ou terminal fechado: sai com 130 (e o trap de EXIT limpa); só o trap de EXIT apaga a pasta.
 trap 'rm -rf -- "$WORK"' EXIT
 trap 'exit 130' HUP INT TERM

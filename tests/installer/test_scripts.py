@@ -37,9 +37,11 @@ class ScriptTestCase(unittest.TestCase):
         self.home = self.root / "home"
         self.home.mkdir()
         self.ryx_home = self.root / "ryx"
+        (self.root / "temporarios").mkdir()
         self.env = {
             "PATH": os.environ.get("PATH", ""),
             "HOME": self.home.as_posix(),
+            "TMPDIR": (self.root / "temporarios").as_posix(),  # no Android não existe /tmp
             "USERPROFILE": str(self.home),
             "RYX_HOME": self.ryx_home.as_posix(),
             "PYTHON": Path(sys.executable).as_posix(),
@@ -461,6 +463,23 @@ class BootstrapTest(ScriptTestCase):
     def test_url_inexistente_falha(self):
         code, _, _ = self.sh("bootstrap.sh", env={"RYX_REPO_URL": (self.root / "nada").as_posix()})
         self.assertNotEqual(code, 0)
+
+    def test_sem_tmpdir_usa_a_pasta_temporaria_do_termux(self):
+        remote, _ = self.make_remote()
+        prefix = self.root / "usr"
+        (prefix / "tmp").mkdir(parents=True)
+        stub = remote / "install.sh"
+        stub.write_text('#!/bin/sh\necho "STUB-EM $0"\n', newline="\n")
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        subprocess.run([*git, "commit", "-qam", "y"], cwd=remote, check=True)  # noqa: S603
+        env = {"RYX_REPO_URL": remote.as_posix(), "PREFIX": prefix.as_posix(), "TMPDIR": ""}
+        sha = subprocess.run(  # noqa: S603
+            [*git, "rev-parse", "HEAD"], cwd=remote, capture_output=True, text=True, check=True
+        ).stdout.strip()
+        code, out, err = self.sh("bootstrap.sh", env={**env, "RYX_COMMIT": sha})
+        self.assertEqual(code, 0, err)
+        self.assertIn(f"STUB-EM {(prefix / 'tmp').as_posix()}/ryx.", out)
+        self.assertEqual(list((prefix / "tmp").iterdir()), [])
 
     def test_repassa_argumentos_e_confere_o_commit(self):
         remote, sha = self.make_remote()
