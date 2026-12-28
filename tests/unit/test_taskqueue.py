@@ -220,6 +220,29 @@ class QueueTest(unittest.TestCase):
         other.join(5)
         self.assertEqual((done["state"], done["attempts"]), (SUCCEEDED, 1))
 
+    def test_trava_ocupada_por_um_instante_nao_pula_a_tarefa(self):
+        task = self.queue().submit("checksum", {"path": "config.toml"})
+        queue, held, release = self.queue(), threading.Event(), threading.Event()
+
+        def hold():
+            with exclusive(self.queue_file.parent / "tasks.lock"):
+                held.set()
+                release.wait(5)
+
+        other = threading.Thread(target=hold)
+
+        def list_tasks(real=queue.list_tasks):
+            found = real()
+            other.start()  # outro processo grava entre a listagem e a reivindicação
+            held.wait(5)
+            threading.Timer(0.2, release.set).start()
+            return found
+
+        with mock.patch.object(queue, "list_tasks", list_tasks):
+            done = queue.run_pending()
+        other.join(5)
+        self.assertEqual([(t["id"], t["state"]) for t in done], [(task["id"], SUCCEEDED)])
+
     # ---- relógio, disco e conteúdo estranho ----------------------------------------------------
 
     def test_relogio_que_volta_nao_prende_a_tarefa(self):

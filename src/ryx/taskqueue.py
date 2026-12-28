@@ -51,6 +51,7 @@ MAX_LINE = 1000  # uma linha de tarefa no terminal
 # Repetir não muda: nome que não cabe no sistema de arquivos ou link em círculo.
 FINAL_ERRNOS = (errno.ENAMETOOLONG, errno.ELOOP)
 FINISH_WAIT_S = 5.0  # quem já executou espera a trava: desistir jogaria o resultado fora
+CLAIM_WAIT_S = 5.0  # quem vai rodar também: desistir pularia a tarefa sem aviso
 # Por par: tarefas remotas ainda abertas (contrapressão) e já terminadas que ficam guardadas.
 REMOTE_ACTIVE = 10
 REMOTE_HISTORY = 50
@@ -582,7 +583,7 @@ class TaskQueue:
                 "attempts": task["attempts"],
             }
 
-        return self._mutate(change)
+        return self._mutate(change, CLAIM_WAIT_S)
 
     def _finish(
         self,
