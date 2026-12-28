@@ -549,6 +549,24 @@ class FalhaTest(Base):
         peers.write_text(good, encoding="utf-8")
         self.assertEqual([i["key"] for i in self.sync() if i["state"] == "SUCCEEDED"], keys)
 
+    def test_presenca_que_nao_grava_nao_joga_a_resposta_fora(self):
+        real = mesh_tasks._save_store
+
+        def save(paths, name, items):
+            if name == "contacts.json":
+                raise problem
+            real(paths, name, items)
+
+        for problem in (OSError(28, "sem espaço"), mesh.MeshBusy("mesh ocupado")):
+            with (
+                self.subTest(problem=problem),
+                mock.patch.object(mesh_tasks, "_save_store", save),
+            ):
+                self.assertEqual(self.deliver(self.enqueue())[0]["state"], "SUCCEEDED")
+                self.cut = "ida"  # e a falha do par continua sendo a do par
+                self.assertEqual(self.deliver(self.enqueue())[0]["state"], "PENDING")
+                self.cut = None
+
     def test_fila_do_par_estragada_deixa_o_pedido_pendente(self):
         self.cut = "volta"
         key = self.enqueue()

@@ -18,6 +18,7 @@ import re
 import secrets
 import time
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -305,7 +306,8 @@ def contact(
     except LinkError as exc:
         error = exc
     answered = error is None or isinstance(error, RefusedError)
-    with mesh.locked(mesh.mesh_files(paths)):
+    # A presença é só um aviso de 2 minutos: não gravar não pode jogar a resposta fora.
+    with suppress(MeshBusy, OSError), mesh.locked(mesh.mesh_files(paths)):
         contacts = _load_contacts(paths)
         seen = contacts.setdefault(peer_id, {})
         seen["tried_at"] = int(now())
