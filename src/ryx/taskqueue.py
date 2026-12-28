@@ -542,7 +542,13 @@ class TaskQueue:
             raise
         except Exception as exc:  # registro mexido à mão, por exemplo: não pode parar as outras
             outcome = ("fail", None, f"erro interno ({type(exc).__name__})")
-        return self._finish(task_id, claim["attempts"], outcome)
+        try:
+            return self._finish(task_id, claim["attempts"], outcome)
+        except KeyboardInterrupt:
+            # O trabalho está feito: grava antes de sair. Se já tinha gravado, a segunda é recusada.
+            with suppress(TaskError, StateError, OSError):
+                self._finish(task_id, claim["attempts"], outcome)
+            raise
 
     def run_pending(self) -> list[dict[str, Any]]:
         """Recupera o que ficou para trás e roda tudo que está na fila, em ordem de criação."""

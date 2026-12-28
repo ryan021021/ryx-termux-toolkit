@@ -197,6 +197,23 @@ class QueueTest(unittest.TestCase):
         with busy:
             self.assertEqual(self.interrupted()["state"], RUNNING)  # o lease recupera depois
 
+    def test_interrupcao_ao_gravar_o_resultado_nao_prende_a_tarefa(self):
+        """O sinal chega com a tarefa pronta e a trava ocupada por outro processo."""
+        task = self.queue().submit("checksum", {"path": "config.toml"})
+        real, calls = taskqueue.TaskQueue._finish, []
+
+        def finish(*args):
+            calls.append(1)
+            if len(calls) == 1:
+                raise KeyboardInterrupt
+            return real(*args)
+
+        with mock.patch.object(taskqueue.TaskQueue, "_finish", finish):
+            with self.assertRaises(KeyboardInterrupt):
+                self.queue().run_one(task["id"])
+        done = self.queue().get(task["id"])
+        self.assertEqual((done["state"], done["attempts"]), (SUCCEEDED, 1))
+
     def test_trava_ocupada_por_um_instante_nao_joga_fora_o_resultado(self):
         task = self.queue().submit("checksum", {"path": "config.toml"})
         real = taskqueue.KINDS["checksum"]

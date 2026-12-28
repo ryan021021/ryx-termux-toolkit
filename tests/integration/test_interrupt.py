@@ -14,23 +14,39 @@ from pathlib import Path
 from tests.helpers import IS_WINDOWS, REPO, write
 
 # Roda a CLI de verdade; só o corpo da tarefa é trocado por um que avisa e espera.
-DRIVER = """
-import sys, time
+DRIVER = '''
+import sys, threading, time
 from dataclasses import replace
 from pathlib import Path
 from ryx import cli, taskqueue
+from ryx.locks import exclusive
 
 def slow(root, args):
     Path(sys.argv[1]).write_text("rodando")
     time.sleep(30)
 
+def done_but_locked(root, args):
+    """Termina a tarefa com a trava da fila ocupada por 1,5 s: a gravação do resultado espera."""
+    def hold():
+        with exclusive(root.parent / "state" / taskqueue.LOCK_NAME):
+            held.set()
+            time.sleep(0.3)
+            Path(sys.argv[1]).write_text("esperando")
+            time.sleep(1.2)
+    held = threading.Event()
+    threading.Thread(target=hold, daemon=True).start()
+    held.wait(5)
+    return kind.execute(root, args)
+
+kind = taskqueue.KINDS["checksum"]
 if sys.argv[2] == "tarefa":
-    kind = taskqueue.KINDS["checksum"]
     taskqueue.KINDS["checksum"] = replace(kind, execute=slow)
+elif sys.argv[2] == "resultado":
+    taskqueue.KINDS["checksum"] = replace(kind, execute=done_but_locked)
 else:
     taskqueue.save_state = lambda *_: slow(None, None)
 sys.exit(cli.main(sys.argv[3:]))
-"""
+'''
 
 
 @unittest.skipIf(IS_WINDOWS, "sinais POSIX")
@@ -97,6 +113,11 @@ class InterruptTest(unittest.TestCase):
                 self.assertIn("QUEUED", self.ryx("tasks", "list"))
                 self.ryx("tasks", "run", "--apply")
                 self.assertIn("SUCCEEDED", self.ryx("tasks", "list"))
+
+    def test_terminal_fechado_esperando_a_trava_ainda_grava_o_resultado(self):
+        code, err = self.cut(signal.SIGHUP, "resultado", "tasks", "run", "--apply")
+        self.assertEqual((code, err.strip()), (128 + signal.SIGHUP, "interrompido"))
+        self.assertIn("SUCCEEDED", self.ryx("tasks", "list"))
 
     def test_sinal_9_com_a_trava_na_mao_nao_para_a_fila(self):
         argv = ("tasks", "submit", "checksum", "a.txt", "--apply")
