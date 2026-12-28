@@ -165,6 +165,30 @@ class PareamentoTest(Base):
         self.assertEqual(backup.read_text(encoding="utf-8"), "ssh-ed25519 AAAA minha-chave\n")
 
     @unittest.skipIf(IS_WINDOWS, "modos POSIX")
+    def test_duas_identidades_criadas_ao_mesmo_tempo(self):
+        """A impressão digital que `init` mostra tem de ser a que ficou no disco."""
+        files = mesh.mesh_files(self.paths)
+        for path in (files.node, files.key, files.pub):
+            path.unlink()
+        shown = []
+
+        def keygen(_argv, timeout, nested=False):
+            if not nested:
+                try:
+                    other = mesh.create_identity(
+                        self.paths, lambda a, timeout: keygen(a, timeout, True)
+                    )
+                    shown.append(other)
+                except mesh.MeshBusy:
+                    pass
+            files.key.write_text("privada", encoding="utf-8")
+            files.pub.write_text(key_line() + "\n", encoding="utf-8")
+            return subprocess.CompletedProcess([], 0, "", "")
+
+        shown.append(mesh.create_identity(self.paths, keygen))
+        kept = mesh.load_identity(self.paths)
+        self.assertEqual({(i.node_id, i.key.line) for i in shown}, {(kept.node_id, kept.key.line)})
+
     def test_modos_privados(self):
         self.pair()
         target = mesh.authorized_keys_path(self.home)

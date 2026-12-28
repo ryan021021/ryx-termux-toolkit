@@ -331,8 +331,13 @@ def create_identity(paths: Paths, runner: Runner = _run) -> Identity:
     current = load_identity(paths)
     if current is not None:
         return current
+    with locked(mesh_files(paths)):
+        # De novo, com a trava: outro processo pode ter criado enquanto este esperava.
+        return load_identity(paths) or _generate_identity(paths, runner)
+
+
+def _generate_identity(paths: Paths, runner: Runner) -> Identity:
     files = mesh_files(paths)
-    _private_dir(files.root)
     if files.key.exists() or files.pub.exists():
         raise MeshError(f"chave sem node.json em {files.root}: mova os arquivos e rode de novo")
     node_id = secrets.token_hex(8)
