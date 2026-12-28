@@ -468,6 +468,20 @@ class FilaDeSaidaTest(Base):
             self.deliver(key)
         self.assertEqual(real(self.a)[0]["attempts"], 2)
 
+    def test_resposta_atrasada_do_par_antigo_nao_conclui_o_pedido_repassado(self):
+        """O agendador passou o pedido adiante enquanto um `sync` ainda esperava o primeiro par."""
+        for reply in ({"ok": False, "error": "tarefa não liberada"}, {"ok": True, "result": None}):
+            key = self.enqueue()
+
+            def slow(*_args, key=key, reply=reply, **_kwargs):
+                mesh_tasks.reassign(self.a, key, "c" * 16)
+                return reply
+
+            with self.subTest(reply=reply):
+                item, _ = mesh_tasks.deliver(self.a, key, self.clock, slow)
+                self.assertEqual((item["state"], item["peer"]), ("PENDING", "c" * 16))
+                self.assertIsNone(item["error"])
+
     def test_limites_da_fila(self):
         with mock.patch.object(mesh_tasks, "OUTBOX_PENDING_LIMIT", 2):
             self.enqueue()

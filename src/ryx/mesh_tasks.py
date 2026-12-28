@@ -416,16 +416,19 @@ def cancel(paths: Paths, key: str, why: str) -> None:
     _update(paths, key, state=CANCELLED, error=why)
 
 
-def _update(paths: Paths, key: str, sending: bool = False, **values: Any) -> dict[str, Any]:
+def _update(
+    paths: Paths, key: str, sending: bool = False, answer_of: str | None = None, **values: Any
+) -> dict[str, Any]:
     """Grava só por cima de item PENDING: resposta atrasada não muda um estado final.
 
     `sending` soma um envio ao que está no disco: outro processo pode ter contado o dele.
+    `answer_of` é o par que respondeu: se o pedido já passou para outro, a resposta não vale.
     """
     with mesh.locked(mesh.mesh_files(paths)):
         items = load_outbox(paths)
         for item in items:
             if item["key"] == key:
-                if item["state"] == PENDING:
+                if item["state"] == PENDING and answer_of in (None, item["peer"]):
                     item.update(values)
                     item["attempts"] += sending
                     _save_store(paths, "outbox.json", items)
@@ -479,16 +482,17 @@ def deliver(
     item = _update(paths, key, sending=True)
     if item["state"] != PENDING:  # cancelado ou concluído por outro processo depois da leitura
         return item, True
+    peer = item["peer"]
     body = {"key": key, "kind": item["kind"], "args": item["args"]}
     try:
-        reply = contact(paths, item["peer"], "submit", body, now, caller)
+        reply = contact(paths, peer, "submit", body, now, caller)
     except LinkError as exc:
-        return _update(paths, key, error=str(exc)), False
+        return _update(paths, key, answer_of=peer, error=str(exc)), False
     except (MeshBusy, StoreError):  # nada a concluir sobre o pedido: continua pendente
         raise
     except MeshError as exc:  # par revogado ou sem endereço deste lado: repetir não resolve
-        return _update(paths, key, state=FAILED, error=str(exc)), True
-    return _update(paths, key, **_read_outcome(key, reply)), True
+        return _update(paths, key, answer_of=peer, state=FAILED, error=str(exc)), True
+    return _update(paths, key, answer_of=peer, **_read_outcome(key, reply)), True
 
 
 def sync(paths: Paths, now: Clock = time.time, caller: Caller = mesh.call) -> list[dict[str, Any]]:
