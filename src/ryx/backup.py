@@ -127,6 +127,11 @@ def _sha256_file(path: Path) -> str:
         return _sha256(handle)
 
 
+def _sidecar(archive: Path) -> Path:
+    """O `.sha256` que acompanha o backup."""
+    return archive.with_name(archive.name + ".sha256")
+
+
 def _logical_name(path: Path, home: Path) -> str:
     """Caminho relativo e portátil para guardar no manifesto.
 
@@ -263,7 +268,7 @@ def create_backup(paths: Paths, sources: list[Path], now: datetime | None = None
         os.chmod(tmp, PRIVATE_FILE)
         archive = _reserve_archive(paths.backup_dir, stamp)
         os.replace(tmp, archive)
-        sidecar = archive.with_name(archive.name + ".sha256")
+        sidecar = _sidecar(archive)
         _write_private(sidecar, f"{_sha256_file(archive)}  {archive.name}\n")
         flush_folder(paths.backup_dir)
         problems = verify_backup(archive)
@@ -273,7 +278,7 @@ def create_backup(paths: Paths, sources: list[Path], now: datetime | None = None
         Path(tmp).unlink(missing_ok=True)
         if archive is not None:
             archive.unlink(missing_ok=True)
-            archive.with_name(archive.name + ".sha256").unlink(missing_ok=True)
+            _sidecar(archive).unlink(missing_ok=True)
         raise
     return BackupResult(archive, len(files), [printable(note, MAX_MESSAGE) for note in skipped])
 
@@ -309,7 +314,7 @@ def _member_hash(tar: tarfile.TarFile, member: str) -> str | None:
 
 
 def _check_sidecar(archive: Path, raw: IO[bytes]) -> list[str]:
-    sidecar = archive.with_name(archive.name + ".sha256")
+    sidecar = _sidecar(archive)
     if not sidecar.is_file():
         return ["sem arquivo .sha256 ao lado"]
     try:
@@ -544,5 +549,5 @@ def prune_backups(paths: Paths, keep: int) -> list[Path]:
     old = archives[:cut]
     for archive in old:
         archive.unlink(missing_ok=True)
-        archive.with_name(archive.name + ".sha256").unlink(missing_ok=True)
+        _sidecar(archive).unlink(missing_ok=True)
     return old
