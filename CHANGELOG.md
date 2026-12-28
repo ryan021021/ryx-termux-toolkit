@@ -7,6 +7,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 ## [0.1.0]
 
 ### Adicionado
+- `scripts/testar-no-aparelho.sh`: teste completo dentro do Termux do aparelho, com o mesmo comando antes e depois de
+  fechar o Termux.
 - `scripts/testar-termux.sh`: a suíte inteira na imagem oficial do Termux, com um comando. Não substitui o aparelho.
 - `install.sh` mostra o plano e pergunta antes de mudar qualquer coisa; `--yes` dispensa a pergunta e, sem terminal na
   entrada, ele avisa e segue. **Script que chama o `install.sh` num terminal precisa de `--yes`.** O manifesto guarda a

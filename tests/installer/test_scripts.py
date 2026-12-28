@@ -431,6 +431,32 @@ class ScriptsDirTest(ScriptTestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("RESULTADO A15-7: FAIL", out)
 
+    def test_testar_no_aparelho_em_duas_rodadas(self):
+        script, env = "scripts/testar-no-aparelho.sh", {"RYX_VERIFICAR_SEM_SUITE": "1"}
+        code, out, err = self.sh(script, env=env)
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("FALTA UM PASSO", out)
+        code, _, err = self.sh(script, env=env)  # mesmo processo pai: o Termux não foi fechado
+        self.assertEqual(code, 3)
+        self.assertIn("ainda é o mesmo", err)
+        outro = self.root / "outro.sh"
+        outro.write_text(f'sh "{(REPO / script).as_posix()}"\nexit $?\n', newline="\n")
+        code, out, err = self.sh(outro.as_posix(), env=env)
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("RESULTADO A15-7: PASS", out.split("RESUMO")[1])
+        self.assertIn("A15-13: NOT RUN", out)
+
+    def test_testar_no_aparelho_nao_comeca_com_bateria_baixa(self):
+        fake = self.root / "bin" / "termux-battery-status"
+        fake.parent.mkdir()
+        fake.write_text('#!/bin/sh\necho \'{"percentage": 12, "temperature": 30}\'\n', newline="\n")
+        fake.chmod(0o700)
+        path = f"{fake.parent}{os.pathsep}{self.env['PATH']}"
+        code, out, _ = self.sh("scripts/testar-no-aparelho.sh", env={"PATH": path})
+        self.assertEqual(code, 3, out)
+        self.assertIn("12%", out)
+        self.assertFalse((self.ryx_home / "relatorio-antes.txt").exists())
+
     def test_verify_install_antes_e_depois(self):
         code, out, _ = self.sh("scripts/verify-install.sh")
         self.assertEqual(code, 1)
