@@ -7,6 +7,7 @@ como liberar um tipo de tarefa para um par.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import sys
@@ -195,6 +196,9 @@ def _rpc(args: argparse.Namespace, ctx: Context) -> int:
     except Exception as exc:
         caught.append(exc)
         reply = mesh.refusal(exc)
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        # O protocolo é UTF-8, seja qual for o idioma do sshd; surrogate solto do par vira "?".
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     ctx.out(json.dumps(reply, ensure_ascii=False, sort_keys=True))
     if not reply["ok"]:
         origin = os.environ.get("SSH_CONNECTION", "local").split(" ")[0]
