@@ -73,13 +73,18 @@ if [ -f "$MARCA" ]; then
 fi
 
 if command -v termux-battery-status >/dev/null 2>&1; then
-  medida=$(timeout 10 termux-battery-status 2>/dev/null </dev/null || true)
-  if ! printf '%s' "$medida" | "$PYTHON" -c '
-import json, sys
+  # O prazo é porque o termux-battery-status trava quando falta o app Termux:API.
+  if ! "$PYTHON" -c '
+import json, subprocess, sys, tempfile
 try:
-    d = json.load(sys.stdin)
+    # Arquivo, não pipe: um filho que sobre depois do prazo não segura a leitura.
+    with tempfile.TemporaryFile() as saida:
+        cmd = ["termux-battery-status"]
+        subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=saida, stderr=subprocess.DEVNULL, timeout=10)
+        saida.seek(0)
+        d = json.loads(saida.read())
     carga, calor = float(d["percentage"]), float(d["temperature"])
-except (ValueError, KeyError, TypeError):
+except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
     print("bateria: não medida")
     sys.exit(0)
 print(f"bateria: {carga:.0f}%, {calor:.0f} °C")

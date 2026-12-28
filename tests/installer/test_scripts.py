@@ -446,16 +446,25 @@ class ScriptsDirTest(ScriptTestCase):
         self.assertIn("RESULTADO A15-7: PASS", out.split("RESUMO")[1])
         self.assertIn("A15-13: NOT RUN", out)
 
-    def test_testar_no_aparelho_nao_comeca_com_bateria_baixa(self):
+    def bateria(self, corpo):
         fake = self.root / "bin" / "termux-battery-status"
         fake.parent.mkdir()
-        fake.write_text('#!/bin/sh\necho \'{"percentage": 12, "temperature": 30}\'\n', newline="\n")
+        fake.write_text(f"#!{SH}\n{corpo}\n", newline="\n")  # no Termux não existe /bin/sh
         fake.chmod(0o700)
         path = f"{fake.parent}{os.pathsep}{self.env['PATH']}"
-        code, out, _ = self.sh("scripts/testar-no-aparelho.sh", env={"PATH": path})
+        env = {"PATH": path, "RYX_VERIFICAR_SEM_SUITE": "1"}
+        return self.sh("scripts/testar-no-aparelho.sh", env=env)
+
+    def test_testar_no_aparelho_nao_comeca_com_bateria_baixa(self):
+        code, out, _ = self.bateria('echo \'{"percentage": 12, "temperature": 30}\'')
         self.assertEqual(code, 3, out)
         self.assertIn("12%", out)
         self.assertFalse((self.ryx_home / "relatorio-antes.txt").exists())
+
+    def test_testar_no_aparelho_segue_se_a_bateria_nao_responde(self):
+        code, out, err = self.bateria("sleep 40")  # sem o app Termux:API, o comando trava
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("bateria: não medida", out)
 
     def test_verify_install_antes_e_depois(self):
         code, out, _ = self.sh("scripts/verify-install.sh")
