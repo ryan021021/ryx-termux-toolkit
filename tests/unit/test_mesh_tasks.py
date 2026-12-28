@@ -567,6 +567,45 @@ class FalhaTest(Base):
                 self.assertEqual(self.deliver(self.enqueue())[0]["state"], "PENDING")
                 self.cut = None
 
+    def test_problema_deste_no_nao_queima_os_pedidos(self):
+        """Sem ssh (no meio de um pkg upgrade) ou com a chave estragada, nada saiu daqui."""
+        files = mesh.mesh_files(self.a)
+
+        def no_ssh(*_args, **_kwargs):
+            raise FileNotFoundError("ssh")
+
+        def damage(path, content):
+            def apply():
+                good = path.read_bytes()
+                path.unlink() if content is None else path.write_bytes(content)
+                return lambda: path.write_bytes(good)
+
+            return apply
+
+        def without_ssh():
+            patcher = mock.patch.object(self, "runner", no_ssh)
+            patcher.start()
+            return patcher.stop
+
+        cases = {
+            "sem ssh": without_ssh,
+            "chave vazia": damage(files.pub, b""),
+            "chave fora do utf-8": damage(files.pub, b"\xff\xfe"),
+            "sem identidade": damage(files.node, None),
+        }
+        for name, apply in cases.items():
+            keys = [self.enqueue(), self.enqueue()]
+            undo = apply()
+            with self.subTest(name=name):
+                with self.assertRaises(mesh.MeshError):
+                    self.sync()
+                waiting = [
+                    i["key"] for i in mesh_tasks.load_outbox(self.a) if i["state"] == "PENDING"
+                ]
+                self.assertEqual(waiting, keys)
+            undo()
+            self.sync()
+
     def test_fila_do_par_estragada_deixa_o_pedido_pendente(self):
         self.cut = "volta"
         key = self.enqueue()

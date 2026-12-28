@@ -102,6 +102,10 @@ class StoreError(MeshError):
         self.what = what
 
 
+class SetupError(MeshError):
+    """Falta algo neste nó para chamar qualquer par (ssh, identidade): nada foi enviado."""
+
+
 class LinkError(MeshError):
     """O par não respondeu ou respondeu algo que não é do protocolo: não se sabe se ele agiu."""
 
@@ -311,7 +315,7 @@ def load_identity(paths: Paths) -> Identity | None:
         raise StoreError(files.node, "identidade do nó", "node_id inválido")
     try:
         key = parse_public_key(files.pub.read_text(encoding="utf-8"))
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError, MeshError) as exc:
         raise StoreError(files.pub, "chave pública do nó", exc) from exc
     if not files.key.is_file():
         raise StoreError(files.key, "chave privada do nó", "ausente")
@@ -964,14 +968,14 @@ def call(
             f"par {peer_id} sem endereço: pareie com --host, --port, --user e --host-key"
         )
     if load_identity(paths) is None:
-        raise MeshError("este nó não tem identidade: rode ryx node init --apply")
+        raise SetupError("este nó não tem identidade: rode ryx node init --apply")
     _renew_known_hosts(paths, peer_id)
     message = new_message(kind, now, body)
     argv = ssh_argv(paths, endpoint, peer_id)
     try:
         done = runner(argv, input=json.dumps(message), timeout=CALL_TIMEOUT_S)
     except FileNotFoundError as exc:
-        raise MeshError("ssh não encontrado (no Termux: pkg install openssh)") from exc
+        raise SetupError("ssh não encontrado (no Termux: pkg install openssh)") from exc
     except subprocess.TimeoutExpired as exc:
         raise LinkError(f"par {peer_id} não respondeu em {CALL_TIMEOUT_S}s") from exc
     reply = _parse_reply(done.stdout)

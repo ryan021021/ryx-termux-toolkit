@@ -32,6 +32,7 @@ from ryx.mesh import (
     MeshBusy,
     MeshError,
     RefusedError,
+    SetupError,
     StoreError,
 )
 from ryx.paths import Paths
@@ -490,7 +491,7 @@ def deliver(
         reply = contact(paths, peer, "submit", body, now, caller)
     except LinkError as exc:
         return _update(paths, key, answer_of=peer, error=str(exc)), False
-    except (MeshBusy, StoreError):  # nada a concluir sobre o pedido: continua pendente
+    except (MeshBusy, SetupError, StoreError):  # nada a concluir sobre o pedido: continua pendente
         raise
     except MeshError as exc:  # par revogado ou sem endereço deste lado: repetir não resolve
         return _update(paths, key, answer_of=peer, state=FAILED, error=str(exc)), True
