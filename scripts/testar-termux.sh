@@ -51,7 +51,10 @@ python -m pip install --quiet setuptools
 git clone -q "$PREFIX/tmp/ryx.bundle" ryx
 FIM
 cat >"$PASTA/suite.sh" <<'FIM'
-export LD_PRELOAD="$PREFIX/lib/libtermux-exec.so" LOGNAME=pessoa-de-teste
+export LD_PRELOAD="$PREFIX/lib/libtermux-exec.so"
+# Login no formato do Termux: "system", o da imagem, é palavra comum e acusaria nome pessoal nos arquivos.
+LOGNAME="u0_a$(id -u)"
+export LOGNAME
 [ ! -s "$PREFIX/tmp/ryx-ca.crt" ] || export PIP_CERT="$PREFIX/tmp/ryx-ca.crt"
 cd "$HOME/ryx" && exec python -m unittest discover -v -s "tests/$1" -t .
 FIM

@@ -7,6 +7,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 ## [0.1.0]
 
 ### Adicionado
+- `scripts/testar-termux.sh`: a suíte inteira na imagem oficial do Termux, com um comando. Não substitui o aparelho.
 - `install.sh` mostra o plano e pergunta antes de mudar qualquer coisa; `--yes` dispensa a pergunta e, sem terminal na
   entrada, ele avisa e segue. **Script que chama o `install.sh` num terminal precisa de `--yes`.** O manifesto guarda a
   versão e o commit de origem, e a atualização diz para onde voltar.
@@ -78,6 +79,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 - Testes unitários, de integração, de instalador e de segurança; workflows de CI (testes, lint, segurança).
 
 ### Corrigido
+- `install.sh` e `bootstrap.sh` paravam no Termux quando faltava `TMPDIR` (cron, ssh, serviço), porque o Android não tem
+  `/tmp`. Agora usam `$PREFIX/tmp`.
 - Backup feito com o relógio atrasado continua sendo o mais novo na ordem, e o `prune` não o apaga.
 - `modules.toml`: módulo escrito fora de `[modules]` é recusado, em vez de ignorado calado.
 - Backup: nome com barra invertida ou nomes que colidem não geram mais backup impossível de restaurar; o `prune` não conta

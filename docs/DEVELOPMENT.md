@@ -44,6 +44,7 @@ com `RYX_TEST_LLAMA_SERVER` e `RYX_TEST_GGUF`. O `pip` dos testes de instalador 
 ```sh
 sh scripts/lint.sh                                                        # ruff check e ruff format --check
 shellcheck -s sh install.sh uninstall.sh bootstrap.sh scripts/*.sh
+sh scripts/testar-termux.sh                                               # suíte no Termux oficial (precisa do docker)
 ```
 
 A configuração do ruff está em `pyproject.toml` (`E,F,W,I,B,UP,S`). A CI roda os dois.
