@@ -13,11 +13,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ryx import panel
+from ryx import panel, services
+from ryx.modules import server as server_module
 from ryx.panel import PanelServer
 from ryx.panel_data import Service
 from ryx.taskqueue import open_queue
-from tests.helpers import REPO, make_ctx, write
+from tests.helpers import IS_WINDOWS, REPO, make_ctx, write
+from tests.unit.test_services import FakeSv
 
 HOSTILE = '<img src=x onerror=alert(1)>"\u202e\x1b[2J'
 STATIC = REPO / "src" / "ryx" / "static"
@@ -313,6 +315,88 @@ class WriteTest(PanelServerCase):
             with self.subTest(body):
                 self.assertEqual(self.post(body)[0], 400)
         self.assertEqual(self.state(), "QUEUED")
+
+
+@unittest.skipIf(IS_WINDOWS, "runit só existe no Termux")
+class ServiceWriteTest(PanelServerCase):
+    """ADR-0014: o painel manda em serviço que existe e não cadastra programa."""
+
+    ACTION, LOG = "/api/server/action", "/api/server/log?name="
+
+    def setUp(self):
+        super().setUp()
+        prefix = Path(self._tmp.name) / "usr"
+        root = prefix / "var" / "service"
+        root.mkdir(parents=True)
+        self.sv = FakeSv(root)
+        self.unit = services.Runit(prefix, self.sv, which=lambda c: c, sleep=lambda _s: None)
+        self.unit.create("site", ["/bin/true"], prefix)
+        patcher = mock.patch.object(server_module, "runit", lambda _ctx, _status=None: self.unit)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def order(self, **data):
+        status, _, body = self.post(data, path=self.ACTION)
+        return status, json.loads(body)
+
+    def test_simula_e_depois_liga(self):
+        status, found = self.order(name="site", action="start")
+        self.assertEqual((status, found["applied"], self.sv.up), (200, False, {}))
+        status, found = self.order(name="site", action="start", plan=found["plan"])
+        self.assertEqual((status, found["applied"], list(self.sv.up)), (200, True, ["site"]))
+
+    def test_plano_velho_ou_de_outra_acao_nao_vale(self):
+        plan = self.order(name="site", action="start")[1]["plan"]
+        self.assertEqual(self.order(name="site", action="enable", plan=plan)[0], 409)
+        self.order(name="site", action="start", plan=plan)
+        self.assertEqual(self.order(name="site", action="start", plan=plan)[0], 409)
+        self.assertFalse(self.unit.info("site").enabled)
+
+    def test_sem_prova_nao_liga(self):
+        plan = self.order(name="site", action="start")[1]["plan"]
+        good = {"name": "site", "action": "start", "plan": plan}
+        for headers, session in (
+            ({"X-Ryx-CSRF": None}, True),
+            ({"Origin": "http://evil.example"}, True),
+            ({}, False),
+        ):
+            with self.subTest(headers):
+                status = self.post(good, headers, session, path=self.ACTION)[0]
+                self.assertIn(status, (401, 403))
+        self.assertEqual(self.sv.up, {})
+
+    def test_nao_cadastra_nem_aceita_campo_ou_acao_de_fora(self):
+        bad = [
+            {"name": "site", "action": "create"},
+            {"name": "site", "action": "remove"},
+            {"name": "site", "action": "exit"},
+            {"name": "../site", "action": "start"},
+            {"name": "site\n", "action": "start"},
+            {"name": "site", "action": "start", "command": "id"},
+            {"name": "site"},
+        ]
+        for data in bad:
+            with self.subTest(data):
+                self.assertEqual(self.order(**data)[0], 400)
+        self.assertEqual(self.order(name="outro", action="start")[0], 409)
+        self.assertEqual(self.sv.up, {})
+
+    def test_modulo_desligado_fecha_a_acao_e_o_registro(self):
+        write(self.ctx.paths.config_dir / "modules.toml", "[modules]\nserver = false\n")
+        self.assertEqual(self.order(name="site", action="start")[0], 409)
+        self.assertEqual(self.ask("GET", self.LOG + "site")[0], 409)
+
+    def test_registro_sai_mascarado_e_so_de_servico(self):
+        secret = "sk-" + "a1B2" * 8
+        write(self.unit.logs / "site" / "current", f"{HOSTILE} {secret}\n")
+        status, _, body = self.ask("GET", self.LOG + "site")
+        self.assertEqual(status, 200)
+        self.assertNotIn(secret, body.decode())
+        self.assertNotIn("\x1b", json.loads(body)["lines"][0])
+        for name in ("..%2F..%2Fetc", "outro", "", "site%00"):
+            with self.subTest(name):
+                self.assertEqual(self.ask("GET", self.LOG + name)[0], 409)
+        self.assertEqual(self.ask("GET", self.LOG + "site", session=False)[0], 401)
 
 
 class LimitsTest(PanelServerCase):

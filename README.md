@@ -5,7 +5,8 @@
 KRAKEN MESH é o nome do produto; o pacote e o comando continuam `ryx`.
 
 Toolkit modular de linha de comando para o **Termux** (Android): diagnóstico do ambiente, bloco gerenciado no
-`.bashrc`/`.zshrc`, pacotes recomendados, estado do servidor, rotinas de backup e detecção de CLIs de IA.
+`.bashrc`/`.zshrc`, pacotes recomendados, rotinas de backup e detecção de CLIs de IA. Transforma um celular Android
+em servidor: hospeda programas seus, religa o que cair e aceita SSH só com chave, sem root. O mesh entre aparelhos é opcional.
 
 > **Status: experimental (v0.1.0), sem versão lançada.** Os testes automatizados passam no Linux e no macOS. Em
 > aparelho real só uma versão antiga foi testada; a atual, **ainda não**. Leia [Limitações](#limitações) antes de
@@ -43,7 +44,10 @@ ryx modules                     # módulos ligados e sua estabilidade
 ryx shell install               # simula; com --apply grava o bloco no ~/.bashrc
 ryx shell uninstall --apply     # remove só o bloco do ryx
 ryx packages check              # o que falta dos pacotes recomendados
-ryx server status               # sshd, serviços runit e wake-lock (no Termux)
+ryx server status               # sshd, serviços e wake-lock (no Termux)
+ryx server setup                # simula: SSH só com chave e sshd sempre de pé
+ryx server list                 # seus serviços: no ar, parado ou caindo
+ryx panel                       # painel no navegador do próprio aparelho
 ryx backup create --apply       # backup da config e do estado
 ryx backup verify <arquivo>     # confere manifesto e SHA-256
 ryx automation list             # rotinas fechadas: doctor, backup-config, prune-backups
@@ -68,7 +72,9 @@ Referência completa: [docs/COMMANDS.md](docs/COMMANDS.md).
 
 - A CI roda a suíte no Ubuntu e no macOS. Em aparelho real só houve algumas checagens; o que passou e o que falta
   está em [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
-- O painel (`ryx panel`) é local e simples: só em `127.0.0.1`, com o comando aberto, e a única ação é cancelar tarefa na fila.
+- O painel (`ryx panel`) é local e simples: só em `127.0.0.1`, com o comando aberto, e só cancela tarefa na fila e
+  liga, para ou religa serviço já cadastrado.
+- Celular não é servidor de data center: o Android pode encerrar o Termux, e não há garantia de 24 horas no ar.
 - Sem sistema de plugins e sem agendamento por horário (o `ryx automation crontab` só
   *sugere* linhas). O `ryx scheduler` escolhe em que nó rodar, não quando.
 - `packages install` só funciona no Termux e depende do `pkg`.

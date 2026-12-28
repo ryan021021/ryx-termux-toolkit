@@ -46,8 +46,31 @@ Nomes de pacote seguem `^[a-z0-9][a-z0-9+.-]{0,63}$`.
 
 ## `server`
 
-`ryx server status` — sshd na porta `server.ssh_port`, serviços runit de `server.services` e `termux-wake-lock`.
-Só leitura. Fora do Termux só avisa.
+O celular como servidor (ADR-0014). Só no Termux, sem root; precisa de `pkg install termux-services openssh`.
+
+| Comando | Risco | O que faz |
+|---|---|---|
+| `ryx server status` | leitura | confere sshd na porta `server.ssh_port`, serviços de `server.services` e wake-lock; fora do Termux só avisa |
+| `ryx server list [--json]` | leitura | serviços cadastrados, estado e se ligam sozinhos |
+| `ryx server logs NOME [--lines N]` | leitura | fim do registro, com segredo mascarado |
+| `ryx server setup` | sensível | desliga login por senha no SSH, mantém o sshd de pé; recusa se não houver chave autorizada |
+| `ryx server create NOME [--dir PASTA] --exec PROGRAMA ...` | sensível | cadastra um programa seu; nasce parado |
+| `ryx server start NOME` · `ryx server stop NOME` · `ryx server restart NOME` | sensível | liga, para ou religa, e confere se deu certo |
+| `ryx server enable NOME` · `ryx server disable NOME` | sensível | liga, ou não, junto com o supervisor |
+| `ryx server remove NOME` | sensível | apaga o cadastro feito pelo ryx; o programa e o registro ficam |
+| `ryx server boot status` · `ryx server boot install` · `ryx server boot remove` | sensível; tirar é reversível | script do Termux:Boot que liga o servidor com o aparelho; recusado no perfil `personal` |
+
+Sensível exige `--apply --yes`; sem os dois, só simula. O `--exec` vem por último, porque leva tudo o que vier depois dele.
+O programa roda com as permissões do Termux, sem isolamento, e escolhe o próprio endereço: prefira `127.0.0.1`.
+
+Hospedar um site, do começo ao fim:
+
+```sh
+ryx server setup --apply --yes
+ryx server create site --dir ~/site --apply --yes --exec python -m http.server --bind 127.0.0.1 8080
+ryx server start site --apply --yes
+ryx server enable site --apply --yes
+```
 
 ## `automation`
 
@@ -162,14 +185,15 @@ Mostra o mesmo que `doctor`, `scheduler facts`, `tasks list`, `node list`, `node
 `ryx.log`, se existir. O que não foi medido aparece como "desconhecido". Abrir não chama par pela rede nem modelo de IA:
 para medir a presença use `ryx node check`; para o estado dos adaptadores, `ryx ai status`.
 
-A página tem cinco abas: Geral (avisos, mapa dos pares, medidas e últimas tarefas), Tarefas (com filtro por estado), Mesh,
-Sistema e Registro (do mais novo para o mais antigo). A aba Sistema tem três páginas: Checagens, Políticas (limites do
-perfil, teto de gasto da IA, rotinas e módulos) e Compatibilidade (o que foi detectado neste nó e o que isso libera ou
-bloqueia). A aba Mesh avisa quando a liberação de um par deixou de valer e mostra o comando para liberar de novo. Nada disso
-se muda pelo painel.
+A página tem cinco abas: Servidor (estado, como entrar por SSH, consumo do aparelho, serviços e avisos), Tarefas (com filtro
+por estado), Registro (do ryx e de cada serviço, do mais novo para o mais antigo), Mesh e Sistema. A aba Sistema tem três
+páginas: Checagens, Políticas (limites do perfil, teto de gasto da IA, rotinas e módulos) e Compatibilidade (o que foi
+detectado neste nó e o que isso libera ou bloqueia). A aba Mesh avisa quando a liberação de um par deixou de valer e mostra o
+comando para liberar de novo.
 
-A única ação é cancelar tarefa em `QUEUED`: a tela simula, pede confirmação e faz o mesmo que
-`ryx tasks cancel ID --apply`. Módulo desligado em `modules.toml` some do painel também.
+O painel faz duas coisas, sempre com simulação e confirmação: cancelar tarefa em `QUEUED`, como `ryx tasks cancel ID --apply`, e
+ligar, parar, religar ou marcar para ligar sozinho um serviço já cadastrado, como `ryx server start NOME --apply --yes`.
+Cadastrar e remover serviço, só pela CLI. Módulo desligado em `modules.toml` some do painel também.
 
 ## `ai`
 

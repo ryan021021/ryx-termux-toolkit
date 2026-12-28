@@ -198,19 +198,25 @@ class UninstallTest(ScriptTestCase):
 
     def test_script_de_boot_do_ryx_sai_e_o_alterado_fica(self):
         self.installed()
-        path = boot.boot_file(self.home)
-        path.parent.mkdir(parents=True)
-        text = boot.render("/data/data/com.termux/files/usr", {})
-        path.write_text(text, encoding="utf-8")
+        prefix = "/data/data/com.termux/files/usr"
+        texts = {
+            boot.boot_file(self.home): boot.render(prefix, {}),
+            boot.boot_file(self.home, boot.SERVER): boot.render_server(prefix),
+        }
+        for path, text in texts.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
         self.sh("uninstall.sh", "--dry-run", "--no-pip")
-        self.assertTrue(path.exists())
+        self.assertTrue(all(path.exists() for path in texts))
         self.assertEqual(self.sh("uninstall.sh", "--no-pip")[0], 0)
-        self.assertFalse(path.exists())
-        path.write_text(text + "echo meu\n", encoding="utf-8")
+        self.assertFalse(any(path.exists() for path in texts))
+        for path, text in texts.items():
+            path.write_text(text + "echo meu\n", encoding="utf-8")
         code, out, _ = self.sh("uninstall.sh", "--no-pip")
         self.assertEqual(code, 0)
-        self.assertIn("não tirei o script de boot", out)
-        self.assertTrue(path.exists())
+        for path in texts:
+            self.assertRegex(out, f"não tirei o script de boot.*{path.name}")
+            self.assertTrue(path.exists())
 
     def test_sem_purge_mantem_os_recursos(self):
         self.installed()

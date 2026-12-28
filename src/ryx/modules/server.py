@@ -349,7 +349,7 @@ def action_warning(name: str, action: str, enabled: bool) -> str | None:
     if name == "sshd" and action == "restart":
         return "quem está conectado continua; conexão nova espera alguns segundos"
     if action == "stop" and enabled:
-        return "ele volta quando o supervisor ligar de novo; para evitar, use disable"
+        return "ele volta quando o supervisor ligar de novo; para evitar, tire o 'liga sozinho'"
     return None
 
 

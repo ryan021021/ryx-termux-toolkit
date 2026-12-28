@@ -16,11 +16,17 @@ const TASK = {
   EXPIRED: ["warn", "!", "Venceu"],
 };
 const CHECK = { ok: ["ok", "✓", "Certo"], warn: ["warn", "!", "Aviso"], fail: ["bad", "×", "Falha"] };
-const NODE = {
-  HEALTHY: "Este nó está saudável",
-  DEGRADED: "Este nó funciona, com avisos",
-  BLOCKED: "Este nó tem falha para corrigir",
-  OFFLINE: "Este nó está fora do ar",
+const SERVICE = {
+  RUNNING: ["ok", "✓", "No ar"],
+  STOPPED: ["off", "–", "Parado"],
+  FAILING: ["bad", "×", "Caindo"],
+};
+const ORDER = {
+  start: { title: "Ligar", button: "Ligar", done: "ligado" },
+  stop: { title: "Parar", button: "Parar", done: "parado", danger: true },
+  restart: { title: "Religar", button: "Religar", done: "religado", danger: true },
+  enable: { title: "Ligar sozinho:", button: "Ativar", done: "agora liga sozinho" },
+  disable: { title: "Não ligar mais sozinho:", button: "Desativar", done: "não liga mais sozinho" },
 };
 const CAPABILITY = {
   SUPPORTED: ["ok", "✓", "Disponível"],
@@ -46,7 +52,7 @@ const ADAPTER = {
 const FACT_PROFILE = { personal: "Pessoal", worker: "Trabalho (worker)", dedicated: "Dedicado" };
 
 const $ = (id) => document.getElementById(id);
-const VIEWS = ["geral", "tarefas", "mesh", "sistema", "politicas", "compatibilidade", "registro"];
+const VIEWS = ["servidor", "tarefas", "mesh", "sistema", "politicas", "compatibilidade", "registro"];
 const PARTS = ["sistema", "politicas", "compatibilidade"]; // três páginas dentro da aba Sistema
 const FILTERS = [["", "Todas"], ["QUEUED", "Na fila"], ["RUNNING", "Rodando"], ["SUCCEEDED", "Concluídas"], ["FAILED", "Com falha"], ["CANCELLED", "Canceladas"]];
 const RECENT = 5;
@@ -59,6 +65,7 @@ let csrf = "";
 let loading = false;
 let lastSeen = null;
 let pending = null;
+let source = ""; // de quem é o registro na tela; vazio é o próprio ryx
 
 function el(tag, props, ...children) {
   const node = document.createElement(tag);
@@ -151,40 +158,84 @@ const empty = (text, example) =>
 
 function drawSummary(health) {
   const alerts = health.checks.filter((check) => check.status !== "ok");
-  if (!alerts.length) return [el("p", { class: "quiet", text: `${plural(health.checks.length, "checagem passou", "checagens passaram")}.` })];
+  if (!alerts.length) return [el("p", { class: "quiet", text: `Nada. ${plural(health.checks.length, "checagem passou", "checagens passaram")}.` })];
   alerts.sort((a, b) => (b.status === "fail") - (a.status === "fail"));
-  const list = alerts.slice(0, 3).map((check) => {
+  const list = alerts.slice(0, 4).map((check) => {
     const [tone, mark, label] = CHECK[check.status] || UNKNOWN;
     return el("li", {}, el("span", { class: `mark ${tone}`, role: "img", "aria-label": label, text: mark }),
       el("div", {}, el("p", { class: "why", text: `${check.name}: ${check.detail}` }), check.fix ? el("p", { class: "meta", text: check.fix }) : null));
   });
-  return [el("ul", { class: "alerts" }, list),
-    alerts.length > 3 ? el("a", { class: "more", href: "#sistema", text: `Ver mais ${plural(alerts.length - 3, "aviso", "avisos")}` }) : null];
+  return [el("ul", { class: "alerts" }, list)];
 }
 
-/** Barra só quando há total medido. Com `warn` a cor muda; o número fica sempre à vista. */
-function gauge(percent, warn) {
-  const fill = el("i", { class: warn ? "warn" : null });
+const running = (server) => server.services.filter((item) => item.state === "RUNNING");
+const sshUp = (server) => running(server).some((item) => item.name === "sshd");
+
+function serverTitle(server) {
+  if (server.status !== "ok") return "Estado do servidor desconhecido";
+  if (!server.supported) return "Este sistema não é um servidor ryx";
+  if (!server.installed) return "Falta preparar o servidor";
+  if (server.services.some((item) => item.state === "FAILING")) return "Tem serviço caindo";
+  if (server.supervisor === false) return "Supervisor desligado";
+  return running(server).length ? "Servidor no ar" : "Servidor parado";
+}
+
+function drawServer(server) {
+  const up = known(server.uptime_s) ? `Aparelho ligado há ${span(server.uptime_s)}. ` : "";
+  if (!server.supported) return [el("p", { class: "quiet", text: `${up}Os serviços funcionam no Termux, em qualquer celular Android. Aqui ficam as medidas, as tarefas e o mesh.` })];
+  if (!server.installed) return [el("p", { class: "quiet", text: "Instale o supervisor, que religa o que cair, e depois prepare o acesso por SSH:" }),
+    el("div", { class: "enter" }, copyable("pkg install termux-services openssh"), copyable("ryx server setup"))];
+  const boot = server.boot ? "O servidor liga junto com o celular." : "O servidor não liga junto com o celular.";
+  const enter = !sshUp(server) ? [el("p", { class: "quiet", text: "Ninguém entra por SSH: o sshd não está no ar pelo supervisor." }), copyable("ryx server setup")]
+    : server.address && server.user ? [el("p", { class: "quiet", text: "Para entrar, na mesma rede:" }), copyable(`ssh -p ${server.ssh_port} ${server.user}@${server.address}`)]
+      : [el("p", { class: "quiet", text: "Endereço na rede desconhecido." })];
+  return [el("p", { class: "quiet", text: `${up}${boot}` }), el("div", { class: "enter" }, enter)];
+}
+
+/** Régua de 0 a 100. Sem medida não há régua: só a palavra "desconhecido". */
+function meter(name, percent, value, note, limit, below) {
+  if (!known(percent)) return el("li", {}, el("span", { text: name }), el("span", { class: "value unknown", text: "desconhecido" }));
+  const fill = el("i", { class: (below ? percent < limit : percent > limit) ? "warn" : null });
   fill.style.width = `${Math.min(100, Math.max(0, percent))}%`;
-  return el("div", { class: "gauge", "aria-hidden": "true" }, fill);
+  const mark = el("b", {});
+  mark.style.left = `${limit}%`;
+  return el("li", {}, el("span", { text: name }), el("div", { class: "scale", "aria-hidden": "true" }, fill, mark),
+    el("span", { class: "value", text: value }), el("span", { class: "meta", text: note || "" }));
 }
 
-function drawFacts(node) {
-  const fact = (name, value, note, bar) => el("div", {}, el("dt", { text: name }),
-    el("dd", { class: known(value) ? null : "unknown", text: known(value) ? value : "desconhecido" }),
-    known(value) && note ? el("dd", { class: "meta", text: note }) : null, known(value) ? bar : null);
-  const total = node.mem_total_mb;
-  const free = node.mem_available_mb;
-  const plugged = known(node.charging) ? (node.charging ? "na tomada" : "fora da tomada") : null;
-  return [el("dl", { class: "facts" },
-    fact("Memória livre", known(free) ? size(free) : null, known(total) ? `de ${size(total)}` : null,
-      known(free) && total ? gauge((100 * free) / total, free / total < 0.15) : null),
-    fact("Disco livre", known(node.disk_free_mb) ? size(node.disk_free_mb) : null),
-    fact("Bateria", known(node.battery_percent) ? `${node.battery_percent}%` : null, plugged,
-      known(node.battery_percent) ? gauge(node.battery_percent, node.battery_percent < 20) : null),
-    fact("Temperatura", known(node.temperature_c) ? `${number(node.temperature_c, 1)} °C` : null),
-    fact("Tarefas abertas", known(node.open_tasks) ? number(node.open_tasks) : null),
-    fact("Perfil", FACT_PROFILE[node.profile]))];
+function drawUse(node, server) {
+  const part = (free, total) => (known(free) && total ? Math.round(100 - (100 * free) / total) : null);
+  const memory = part(node.mem_available_mb, node.mem_total_mb);
+  const disk = part(node.disk_free_mb, server.disk_total_mb);
+  const load = server.load_percent;
+  const plugged = known(node.charging) ? (node.charging ? "na tomada" : "fora da tomada") : "tomada desconhecida";
+  const heat = node.temperature_c;
+  return [el("ul", { class: "meters" },
+    meter("Memória", memory, `${memory}%`, known(memory) ? `${size(node.mem_available_mb)} livres` : null, 85),
+    meter("Processador", load, `${load}%`, plural(server.cores || 0, "núcleo", "núcleos"), 90),
+    meter("Disco", disk, `${disk}%`, known(disk) ? `${size(node.disk_free_mb)} livres` : null, 90),
+    node.mobile === false ? null : meter("Bateria", node.battery_percent, `${node.battery_percent}%`, plugged, 20, true),
+    node.mobile === false ? null : meter("Temperatura", heat, known(heat) ? `${number(heat, 1)} °C` : null, "da bateria", 42))];
+}
+
+function drawServices(server) {
+  if (!server.supported) return [empty("Nenhum serviço: este sistema não tem o supervisor do Termux.")];
+  if (!server.installed) return [empty("Os serviços aparecem aqui depois de instalar o supervisor.")];
+  const rows = [...server.services].sort((a, b) => (b.state === "FAILING") - (a.state === "FAILING") || (b.state === "RUNNING") - (a.state === "RUNNING")).map((item) => {
+    const order = (action, look) => el("button", { type: "button", id: `s-${item.name}-${action}`, class: look, "aria-label": `${ORDER[action].button} ${item.name}`, text: ORDER[action].button, on: () => orderService(item, action) });
+    const time = known(item.seconds) ? `há ${span(item.seconds)}` : "";
+    const next = item.enabled ? "disable" : "enable";
+    return el("li", {}, status(SERVICE[item.state] || UNKNOWN),
+      el("div", { class: "body" }, el("p", { class: "what", text: item.name }),
+        el("p", { class: "meta", text: [time, item.managed ? "criado pelo ryx" : null, item.detail].filter(Boolean).join(" · ") })),
+      el("div", { class: "do" },
+        el("button", { type: "button", role: "switch", class: "switch", id: `s-${item.name}-auto`, "aria-checked": String(item.enabled), "aria-label": `Ligar ${item.name} sozinho`, text: "Liga sozinho", on: () => orderService(item, next) }),
+        el("button", { type: "button", class: "plain", text: "Registro", "aria-label": `Registro de ${item.name}`, on: () => { source = item.name; location.hash = "registro"; } }),
+        item.state === "STOPPED" ? order("start", "main") : [order("restart"), order("stop")]));
+  });
+  return [el("ul", { class: "services" }, rows),
+    empty("Para hospedar um programa seu, cadastre pelo terminal:", "ryx server create --help"),
+    server.tip ? el("p", { class: "meta", text: `Para o Android não encerrar o servidor: ${server.tip}.` }) : null];
 }
 
 /** Braço que sai grosso deste nó e afina até o par. Par revogado: o braço para no meio. */
@@ -415,18 +466,42 @@ const drawGates = (gates) => [lines(gates.items.map((item) => el("li", {}, el("s
   status(!item.enabled ? ["off", "–", "Módulo desligado"] : !known(item.ok) ? UNKNOWN : item.ok ? ["ok", "✓", "Liberado"] : ["off", "–", "Bloqueado"]))))];
 
 const LOG_LINE = /^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\S* ([A-Z]+) (.*)$/;
+const SERVICE_LINE = /^(\d{4}-\d\d-\d\d)_(\d\d:\d\d:\d\d)\S* ?(.*)$/; // hora do svlogd, em UTC
 const LOG_TONE = { WARNING: "warn", ERROR: "bad", CRITICAL: "bad" };
 
-function drawLog(log) {
-  if (!log.exists) return [empty("Sem registro em arquivo. Para gravar, rode os comandos com:", "RYX_LOG_FILE=1")];
-  if (!log.lines.length) return [empty("O arquivo de registro está vazio.")];
-  const rows = [...log.lines].reverse().map((line) => {
-    const [, at, level, message] = LOG_LINE.exec(line) || [];
-    return at
-      ? el("li", {}, el("span", { class: "quiet", text: at }), el("span", { class: LOG_TONE[level] || "quiet", text: level }), el("span", { text: message }))
-      : el("li", {}, el("span", { class: "full", text: line }));
-  });
+function logRow(line, service) {
+  if (service) {
+    const [, day, hour, message] = SERVICE_LINE.exec(line) || [];
+    return day ? el("li", { class: "two" }, when(`${day}T${hour}Z`, true), el("span", { text: message })) : el("li", {}, el("span", { class: "full", text: line }));
+  }
+  const [, at, level, message] = LOG_LINE.exec(line) || [];
+  return at
+    ? el("li", {}, el("span", { class: "quiet", text: at }), el("span", { class: LOG_TONE[level] || "quiet", text: level }), el("span", { text: message }))
+    : el("li", {}, el("span", { class: "full", text: line }));
+}
+
+function drawLog(log, from) {
+  if (!log.exists) return [from.name ? empty(`${from.name} ainda não gravou nada.`) : empty("Sem registro em arquivo. Para gravar, rode os comandos com:", "RYX_LOG_FILE=1")];
+  if (!log.lines.length) return [empty("O registro está vazio.")];
+  const rows = [...log.lines].reverse().map((line) => logRow(line, from.name));
   return [el("p", { class: "quiet small", text: `Últimas ${plural(rows.length, "linha", "linhas")}, a mais nova primeiro.` }), el("ul", { class: "log" }, rows)];
+}
+
+async function paintLog() {
+  const names = (latest.server.services || []).map((item) => item.name);
+  if (source && !names.includes(source)) source = "";
+  $("fontes").replaceChildren(...["", ...names].map((name) =>
+    el("button", { type: "button", id: `l-${name || "ryx"}`, "aria-pressed": String(name === source), text: name || "ryx", on: () => { source = name; paintLog().then(() => $(`l-${name || "ryx"}`)?.focus()); } })));
+  if (!source) return draw("registro", [latest.log, { name: "" }], drawLog);
+  if ($("v-registro").hidden) return undefined;
+  const asked = source;
+  let found;
+  try {
+    found = { status: "ok", ...(await ask(`/api/server/log?name=${encodeURIComponent(asked)}`)) };
+  } catch (error) {
+    found = { status: "error", detail: error.message };
+  }
+  return asked === source ? draw("registro", [found, { name: asked }], drawLog) : undefined;
 }
 
 /** `offline`: o aviso some sozinho quando o painel volta a responder. */
@@ -467,16 +542,19 @@ function badge(id, count, tone, label) {
 function paintMap() {
   if (!latest) return;
   const width = Math.round(document.querySelector('[data-body="mapa"]').clientWidth);
-  if (width) draw("mapa", [latest.mesh, width], drawMap);
+  // Sem par não há o que desenhar: a lista abaixo já diz o que fazer.
+  if (width) draw("mapa", [latest.mesh, width], (mesh, room) => (mesh.peers.length ? drawMap(mesh, room) : []));
 }
 
 function paint() {
-  const { health, node, tasks, mesh } = latest;
+  const { health, node, tasks, mesh, server } = latest;
   const named = { names: Object.fromEntries((mesh.peers || []).map((peer) => [peer.id, peer.name])) };
-  $("t-resumo").textContent = (health.status === "ok" && NODE[health.node_state]) || "Estado deste nó desconhecido";
+  $("t-servidor").textContent = serverTitle(server);
+  draw("servidor", [server], drawServer);
+  draw("consumo", [node, server.status === "ok" ? server : { disk_total_mb: null, load_percent: null }], drawUse);
+  draw("servicos", [server], drawServices);
   draw("resumo", [health], drawSummary);
   paintMap();
-  draw("medidas", [node], drawFacts);
   draw("recentes", [tasks, named], drawRecent);
   draw("tarefas", [tasks, named, { state: filter }], drawTasks);
   draw("saida", [latest.outbox, named], drawOutbox);
@@ -489,9 +567,11 @@ function paint() {
   draw("modulos", [latest.modules], drawModules);
   draw("plataforma", [latest.platform], drawPlatform);
   draw("efeitos", [latest.gates], drawGates);
-  draw("registro", [latest.log], drawLog);
+  paintLog();
   const open = (tasks.counts && (tasks.counts.QUEUED || 0) + (tasks.counts.RUNNING || 0)) || 0;
   badge("n-tarefas", open, "", plural(open, "aberta", "abertas"));
+  const falling = (server.services || []).filter((item) => item.state === "FAILING").length;
+  badge("n-servidor", falling, "bad", plural(falling, "serviço caindo", "serviços caindo"));
   const waiting = (mesh.waiting || []).length;
   badge("n-mesh", waiting, "warn", plural(waiting, "decisão esperando você", "decisões esperando você"));
   const wrong = (health.checks || []).filter((check) => check.status !== "ok");
@@ -510,7 +590,7 @@ function show(state) {
 
 /** A aba fica no endereço: recarregar e o botão de voltar funcionam. */
 function route() {
-  const name = location.hash.slice(1) || "geral";
+  const name = location.hash.slice(1).replace("geral", "servidor") || "servidor";
   if (!VIEWS.includes(name)) return;
   for (const view of VIEWS) $(`v-${view}`).hidden = view !== name;
   const part = PARTS.includes(name);
@@ -521,6 +601,7 @@ function route() {
   }
   window.scrollTo(0, 0);
   paintMap();
+  if (latest && name === "registro") paintLog();
 }
 
 async function refresh(byHand) {
@@ -537,7 +618,7 @@ async function refresh(byHand) {
       notice(`${error.message} O que está na tela é das ${lastSeen.toLocaleTimeString("pt-BR")} e pode ter mudado.`, true, true);
     } else {
       notice(error.message, true, true);
-      $("t-resumo").textContent = "Estado deste nó desconhecido";
+      $("t-servidor").textContent = "Estado do servidor desconhecido";
       $("medido").textContent = "Nada lido ainda";
       for (const body of document.querySelectorAll("[data-body]")) body.replaceChildren(el("p", { class: "quiet", text: "Sem dados." }));
     }
@@ -548,44 +629,62 @@ async function refresh(byHand) {
   }
 }
 
-async function simulate(task) {
+/** Simula, mostra o efeito e só libera o botão com o plano na mão. */
+async function confirmOrder({ path, body, title, button, danger, describe, command: same, done, focus }) {
   pending = null;
+  $("t-confirma").textContent = title;
+  $("confirmar").textContent = button;
+  $("confirmar").className = danger ? "danger" : "main";
   $("confirmar").disabled = true;
   $("simulacao").replaceChildren(el("p", { class: "quiet", text: "Simulando…" }));
   $("confirma").showModal();
   $("voltar").focus();
   try {
-    const plan = await ask("/api/tasks/cancel", { id: task.id });
-    pending = { id: task.id, plan: plan.plan };
-    $("simulacao").replaceChildren(
-      el("p", {}, el("strong", { text: `${task.kind} ${task.input}` })),
-      el("p", { text: "Ela sai da fila e não roda mais. O registro continua na lista. Não dá para desfazer; para rodar, crie outra." }),
-      el("p", { class: "meta" }, "O mesmo que ", command(`ryx tasks cancel ${task.id} --apply`)));
+    const plan = await ask(path, body);
+    pending = { path, body: { ...body, plan: plan.plan }, done, focus };
+    $("simulacao").replaceChildren(...describe(plan).filter(Boolean), el("p", { class: "meta" }, "O mesmo que ", command(same)));
     $("confirmar").disabled = false;
   } catch (error) {
-    $("simulacao").replaceChildren(el("p", { class: "why", text: `Não dá para cancelar: ${error.message}` }));
+    $("simulacao").replaceChildren(el("p", { class: "why", text: `Não dá para fazer: ${error.message}` }));
   }
 }
 
-async function confirmCancel() {
+const simulate = (task) => confirmOrder({
+  path: "/api/tasks/cancel", body: { id: task.id }, title: "Cancelar esta tarefa?", button: "Cancelar a tarefa", danger: true,
+  command: `ryx tasks cancel ${task.id} --apply`, done: `Tarefa ${task.id} cancelada.`, focus: `h-${task.id}`,
+  describe: () => [el("p", {}, el("strong", { text: `${task.kind} ${task.input}` })),
+    el("p", { text: "Ela sai da fila e não roda mais. O registro continua na lista. Não dá para desfazer; para rodar, crie outra." })],
+});
+
+const orderService = (item, action) => confirmOrder({
+  path: "/api/server/action", body: { name: item.name, action }, title: `${ORDER[action].title} ${item.name}`, button: ORDER[action].button, danger: ORDER[action].danger,
+  command: `ryx server ${action} ${item.name} --apply --yes`, done: `${item.name}: ${ORDER[action].done}.`, focus: `s-${item.name}-auto`,
+  describe: (plan) => [plan.warning ? el("p", { class: "why", text: `Atenção: ${plan.warning}.` })
+    : el("p", { text: action === "enable" ? "Ele sobe toda vez que o supervisor ligar." : action === "restart" ? "Ele para e volta em seguida." : action === "stop" ? "Ele para agora e só volta quando você ligar." : "Dá para desfazer aqui mesmo." })],
+});
+
+async function confirmPending() {
   if (!pending) return;
   const request = pending;
+  const label = $("confirmar").textContent;
   pending = null;
   $("confirmar").disabled = true;
+  $("confirmar").textContent = "Fazendo…";
   try {
-    await ask("/api/tasks/cancel", request);
-    notice(`Tarefa ${request.id} cancelada.`);
+    await ask(request.path, request.body);
+    notice(request.done);
   } catch (error) {
-    notice(`A tarefa ${request.id} não foi cancelada: ${error.message}`, true);
+    notice(`Não deu certo: ${error.message}`, true);
   }
+  $("confirmar").textContent = label;
   $("confirma").close();
   await refresh();
-  ($(`h-${request.id}`) || $(`f-${filter || "todas"}`))?.focus();
+  ($(request.focus) || $(`f-${filter || "todas"}`))?.focus();
 }
 
 $("atualizar").addEventListener("click", () => refresh(true));
 $("voltar").addEventListener("click", () => $("confirma").close());
-$("confirmar").addEventListener("click", confirmCancel);
+$("confirmar").addEventListener("click", confirmPending);
 $("confirma").addEventListener("close", () => { pending = null; });
 window.addEventListener("hashchange", route);
 new ResizeObserver(paintMap).observe(document.querySelector('[data-body="mapa"]'));

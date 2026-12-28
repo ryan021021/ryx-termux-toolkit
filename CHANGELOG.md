@@ -7,6 +7,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 ## [0.1.0]
 
 ### Adicionado
+- O celular como servidor (ADR-0014): `ryx server` cadastra, liga, para, religa e remove serviços seus, mostra o registro,
+  deixa o SSH só com chave e pode ligar tudo junto com o aparelho. Testado no Termux oficial em contêiner; em aparelho, não.
+- Painel refeito em volta do servidor: estado, consumo, serviços com botões que funcionam e registro de cada um. No celular o
+  menu fica embaixo. O mesh virou uma página opcional.
+- `scripts/testar-mesh-termux.sh`: dois Termux oficiais em contêineres trocando tarefa, passos 5 a 12 do MVP.
 - `scripts/testar-no-aparelho.sh`: teste completo dentro do Termux do aparelho, com o mesmo comando antes e depois de
   fechar o Termux.
 - `scripts/testar-termux.sh`: a suíte inteira na imagem oficial do Termux, com um comando. Não substitui o aparelho.
@@ -81,6 +86,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 - Testes unitários, de integração, de instalador e de segurança; workflows de CI (testes, lint, segurança).
 
 ### Corrigido
+- `ryx server status` podia dizer que o login por senha estava desligado com ele ligado, quando havia `Match` ou `Include`
+  dentro de um arquivo incluído.
+- `ryx tasks run` pulava tarefa se outro processo segurasse a trava; agora espera até 5 s.
+- `ryx scheduler run` mandava a um par a tarefa que já estava na fila deste nó.
+- Terminal fechado na hora de gravar o resultado deixava a tarefa presa em `RUNNING`.
+- Aparelho com duas baterias contava como ligado na tomada; nome de provider com quebra de linha passava na validação.
 - `install.sh` e `bootstrap.sh` paravam no Termux quando faltava `TMPDIR` (cron, ssh, serviço), porque o Android não tem
   `/tmp`. Agora usam `$PREFIX/tmp`.
 - Backup feito com o relógio atrasado continua sendo o mais novo na ordem, e o `prune` não o apaga.

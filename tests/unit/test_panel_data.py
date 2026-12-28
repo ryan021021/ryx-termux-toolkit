@@ -362,9 +362,7 @@ class CompatibilityTest(PanelCase):
             found["Rodar a fila ao ligar o aparelho"],
             (False, "início no boot só existe no Termux"),
         )
-        self.assertEqual(
-            found["Checar o servidor SSH"], (False, "fora do Termux; nada para checar")
-        )
+        self.assertEqual(found["Manter serviços de pé"], (False, "serviços só existem no Termux"))
         self.assertFalse(found["Instalar pacotes"][0])
 
     def test_no_termux_o_boot_depende_do_perfil_e_nada_e_gravado(self):
@@ -380,13 +378,15 @@ class CompatibilityTest(PanelCase):
             found["Rodar a fila ao ligar o aparelho"],
             (True, "script do Termux:Boot: não instalado"),
         )
-        self.assertTrue(found["Checar o servidor SSH"][0])
+        ok, why = found["Manter serviços de pé"]
+        self.assertFalse(ok)
+        self.assertIn("pkg install termux-services", why)
         self.assertEqual(self.lines, [])
 
     def test_no_termux_nao_abre_conexao_com_o_sshd(self):
         self.use(is_termux=True)
         with mock.patch("ryx.modules.server.run_checks", side_effect=AssertionError("conexão")):
-            self.assertTrue(self.gates()["Checar o servidor SSH"][0])
+            self.assertIn("Manter serviços de pé", self.gates())
 
     def test_instalar_pacotes_segue_a_mesma_condicao_do_comando(self):
         """O comando só confere depois do --apply, então a condição do painel é presa aqui."""

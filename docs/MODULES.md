@@ -8,7 +8,7 @@ Todos os módulos estão em estágio **experimental** na `0.1.0`. `config/module
 | `shell` | bloco gerenciado no `.bashrc`/`.zshrc` com atalhos e tema | só com `--apply` (backup antes) | só os temas `default` e `minimal`; arquivos rc vêm de `shell.rc_files` |
 | `diagnostics` | `doctor` e `info` | não | checagem de memória e de disco depende do sistema; fora do Termux alguns itens viram aviso |
 | `packages` | confere/instala pacotes recomendados | só com `--apply`, só no Termux | usa `dpkg-query` e `pkg`; não resolve conflito de repositório |
-| `server` | estado do sshd, serviços runit e wake-lock | não | só leitura; não instala nem reinicia serviço |
+| `server` | sshd só com chave, serviços seus no runit, registro e início com o aparelho | sim, com `--apply --yes` | só no Termux; não isola o programa nem limita memória; o Android pode encerrar tudo |
 | `automation` | rotinas fechadas (`doctor`, `backup-config`, `prune-backups`) linhas de cron sugeridas e script de boot opcional no Termux | só com `--apply` | não existe agendador próprio; o `crontab` apenas imprime |
 | `ai` | detecta CLIs de IA; pergunta ao modelo local e propõe tarefas (ADR-0009) | não | nunca mostra a chave; só sai do aparelho com o adaptador `claude`, desligado por padrão, e com `--share`; não executa o que o modelo sugere |
 | `tasks` | fila persistente de tarefas limitadas (`checksum`, `validate-config`), com recuperação após reinício | só com `--apply`; `tasks.json` em `state/` | duas tarefas embutidas, só de leitura; execução síncrona; um escritor por vez (lock `tasks.lock`) |
