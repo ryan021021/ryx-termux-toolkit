@@ -708,6 +708,28 @@ class CliTest(Base):
         self.assertIn("authorized_keys, linha 1", warning[0])
         self.assertNotIn(self.peer_key.line.split()[1], warning[0])
 
+    def test_ambiente_ruim_nao_impede_revogar(self):
+        """PYTHONPATH com `:` sobrando não serve para a linha, mas o acesso tem de cair já."""
+        other_id, other_key = secrets.token_hex(8), mesh.parse_public_key(key_line())
+        self.pair()
+        self.pair(other_id, other_key)
+        args = self.args(action="revoke", peer_id=self.peer_id, apply=True)
+        with mock.patch.dict(os.environ, {"PYTHONPATH": "/x:"}):
+            with self.assertRaisesRegex(node.UserError, "já é recusado.*PYTHONPATH"):
+                node.run(args, self.ctx)
+        self.assertEqual(mesh.load_peers(self.paths)[self.peer_id]["state"], "REVOKED")
+        with mock.patch.dict(os.environ, {"PYTHONPATH": ""}):
+            node.run(args, self.ctx)
+        self.assertNotIn(self.peer_key.line, self.authorized())
+        self.assertIn(other_key.line, self.authorized())
+
+    def test_ambiente_ruim_nao_atrapalha_quando_nao_sobra_par(self):
+        args = self.args(action="revoke", peer_id=self.peer_id, apply=True)
+        self.pair()
+        with mock.patch.dict(os.environ, {"PYTHONPATH": "/x:"}):
+            node.run(args, self.ctx)
+        self.assertNotIn(self.peer_key.line, self.authorized())
+
     def test_parear_chave_revogada_pela_cli(self):
         self.pair()
         mesh.revoke(self.paths, self.home, self.peer_id, self.command)

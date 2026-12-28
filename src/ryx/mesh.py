@@ -635,17 +635,21 @@ def _renew_known_hosts(paths: Paths, peer_id: str) -> None:
 
 
 def _sync(
-    paths: Paths, home: Path, peers: dict[str, dict[str, Any]], command: str, peers_first: bool
+    paths: Paths,
+    home: Path,
+    peers: dict[str, dict[str, Any]],
+    command: str | None,
+    peers_first: bool,
 ) -> Path | None:
     """Grava pares, known_hosts e o bloco. Corte no meio sempre deixa o lado sem acesso.
 
     Na revogação, os pares vão primeiro: o RPC já recusa. No pareamento, vão por último: linha
-    sem par no registro não vale nada.
+    sem par no registro não vale nada. Sem `command`, ele é montado só se sobrar par autorizado.
     """
     if peers_first:
         save_peers(paths, peers)
     authorized = any(p["state"] == "AUTHORIZED" for p in peers.values())
-    block = render_block(peers, command) if authorized else None
+    block = render_block(peers, command or forced_command()) if authorized else None
     old, new = _plan_authorized_keys(home, block)
     save_text_private(mesh_files(paths).known_hosts, _known_hosts_text(peers))
     backup = _write_authorized_keys(paths, home, old, new)
@@ -695,8 +699,9 @@ def apply_pair(
 
 
 def revoke(
-    paths: Paths, home: Path, peer_id: str, command: str, now: Clock = time.time
+    paths: Paths, home: Path, peer_id: str, command: str | None = None, now: Clock = time.time
 ) -> Path | None:
+    """Corta o acesso primeiro: ambiente ou arquivo ruim não pode impedir a revogação."""
     files = mesh_files(paths)
     with locked(files):
         peers = load_peers(paths)
@@ -710,7 +715,13 @@ def revoke(
             peer.pop("endpoint", None)
             peer.pop("grants", None)
         # Revogação cortada no meio deixa a linha do par: repetir o comando termina o serviço.
-        backup = _sync(paths, home, peers, command, peers_first=True)
+        try:
+            backup = _sync(paths, home, peers, command, peers_first=True)
+        except MeshError as exc:
+            raise MeshError(
+                f"o par {peer_id} já é recusado neste nó, mas a linha dele pode ter ficado no "
+                f"authorized_keys: {exc}. Corrija e repita o comando"
+            ) from exc
         if repeated and backup is None:
             raise MeshError(f"par já revogado: {peer_id}")
         return backup

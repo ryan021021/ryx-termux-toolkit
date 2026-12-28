@@ -132,7 +132,7 @@ class Revocation:
 
 
 def revoke(
-    paths: Paths, home: Path, peer_id: str, command: str, now: Clock = time.time
+    paths: Paths, home: Path, peer_id: str, command: str | None = None, now: Clock = time.time
 ) -> Revocation:
     """`mesh.revoke` completo: também esvazia a fila do par e diz se a chave dele sobrou solta."""
     backup = mesh.revoke(paths, home, peer_id, command, now)
