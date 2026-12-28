@@ -7,6 +7,7 @@ evidência dizendo por quê; comando que não respondeu é TEMPORARILY_UNAVAILAB
 from __future__ import annotations
 
 import json
+import math
 import shutil
 import sys
 from collections.abc import Callable
@@ -124,6 +125,15 @@ def probe_readable(
     return cap(SUPPORTED, f"{path} legível")
 
 
+def battery_json(result: tuple[int, str] | None) -> dict | None:
+    """A resposta do termux-battery-status, ou None se não for um objeto JSON."""
+    try:
+        data = json.loads(result[1]) if result is not None and result[0] == 0 else None
+    except (ValueError, RecursionError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def probe_battery(
     is_termux: bool, which: Which = shutil.which, status: Status = run_status, now: Clock = utcnow
 ) -> Capability:
@@ -140,15 +150,11 @@ def probe_battery(
             TEMPORARILY_UNAVAILABLE,
             f"{BATTERY_COMMAND} não respondeu (o app Termux:API está instalado?)",
         )
-    code, out = result
-    try:
-        data = json.loads(out) if code == 0 else None
-    except ValueError:
-        data = None
-    if not isinstance(data, dict):
-        return cap(UNKNOWN, f"{BATTERY_COMMAND} não devolveu JSON (código {code})")
+    data = battery_json(result)
+    if data is None:
+        return cap(UNKNOWN, f"{BATTERY_COMMAND} não devolveu JSON (código {result[0]})")
     level = data.get("percentage")
-    if not isinstance(level, (int, float)) or isinstance(level, bool):
+    if not isinstance(level, (int, float)) or isinstance(level, bool) or not math.isfinite(level):
         return cap(UNKNOWN, f"{BATTERY_COMMAND} respondeu sem o nível da bateria")
     return cap(SUPPORTED, f"{level}%")
 
@@ -168,14 +174,9 @@ def read_charging(
     result = status([BATTERY_COMMAND])
     if result is None:
         return None, f"{BATTERY_COMMAND} não respondeu"
-    code, out = result
-    try:
-        data = json.loads(out) if code == 0 else None
-    except ValueError:
-        data = None
-    plugged = data.get("plugged") if isinstance(data, dict) else None
+    plugged = (battery_json(result) or {}).get("plugged")
     if not isinstance(plugged, str) or not plugged:
-        return None, f"{BATTERY_COMMAND} não informou se está na tomada (código {code})"
+        return None, f"{BATTERY_COMMAND} não informou se está na tomada (código {result[0]})"
     return plugged != "UNPLUGGED", f"plugged={plugged}"
 
 

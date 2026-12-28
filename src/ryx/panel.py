@@ -24,6 +24,7 @@ from typing import Any
 from urllib.parse import parse_qs
 
 from ryx.panel_data import KNOWN_ERRORS, Service, clean
+from ryx.services import ACTIONS, NAME_RE
 
 HOST = "127.0.0.1"
 REQUEST_TIMEOUT_S = 10  # para o pedido inteiro chegar, não por leitura
@@ -32,6 +33,7 @@ MAX_BODY_BYTES = 1024
 MAX_CONNECTIONS = 16
 TASK_ID_RE = re.compile(r"[0-9a-f]{12}")
 PLAN_RE = re.compile(r"[0-9a-f]{64}")
+ACTION_PATHS = ("/api/tasks/cancel", "/api/server/action")
 CSRF_HEADER = "X-Ryx-CSRF"
 ASSETS = {
     "/": ("panel.html", "text/html; charset=utf-8"),
@@ -271,17 +273,27 @@ class PanelHandler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.OK, *self.server.assets[path])
         elif path == "/api/state":
             self._json(HTTPStatus.OK, {**self.server.service.snapshot(), "csrf": self.server.csrf})
-        elif path == "/api/tasks/cancel":
+        elif path == "/api/server/log":
+            name = self._param(query, "name")
+            try:
+                self._json(HTTPStatus.OK, self.server.service.service_log(name))
+            except KNOWN_ERRORS as exc:
+                raise Refused(HTTPStatus.CONFLICT, clean(str(exc))) from exc
+        elif path in ACTION_PATHS:
             raise Refused(HTTPStatus.METHOD_NOT_ALLOWED, "método não aceito")
         else:
             raise Refused(HTTPStatus.NOT_FOUND, "não existe")
 
+    @staticmethod
+    def _param(query: str, name: str) -> str:
+        try:
+            return parse_qs(query, max_num_fields=4).get(name, [""])[0]
+        except ValueError:
+            return ""
+
     def _enter(self, query: str) -> None:
         """Troca o token do endereço, que vale uma vez, pelo cookie, e limpa o endereço."""
-        try:
-            token = parse_qs(query, max_num_fields=4).get("token", [""])[0]
-        except ValueError:
-            token = ""
+        token = self._param(query, "token")
         extra = {"Location": "/"}
         if self.server.use_entry(token):
             value = f"{self._cookie_name}={self.server.session}"
@@ -296,29 +308,39 @@ class PanelHandler(BaseHTTPRequestHandler):
         self._check_session()
         if not same(self.headers.get(CSRF_HEADER, ""), self.server.csrf):
             raise Refused(HTTPStatus.FORBIDDEN, "pedido sem a prova desta sessão")
-        if self.path != "/api/tasks/cancel":
-            known = self.path in self.server.assets or self.path == "/api/state"
+        if self.path not in ACTION_PATHS:
+            known = self.path in (*self.server.assets, "/api/state", "/api/server/log")
             status = HTTPStatus.METHOD_NOT_ALLOWED if known else HTTPStatus.NOT_FOUND
             raise Refused(status, "método não aceito" if known else "não existe")
         if self.headers.get("Content-Type", "") != "application/json":
             raise Refused(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "envie JSON")
-        task_id, plan = self._read_cancel(body)
+        service = self.server.service
         try:
-            self._json(HTTPStatus.OK, self.server.service.cancel(task_id, plan))
+            if self.path == "/api/tasks/cancel":
+                data = self._read(body, "id")
+                if not TASK_ID_RE.fullmatch(data["id"]):
+                    raise Refused(HTTPStatus.BAD_REQUEST, "id de tarefa inválido")
+                self._json(HTTPStatus.OK, service.cancel(data["id"], data.get("plan")))
+            else:
+                data = self._read(body, "name", "action")
+                if not NAME_RE.fullmatch(data["name"]) or data["action"] not in ACTIONS:
+                    raise Refused(HTTPStatus.BAD_REQUEST, "serviço ou ação inválidos")
+                found = service.service_action(data["name"], data["action"], data.get("plan"))
+                self._json(HTTPStatus.OK, found)
         except KNOWN_ERRORS as exc:
             raise Refused(HTTPStatus.CONFLICT, clean(str(exc))) from exc
 
     @staticmethod
-    def _read_cancel(body: bytes) -> tuple[str, str | None]:
+    def _read(body: bytes, *names: str) -> dict[str, str]:
+        """Objeto só com estes campos, todos texto, e `plan` se vier."""
         try:
             data = json.loads(body)
         except (ValueError, RecursionError) as exc:
             raise Refused(HTTPStatus.BAD_REQUEST, "JSON inválido") from exc
-        if not isinstance(data, dict) or not {"id"} <= set(data) <= {"id", "plan"}:
+        if not isinstance(data, dict) or not set(names) <= set(data) <= {*names, "plan"}:
             raise Refused(HTTPStatus.BAD_REQUEST, "campos inválidos")
-        task_id, plan = data["id"], data.get("plan")
-        if not isinstance(task_id, str) or not TASK_ID_RE.fullmatch(task_id):
-            raise Refused(HTTPStatus.BAD_REQUEST, "id de tarefa inválido")
-        if "plan" in data and (not isinstance(plan, str) or not PLAN_RE.fullmatch(plan)):
+        if not all(isinstance(value, str) for value in data.values()):
+            raise Refused(HTTPStatus.BAD_REQUEST, "campos inválidos")
+        if "plan" in data and not PLAN_RE.fullmatch(data["plan"]):
             raise Refused(HTTPStatus.BAD_REQUEST, "plano inválido")
-        return task_id, plan
+        return data

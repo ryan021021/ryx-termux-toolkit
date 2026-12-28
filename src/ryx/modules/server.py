@@ -1,21 +1,32 @@
-"""Estado do servidor no Termux (sshd, serviços runit, wake-lock). Só leitura."""
+"""O celular como servidor: estado do sshd e serviços da pessoa no runit do Termux (ADR-0014)."""
 
 from __future__ import annotations
 
 import argparse
+import functools
 import glob
+import json
 import os
 import re
+import shlex
 import shutil
 import socket
+import time
 from collections.abc import Callable
 from pathlib import Path
 
-from ryx.modules import FAIL, OK, WARN, Check, UserError, report
-from ryx.platform import run_text
+from ryx import boot, services
+from ryx.logger import redact
+from ryx.modules import FAIL, OK, WARN, Check, UserError, add_apply_flags, report
+from ryx.modules.shell import write_atomic
+from ryx.permissions import Risk, decide, inside
+from ryx.platform import run_status, run_text
 from ryx.registry import Context, ModuleSpec
+from ryx.text import printable
 
-SPEC = ModuleSpec("server", "Estado do servidor no Termux: sshd, serviços, wake-lock (só leitura)")
+SPEC = ModuleSpec(
+    "server", "Servidor no celular: SSH, serviços seus, registro e início com o aparelho"
+)
 SERVICE_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 CONNECT_TIMEOUT_S = 1.0
 DIRECTIVE_RE = re.compile(r"\s*([A-Za-z][A-Za-z0-9]*)(?:\s*=\s*|\s+)(.*)")
@@ -83,10 +94,12 @@ def _directive(line: str) -> tuple[str, list[str]] | None:
     return (key, values) if values else None
 
 
-def _first_wins(lines: list[str], settings: dict[str, str]) -> bool:
+def _first_wins(
+    lines: list[str], settings: dict[str, str], main: Path | None = None, depth: int = 0
+) -> None:
     """A primeira ocorrência vale, menos ListenAddress (junta todas).
 
-    Para no `Match`: devolve False.
+    `Match` vale até o fim do arquivo em que está, e só ele para. Com `main`, segue `Include`.
     """
     for raw in lines:
         found = _directive(raw)
@@ -94,12 +107,18 @@ def _first_wins(lines: list[str], settings: dict[str, str]) -> bool:
             continue
         key, value = found[0], " ".join(found[1])
         if key == "match":
-            return False
-        if key == "listenaddress":
+            return
+        if key == "include" and main is not None:
+            for path in _include_files(main, found[1]) if depth < MAX_INCLUDE_DEPTH else []:
+                try:
+                    text = path.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                _first_wins(text.splitlines(), settings, main, depth + 1)
+        elif key == "listenaddress":
             settings["listenaddress"] = f"{settings.get('listenaddress', '')} {value}".strip()
         else:
             settings.setdefault(key, value)
-    return True
 
 
 def _include_files(main: Path, patterns: list[str]) -> list[Path]:
@@ -113,7 +132,7 @@ def _include_files(main: Path, patterns: list[str]) -> list[Path]:
     return found
 
 
-def _match_password(path: Path, inside: bool = False, depth: int = 0) -> bool:
+def _match_password(path: Path, main: Path, inside: bool = False, depth: int = 0) -> bool:
     """Algum bloco `Match` religa a senha? O `sshd -T` só mostra a parte global."""
     if depth > MAX_INCLUDE_DEPTH:
         return False
@@ -126,8 +145,8 @@ def _match_password(path: Path, inside: bool = False, depth: int = 0) -> bool:
         if key == "match":
             inside = True
         elif key == "include":
-            files = _include_files(path, values)
-            if any(_match_password(item, inside, depth + 1) for item in files):
+            files = _include_files(main, values)  # o sshd sempre parte da pasta do principal
+            if any(_match_password(item, main, inside, depth + 1) for item in files):
                 return True
         elif inside and key in PASSWORD_KEYS and values[0].lower() != "no":
             return True
@@ -144,7 +163,7 @@ def read_sshd_settings(
     """
     settings = _global_settings(prefix, runner)
     etc = (prefix or Path("/")) / "etc" / "ssh" / "sshd_config"
-    if settings is not None and _match_password(etc):
+    if settings is not None and _match_password(etc, etc):
         settings[MATCH_RELAXES] = "yes"
     return settings
 
@@ -164,18 +183,7 @@ def _global_settings(
         lines = main.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return None
-    for line in lines:
-        found = _directive(line)
-        if found is not None and found[0] == "include":
-            for inc in _include_files(main, found[1]):
-                try:
-                    text = inc.read_text(encoding="utf-8", errors="replace")
-                    if not _first_wins(text.splitlines(), settings):
-                        break
-                except OSError:
-                    continue
-        elif not _first_wins([line], settings):
-            break
+    _first_wins(lines, settings, main)
     return settings or None
 
 
@@ -304,10 +312,411 @@ def run_checks(
     return checks
 
 
+# ---- serviços da pessoa -------------------------------------------------------------------------
+
+DROP_IN = "00-ryx.conf"  # a primeira ocorrência vale: o nome vem antes dos outros
+HARDENING = """# Gerenciado pelo ryx (ryx server setup). Só entra quem tem chave.
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+MaxAuthTries 3
+"""
+STATE_TEXT = {
+    services.RUNNING: "rodando",
+    services.STOPPED: "parado",
+    services.FAILING: "caindo e religando",
+    services.UNKNOWN: "desconhecido",
+}
+DONE_TEXT = {
+    "start": "ligado",
+    "stop": "parado",
+    "restart": "religado",
+    "enable": "vai ligar junto com o supervisor",
+    "disable": "não liga mais sozinho",
+}
+
+
+def runit(ctx: Context, status: services.Status = run_status) -> services.Runit:
+    if not ctx.platform.is_termux or not ctx.platform.prefix:
+        raise UserError("serviços só existem no Termux")
+    return services.Runit(Path(ctx.platform.prefix), status)
+
+
+def action_warning(name: str, action: str, enabled: bool) -> str | None:
+    """O efeito que a pessoa pode não esperar."""
+    if name == "sshd" and action in ("stop", "disable"):
+        return "sem o sshd ninguém entra por SSH, nem os outros nós do mesh"
+    if name == "sshd" and action == "restart":
+        return "quem está conectado continua; conexão nova espera alguns segundos"
+    if action == "stop" and enabled:
+        return "ele volta quando o supervisor ligar de novo; para evitar, use disable"
+    return None
+
+
+def act(ctx: Context, name: str, action: str, apply: bool, yes: bool) -> bool:
+    """Usada pela CLI e pelo painel: a mesma conferência e o mesmo `decide`. True se gravou."""
+    unit = runit(ctx)
+    unit.require()
+    before = unit.info(name)
+    warning = action_warning(name, action, before.enabled)
+    decision = decide(Risk.SENSITIVE, apply, yes)
+    if not decision.execute:
+        ctx.out(f"[simulação] {action} {name}, hoje {STATE_TEXT[before.state]} ({decision.reason})")
+        if warning:
+            ctx.out(f"atenção: {warning}")
+        return False
+    after = unit.act(name, action)
+    ctx.logger.info("serviço %s: %s", name, action)
+    now = f" (agora {STATE_TEXT[after.state]})" if action in ("enable", "disable") else ""
+    ctx.out(f"{name}: {DONE_TEXT[action]}{now}")
+    if warning:
+        ctx.out(f"atenção: {warning}")
+    return True
+
+
+def _list(ctx: Context, args: argparse.Namespace) -> int:
+    unit = runit(ctx)
+    unit.require()
+    found = unit.list()
+    if args.json:
+        ctx.out(json.dumps([item.as_dict() for item in found], ensure_ascii=False))
+        return 0
+    if not found:
+        ctx.out("nenhum serviço cadastrado; veja: ryx server create --help")
+    for item in found:
+        auto = "liga sozinho" if item.enabled else "só à mão"
+        since = f" há {item.seconds} s" if item.seconds is not None else ""
+        owner = ", do ryx" if item.managed else ""
+        note = f": {item.detail}" if item.detail else ""
+        ctx.out(f"{item.name}: {STATE_TEXT[item.state]}{since} ({auto}{owner}){note}")
+    return 0
+
+
+def _logs(ctx: Context, args: argparse.Namespace) -> int:
+    lines = runit(ctx).tail(args.name, args.lines)
+    if lines is None:
+        ctx.out(f"{args.name} ainda não gravou registro")
+        return 0
+    for line in lines:
+        ctx.out(redact(printable(redact(line), 2000)))
+    return 0
+
+
+def _create(ctx: Context, args: argparse.Namespace) -> int:
+    unit = runit(ctx)
+    folder = Path(args.dir).expanduser().resolve() if args.dir else ctx.paths.home
+    command = unit.prepare(args.name, args.program, folder)
+    decision = decide(Risk.SENSITIVE, args.apply, args.yes)
+    if not decision.execute:
+        ctx.out(f"[simulação] cadastrar o serviço {args.name} ({decision.reason}):")
+        ctx.out(f"  programa: {shlex.join(command)}")
+        ctx.out(f"  pasta: {folder}")
+        ctx.out(
+            "  nasce parado; o programa roda com as mesmas permissões do Termux, sem isolamento"
+        )
+        ctx.out("  quem define o endereço e a porta é o programa: prefira 127.0.0.1")
+        return 0
+    unit.create(args.name, command, folder)
+    ctx.logger.info("serviço %s cadastrado", args.name)
+    ctx.out(f"{args.name}: cadastrado, parado")
+    ctx.out(f"para ligar agora: ryx server start {args.name} --apply --yes")
+    ctx.out(f"para ligar sempre: ryx server enable {args.name} --apply --yes")
+    return 0
+
+
+def _remove(ctx: Context, args: argparse.Namespace) -> int:
+    unit = runit(ctx)
+    unit.check_removable(args.name)
+    decision = decide(Risk.SENSITIVE, args.apply, args.yes)
+    if not decision.execute:
+        ctx.out(f"[simulação] parar e apagar o cadastro de {args.name} ({decision.reason})")
+        return 0
+    unit.remove(args.name)
+    ctx.logger.info("serviço %s removido", args.name)
+    ctx.out(f"{args.name}: removido; o programa e o registro em {unit.logs / args.name} ficaram")
+    return 0
+
+
+# ---- preparo do SSH -----------------------------------------------------------------------------
+
+
+def _password_off(settings: dict[str, str] | None, home: Path) -> bool:
+    found = {check.name: check.status for check in sshd_config_checks(settings, home)}
+    return found.get("sshd senha") == OK
+
+
+def _harden(prefix: Path, home: Path, runner: Callable[[list[str]], str | None]) -> None:
+    """Grava, pergunta ao sshd se a config vale e volta atrás se não valer."""
+    path = prefix / "etc" / "ssh" / "sshd_config.d" / DROP_IN
+    if path.is_symlink() or (path.exists() and path.read_text("utf-8", "replace") != HARDENING):
+        raise UserError(f"{path} já existe e não é do ryx; confira à mão")
+    existed = path.exists()
+    write_atomic(path, HARDENING)
+    settings = read_sshd_settings(prefix, runner)
+    if runner(["sshd", "-t"]) is None or not _password_off(settings, home):
+        if not existed:
+            path.unlink(missing_ok=True)
+        raise UserError("o sshd não aceitou a proteção; desfiz a mudança. Confira com: sshd -t")
+
+
+def _setup(
+    ctx: Context,
+    args: argparse.Namespace,
+    runner: Callable[[list[str]], str | None] = run_text,
+    status: services.Status = run_status,
+) -> int:
+    """Deixa o celular pronto para receber acesso: supervisor, senha desligada e sshd de pé."""
+    unit = runit(ctx, status)
+    home = ctx.paths.home
+    if shutil.which("sshd") is None:
+        raise UserError("falta o servidor SSH; instale com: pkg install openssh")
+    unit.require()
+    keys = {check.name: check for check in sshd_config_checks({}, home)}["sshd chaves"]
+    if keys.status != OK:
+        raise UserError(
+            "nenhuma chave em ~/.ssh/authorized_keys: desligar a senha agora trancaria você para "
+            "fora. No outro aparelho rode: ssh-copy-id -p 8022 ENDEREÇO_DESTE"
+        )
+    hardened = _password_off(read_sshd_settings(unit.prefix, runner), home)
+    sshd = unit.info("sshd")
+    port = ctx.config.get("server", "ssh_port")
+    # sshd de pé fora do supervisor (aberto à mão): ligar outro brigaria pela porta.
+    outside = sshd.state != services.RUNNING and port_open(port)
+    steps = []
+    if not hardened:
+        steps.append(f"desligar login por senha no SSH ({DROP_IN}); entra só quem tem chave")
+    if not sshd.enabled:
+        steps.append("ligar o sshd sempre que o supervisor ligar")
+    if sshd.state != services.RUNNING and not outside:
+        steps.append(f"ligar o sshd agora, na porta {port}, para a rede em que o aparelho estiver")
+    elif not hardened and sshd.state == services.RUNNING:
+        steps.append("religar o sshd para valer a config nova")
+    if outside:
+        ctx.out(
+            "o sshd já está de pé, mas fora do supervisor; ele passa a mandar no próximo início"
+        )
+    if not steps:
+        ctx.out("nada a fazer: SSH só com chave e sshd no supervisor")
+        return 0
+    decision = decide(Risk.SENSITIVE, args.apply, args.yes)
+    if not decision.execute:
+        ctx.out(f"[simulação] preparar o servidor ({decision.reason}):")
+        for step in steps:
+            ctx.out(f"  - {step}")
+        return 0
+    if not hardened:
+        _harden(unit.prefix, home, runner)
+    if not sshd.enabled:
+        unit.act("sshd", "enable")
+    if sshd.state != services.RUNNING and not outside:
+        unit.act("sshd", "start")
+    elif not hardened and sshd.state == services.RUNNING:
+        unit.act("sshd", "restart")
+    for step in steps:
+        ctx.out(f"feito: {step}")
+    ctx.logger.info("servidor preparado")
+    return 0
+
+
+def _boot(ctx: Context, args: argparse.Namespace) -> int:
+    home = ctx.paths.home
+    path, found = boot.boot_file(home, boot.SERVER), boot.inspect(home, boot.SERVER)
+    if args.boot_action == "status":
+        ctx.out(f"{path}: {found}")
+        if found == boot.MANAGED:
+            ctx.out("só roda com o app Termux:Boot instalado e aberto uma vez; o ryx não confere")
+        return 0
+    if found == boot.FOREIGN:
+        raise UserError(f"{path} {found}; não mexo nele. Resolva à mão")
+    if args.boot_action == "remove":
+        if found == boot.MISSING:
+            ctx.out(f"{path}: nada a fazer")
+            return 0
+        decision = decide(Risk.REVERSIBLE, args.apply, args.yes)
+        if not decision.execute:
+            ctx.out(f"[simulação] apagar {path} ({decision.reason})")
+            return 0
+        path.unlink()
+        ctx.out(f"{path}: apagado")
+        return 0
+    unit = runit(ctx)
+    unit.require()
+    if ctx.config.get("worker", "profile") == "personal":
+        raise UserError(
+            "perfil personal não liga nada no boot; se este aparelho é o servidor, "
+            'ponha [worker] profile = "dedicated" na config'
+        )
+    if not inside(home, path):
+        raise UserError(f"{path} aponta para fora do HOME; não gravo ali")
+    text = boot.render_server(str(unit.prefix))
+    decision = decide(Risk.SENSITIVE, args.apply, args.yes)
+    if not decision.execute:
+        ctx.out(f"[simulação] gravar {path} ({decision.reason}):")
+        for line in text.splitlines():
+            ctx.out(f"  {line}")
+        return 0
+    write_atomic(path, text)
+    path.chmod(0o700)
+    ctx.out(f"{path}: gravado; liga o servidor junto com o aparelho e segura ele acordado")
+    ctx.out("falta instalar o app Termux:Boot e abrir uma vez; o ryx não confere isso")
+    return 0
+
+
+# ---- visão geral --------------------------------------------------------------------------------
+
+# Economia de bateria muda de nome por fabricante. É orientação, não medida.
+VENDOR_TIPS = {
+    "samsung": "em Bateria, tire o Termux de 'Apps em suspensão'",
+    "xiaomi": "ligue 'Início automático' para o Termux",
+    "redmi": "ligue 'Início automático' para o Termux",
+    "poco": "ligue 'Início automático' para o Termux",
+    "huawei": "em 'Inicialização de apps', passe o Termux para manual",
+    "honor": "em 'Inicialização de apps', passe o Termux para manual",
+    "oppo": "permita 'Início automático' e atividade em segundo plano",
+    "realme": "permita 'Início automático' e atividade em segundo plano",
+    "oneplus": "permita 'Início automático' e atividade em segundo plano",
+    "vivo": "permita 'Início automático' e consumo alto em segundo plano",
+}
+ANY_TIP = "nas configurações do app Termux, em Bateria, escolha 'Sem restrições'"
+
+
+@functools.lru_cache(maxsize=8)  # o fabricante não muda, e cada consulta abre um processo
+def battery_tip(runner: Callable[[list[str]], str | None] = run_text) -> str:
+    maker = (runner(["getprop", "ro.product.manufacturer"]) or "").strip().lower()
+    extra = VENDOR_TIPS.get(maker)
+    return f"{ANY_TIP}; e {extra}" if extra else ANY_TIP
+
+
+def lan_address() -> str | None:
+    """IP deste aparelho na rede. `connect` em UDP só escolhe a rota: nenhum pacote sai."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("192.0.2.1", 9))  # endereço reservado para documentação
+            found = sock.getsockname()[0]
+    except OSError:
+        return None
+    return None if found.startswith(("127.", "0.")) else found
+
+
+def login_name() -> str | None:
+    try:
+        import pwd
+
+        return pwd.getpwuid(os.getuid()).pw_name
+    except (ImportError, KeyError, AttributeError):
+        return None
+
+
+def uptime_s() -> int | None:
+    """Desde que o aparelho ligou, contando o tempo dormindo. Funciona onde /proc é fechado."""
+    clock = getattr(time, "CLOCK_BOOTTIME", None)
+    return int(time.clock_gettime(clock)) if clock is not None else None
+
+
+def load_percent(path: Path = Path("/proc/loadavg")) -> int | None:
+    """Carga do último minuto sobre os núcleos. O Android novo nega a leitura: fica None."""
+    try:
+        load = float(path.read_text(encoding="ascii").split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
+    return round(100 * load / (os.cpu_count() or 1))
+
+
+def disk_total_mb(folder: Path) -> int | None:
+    try:
+        return shutil.disk_usage(folder).total // (1024 * 1024)
+    except OSError:
+        return None
+
+
+def overview(ctx: Context) -> dict[str, object]:
+    """O servidor de relance, para o painel. O que não deu para medir sai como None."""
+    port = ctx.config.get("server", "ssh_port")
+    found: dict[str, object] = {
+        "supported": ctx.platform.is_termux,
+        "installed": False,
+        "supervisor": None,
+        "services": [],
+        "uptime_s": uptime_s(),
+        "load_percent": load_percent(),
+        "cores": os.cpu_count(),
+        "disk_total_mb": disk_total_mb(ctx.paths.home),
+        "address": lan_address(),
+        "user": login_name(),
+        "ssh_port": port,
+        "boot": boot.inspect(ctx.paths.home, boot.SERVER) == boot.MANAGED,
+        "tip": None,
+    }
+    if not ctx.platform.is_termux:
+        return found
+    unit = runit(ctx)
+    found["installed"], found["tip"] = unit.installed, battery_tip()
+    if unit.installed:
+        items = unit.list()
+        found["services"] = [{**item.as_dict(), "warnings": _warnings(item)} for item in items]
+        found["supervisor"] = (
+            any(item.state != services.UNKNOWN for item in items) if items else None
+        )
+    return found
+
+
+def _warnings(item: services.ServiceInfo) -> dict[str, str]:
+    asked = {action: action_warning(item.name, action, item.enabled) for action in services.ACTIONS}
+    return {action: text for action, text in asked.items() if text}
+
+
 def add_parser(subparsers: argparse._SubParsersAction) -> None:
     parser = subparsers.add_parser("server", help=SPEC.summary)
-    parser.add_subparsers(dest="action", required=True).add_parser("status")
+    actions = parser.add_subparsers(dest="action", required=True)
+    actions.add_parser("status", help="confere sshd, serviços e wake-lock")
+    add_apply_flags(actions.add_parser("setup", help="SSH só com chave e sshd sempre de pé"))
+    listing = actions.add_parser("list", help="serviços cadastrados e o estado de cada um")
+    listing.add_argument("--json", action="store_true")
+    logs = actions.add_parser("logs", help="fim do registro de um serviço")
+    logs.add_argument("name")
+    logs.add_argument("--lines", type=int, default=50, choices=range(1, 1001), metavar="1-1000")
+    create = actions.add_parser("create", help="cadastra um programa seu como serviço")
+    create.add_argument("name")
+    create.add_argument("--dir", help="pasta em que o programa roda (padrão: HOME)")
+    add_apply_flags(create)
+    create.add_argument(
+        "--exec",
+        dest="program",
+        nargs=argparse.REMAINDER,
+        required=True,
+        metavar="PROGRAMA ...",
+        help="o programa e os argumentos dele; por último, porque leva tudo o que vier depois",
+    )
+    remove = actions.add_parser("remove", help="apaga o cadastro de um serviço criado pelo ryx")
+    remove.add_argument("name")
+    add_apply_flags(remove)
+    for name in services.ACTIONS:
+        item = actions.add_parser(name)
+        item.add_argument("name")
+        add_apply_flags(item)
+    boot_actions = actions.add_parser(
+        "boot", help="liga o servidor junto com o Android"
+    ).add_subparsers(dest="boot_action", required=True)
+    boot_actions.add_parser("status")
+    for name in ("install", "remove"):
+        add_apply_flags(boot_actions.add_parser(name))
 
 
 def run(args: argparse.Namespace, ctx: Context) -> int:
-    return report(ctx, run_checks(ctx))
+    if args.action == "status":
+        code = report(ctx, run_checks(ctx))
+        if ctx.platform.is_termux:
+            ctx.out(f"para o Android não encerrar o servidor: {battery_tip()}")
+        return code
+    if args.action in services.ACTIONS:
+        act(ctx, args.name, args.action, args.apply, args.yes)
+        return 0
+    handlers = {
+        "setup": _setup,
+        "list": _list,
+        "logs": _logs,
+        "create": _create,
+        "remove": _remove,
+        "boot": _boot,
+    }
+    return handlers[args.action](ctx, args)
