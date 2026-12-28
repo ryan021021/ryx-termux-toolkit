@@ -90,6 +90,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
   dentro de um arquivo incluído.
 - `ryx tasks run` pulava tarefa se outro processo segurasse a trava; agora espera até 5 s.
 - `ryx scheduler run` mandava a um par a tarefa que já estava na fila deste nó.
+- `ryx node revoke` corta o acesso do par antes de qualquer outra coisa: ambiente ruim ou fila ocupada não impedem mais, e
+  repetir `revoke` ou `deny` termina a limpeza da fila.
+- Dois `ryx node pair` ou `ryx node init` ao mesmo tempo não gravam mais um por cima do outro.
+- Sem `ssh` ou sem identidade, `ryx node sync` deixa os pedidos pendentes em vez de marcar tudo como falha; pedido cancelado
+  por outro processo não sai mais, e resposta atrasada de um par não conclui pedido já passado a outro.
+- `nonces.json` com data estragada é recusado, em vez de aceitar mensagem repetida.
+- Mesh em pasta com espaço ou `%` no nome, e resposta do par sempre em UTF-8.
 - Terminal fechado na hora de gravar o resultado deixava a tarefa presa em `RUNNING`.
 - Aparelho com duas baterias contava como ligado na tomada; nome de provider com quebra de linha passava na validação.
 - `install.sh` e `bootstrap.sh` paravam no Termux quando faltava `TMPDIR` (cron, ssh, serviço), porque o Android não tem
