@@ -791,13 +791,11 @@ def _consume_nonce(files: MeshFiles, peer_id: str, nonce: str, now: float) -> No
     data = read_json(files.nonces, what)
     seen: dict[str, dict[str, int]] = {} if data is None else data
     # Estragado, recusa: começar um vazio aceitaria de novo as mensagens dos últimos minutos.
-    if not isinstance(seen, dict) or not all(isinstance(v, dict) for v in seen.values()):
+    if not isinstance(seen, dict) or not all(
+        isinstance(v, dict) and all(isinstance(ts, int) for ts in v.values()) for v in seen.values()
+    ):
         raise StoreError(files.nonces, what, "formato desconhecido")
-    mine = {
-        n: ts
-        for n, ts in seen.get(peer_id, {}).items()
-        if isinstance(ts, int) and ts >= now - NONCE_TTL_S
-    }
+    mine = {n: ts for n, ts in seen.get(peer_id, {}).items() if ts >= now - NONCE_TTL_S}
     if nonce in mine:
         raise MeshError("mensagem repetida (replay): id já usado")
     mine[nonce] = int(now)

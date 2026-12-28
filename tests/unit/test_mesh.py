@@ -567,6 +567,15 @@ class RpcTest(Base):
                 self.assertNotIn(str(self.root), reply["error"])
                 self.assertEqual(nonces.read_text(encoding="utf-8"), text)
 
+    def test_nonce_com_data_estragada_nao_libera_o_replay(self):
+        raw = self.message()
+        self.assertTrue(self.rpc(raw)["ok"])
+        path = mesh.mesh_files(self.paths).nonces
+        seen = json.loads(path.read_text(encoding="utf-8"))
+        seen[self.peer_id] = {nonce: str(ts) for nonce, ts in seen[self.peer_id].items()}
+        path.write_text(json.dumps(seen), encoding="utf-8")
+        self.assertFalse(self.rpc(raw)["ok"])
+
     def test_lista_de_pares_estragada_recusa_sem_mostrar_caminho(self):
         mesh.mesh_files(self.paths).peers.write_text("{", encoding="utf-8")
         reply = self.rpc(self.message())
