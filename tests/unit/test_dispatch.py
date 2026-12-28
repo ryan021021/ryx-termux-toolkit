@@ -230,6 +230,44 @@ class EntregaTest(Base):
         with lock, self.assertRaisesRegex(mesh.MeshError, "nenhum nó aceitou"):
             self.place(share=False)
 
+    def after_submit(self, action):
+        """Outro processo age entre a entrada da tarefa na fila deste nó e a execução dela."""
+        real = taskqueue.TaskQueue.run_one
+
+        def run_one(queue, task_id):
+            action(queue, task_id)
+            return real(queue, task_id)
+
+        return mock.patch.object(taskqueue.TaskQueue, "run_one", run_one)
+
+    def test_trava_presa_depois_de_enfileirar_nao_manda_a_tarefa_tambem_a_um_par(self):
+        lock = exclusive(self.a.state_dir / taskqueue.LOCK_NAME)
+        self.addCleanup(lock.__exit__, None, None, None)
+        ranked = sorted(scheduler.rank(self.survey()), key=lambda c: not c.local)
+        with (
+            self.after_submit(lambda *_: lock.__enter__()),
+            mock.patch.object(taskqueue, "CLAIM_WAIT_S", 0.0),
+        ):
+            outcome = dispatch.place(
+                self.node, KIND, {"text": "x"}, ranked, now=self.clock, caller=self.caller
+            )
+        (task,) = taskqueue.open_queue(self.a).list_tasks()
+        self.assertEqual((outcome.local, outcome.record["id"]), (True, task["id"]))
+        self.assertEqual(outcome.record["state"], "QUEUED")
+        self.assertEqual((self.tasks("b"), self.tasks("c")), ([], []))
+
+    def test_outro_processo_pega_a_tarefa_e_isso_nao_e_erro(self):
+        with self.after_submit(lambda queue, task_id: queue._claim(task_id)):
+            outcome = self.place(share=False)
+        self.assertEqual((outcome.local, outcome.record["state"]), (True, "RUNNING"))
+
+    def test_tarefa_cancelada_antes_de_rodar_continua_sendo_erro(self):
+        with (
+            self.after_submit(lambda queue, task_id: queue.cancel(task_id)),
+            self.assertRaisesRegex(mesh.MeshError, "CANCELLED"),
+        ):
+            self.place(share=False)
+
 
 class ValidateConfigTest(Base):
     def run_text(self, text):

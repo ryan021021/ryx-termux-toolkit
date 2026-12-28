@@ -37,7 +37,7 @@ def check_provider(
     which: Callable[[str], str | None] = shutil.which,
     runner: Callable[[list[str]], str | None] = run_text,
 ) -> Check:
-    if not NAME_RE.match(name):
+    if not NAME_RE.fullmatch(name):
         raise UserError(f"nome de provider inválido: {name!r}")
     path = which(name)
     if path is None:
@@ -77,12 +77,8 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     ask.add_argument("--max-tokens", type=int, help="teto da resposta no llama (padrão: 256)")
 
 
-_SETTINGS = ("llama_url", "timeout_seconds", "claude_max_usd")
-
-
 def _build(ctx: Context, name: str, env: Mapping[str, str]) -> Provider:
-    settings = {key: ctx.config.get("ai", key) for key in _SETTINGS}
-    return providers.build(name, settings, env)
+    return providers.build(name, ctx.config.values["ai"], env)
 
 
 def _check_device(ctx: Context, provider: Provider, yes: bool) -> None:

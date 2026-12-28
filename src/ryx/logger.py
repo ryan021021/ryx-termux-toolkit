@@ -11,10 +11,6 @@ from pathlib import Path
 
 REDACTED = "[REDACTED]"
 PRIVATE_FILE = 0o600
-NOTICE_LEVEL = 25
-if not hasattr(logging, "NOTICE"):
-    logging.addLevelName(NOTICE_LEVEL, "NOTICE")
-    logging.NOTICE = NOTICE_LEVEL
 
 _NAMES = (
     r"(?:token|secret|password|passwd|senha|api[_-]?key|access[_-]?key"
