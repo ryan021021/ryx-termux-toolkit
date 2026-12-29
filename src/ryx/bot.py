@@ -21,7 +21,7 @@ from typing import Any
 from ryx.modules import UserError
 from ryx.panel_data import KNOWN_ERRORS, Service
 from ryx.paths import Paths
-from ryx.services import FAILING, NAME_RE, RUNNING, STOPPED, UNKNOWN
+from ryx.services import FAILING, NAME_RE, RUNNING, STOPPED, UNKNOWN, ServiceInfo
 from ryx.state import save_state
 from ryx.telegram import MAX_TEXT, TOKEN_RE, Telegram, TelegramError
 
@@ -32,6 +32,8 @@ PAIR_S = 300
 FIRST_WAIT_S, MAX_WAIT_S = 2, 300
 MAX_BUTTONS = 20  # serviços com botão; a lista em texto vai inteira
 LOG_LINES = 30
+WATCH_S = 60  # de quanto em quanto tempo olha os serviços
+ALERT_GAP_S = 3600  # um serviço que cai sem parar gera um aviso por hora, não um por queda
 
 STATES = {RUNNING: "no ar", STOPPED: "parado", FAILING: "caindo", UNKNOWN: "sem supervisor"}
 VERBS = {
@@ -47,6 +49,7 @@ HELP = """Comandos:
 /tarefas: últimas tarefas da fila
 /ligar NOME, /parar NOME, /religar NOME: pedem confirmação
 
+Aviso sozinho quando um serviço cai ou volta.
 Cadastrar programa novo é só no Termux, com ryx server create."""
 
 
@@ -153,6 +156,10 @@ class Bot:
         self._clock, self._sleep = clock, sleep
         self._pending: dict[str, tuple[str, str, str, float]] = {}
         self._stranger_seen = False
+        self._next_watch: float | None = None
+        self._seen: dict[str, tuple[str, int | None]] = {}  # estado e pid da última olhada
+        self._alerted: dict[str, float] = {}
+        self._down: set[str] = set()  # avisados como fora do ar e ainda sem o aviso de volta
 
     # ---- laço -----------------------------------------------------------------------------------
 
@@ -175,6 +182,50 @@ class Bot:
                 # Avança antes de atender: um pedido que derrube o bot não volta para sempre.
                 offset = max(offset or 0, update["update_id"] + 1)
                 self.handle(update)
+            self.watch()
+
+    def watch(self) -> None:
+        """Avisa quando um serviço cai ou volta. O bot não religa nada: isso é do supervisor."""
+        now = self._clock()
+        if self._next_watch is not None and now < self._next_watch:
+            return
+        self._next_watch = now + WATCH_S
+        try:
+            items = self.service.service_states()
+            for item in items:
+                if item.pid not in self._own_pids():
+                    self._compare(item, now)
+        except KNOWN_ERRORS:
+            return  # módulo desligado ou fora do Termux: não há o que olhar
+        except TelegramError as exc:
+            self.logger.warning("bot: não consegui avisar: %s", exc)
+        except Exception as exc:
+            self.logger.error("bot: não consegui olhar os serviços (%s)", type(exc).__name__)
+
+    def _compare(self, item: ServiceInfo, now: float) -> None:
+        name, before = item.name, self._seen.get(item.name)
+        was_up = before is not None and before[0] == RUNNING
+        text = None
+        if item.state == FAILING:
+            text = f"{name} caiu; o supervisor tenta religar."
+        elif was_up and item.state == STOPPED:
+            text = f"{name} parou."
+        elif was_up and item.state == RUNNING and before != (RUNNING, item.pid):
+            text = f"{name} saiu e já está de pé de novo."
+        if text and now >= self._alerted.get(name, now):
+            self._say(f"{text}\nVeja: /registro {name}", self._log_button(name))
+            self._alerted[name] = now + ALERT_GAP_S
+            if item.state != RUNNING:
+                self._down.add(name)
+        elif name in self._down and item.state == RUNNING and (item.seconds or 0) >= WATCH_S:
+            self._say(f"{name} voltou e está de pé.")
+            self._down.discard(name)
+        # Depois do envio: se a rede falhar, a próxima olhada tenta avisar de novo.
+        self._seen[name] = (item.state, item.pid)
+
+    @staticmethod
+    def _log_button(name: str) -> Buttons:
+        return [[(f"Registro {name}", f"registro:{name}")]]
 
     def handle(self, update: dict[str, Any]) -> None:
         try:
@@ -344,8 +395,11 @@ class Bot:
     # ---- mudanças -------------------------------------------------------------------------------
 
     @staticmethod
-    def _is_self(item: dict[str, Any]) -> bool:
-        return item["pid"] in (os.getpid(), os.getppid())  # o pai, se um script abriu o ryx
+    def _own_pids() -> tuple[int, int]:
+        return os.getpid(), os.getppid()  # o pai, se um script abriu o ryx
+
+    def _is_self(self, item: dict[str, Any]) -> bool:
+        return item["pid"] in self._own_pids()
 
     def _ask(self, action: str, name: str) -> None:
         # Pelo Telegram, parar o próprio bot seria um caminho sem volta.
@@ -374,5 +428,7 @@ class Bot:
         except KNOWN_ERRORS as exc:
             self._say(f"Não deu: {exc}")
             return
+        self._seen.pop(name, None)  # foi o dono: não é queda para avisar
+        self._down.discard(name)
         self.logger.info("bot: %s %s a pedido do dono", action, name)
         self._say("\n".join(found["lines"]))

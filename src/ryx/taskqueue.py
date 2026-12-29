@@ -618,15 +618,16 @@ class TaskQueue:
                 raise TaskError(
                     "reivindicação perdida (recuperada por outro processo): resultado descartado"
                 )
-            if _aware(task["lease_until"]) < now:
+            # Antes do prazo de propósito: `recover` também devolve à fila a que passou dele.
+            if status == "transient" and task["attempts"] < task["max_attempts"]:
+                _move(task, QUEUED, now, "falha transitória, nova tentativa")
+                task["error"] = error
+            elif _aware(task["lease_until"]) < now:
                 _move(task, FAILED, now, "lease vencido antes do fim")
                 task["error"] = "tempo esgotado: resultado descartado"
             elif status == "ok":
                 _move(task, SUCCEEDED, now, "concluída")
                 task["result"] = result
-            elif status == "transient" and task["attempts"] < task["max_attempts"]:
-                _move(task, QUEUED, now, "falha transitória, nova tentativa")
-                task["error"] = error
             else:
                 _move(task, FAILED, now, "falhou")
                 task["error"] = error

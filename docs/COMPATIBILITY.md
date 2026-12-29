@@ -54,6 +54,7 @@ Regras desta matriz:
 | TX4 | TX | Mesh entre dois contêineres, passos 5 a 12 (`testar-mesh-termux.sh`) | **PASS** | `a4e8cbc` | 10 de 10 checagens | não conta como dois aparelhos (MESH1) |
 | TX5 | TX | Suítes e serviços do ryx num supervisor à parte (`testar-termux.sh`) | **PASS** | `cb38052` | 988 testes, 0 falhas, 9 pulados; serviço morto com sinal 9 voltou; `testar-no-aparelho.sh` completo nas duas etapas | não conta como aparelho |
 | TX6 | TX | Roteiro de casa (`testar-mesh-em-casa.py`) entre dois contêineres, com a rede desligada no meio da tarefa | **PASS** | commit que criou esta linha | 14 de 14 checagens, 7 por lado; nenhum sshd nem pasta temporária sobra | quem apertou Enter foi um script; não conta como dois aparelhos (MESH1) |
+| TX7 | TX | O mesmo do TX5, com o bot | **PASS** | `d77dbac` | 1021 testes, 0 falhas, 9 pulados; serviços: 8 de 8 checagens | o Telegram é um servidor falso; não conta como aparelho |
 | W1 | W | Suíte no Windows | **NOT VERIFIED** | — | `docs/specs/COBERTURA_v2.1.md` cita "295 OK no Windows", sem transcrição | o mesmo documento cita 320 no A15, então os números não batem; não usar como prova |
 | CI1 | CI | Suíte e instalação isolada em `ubuntu-latest` com Python 3.11, 3.12 e 3.13 | **PASS** | `c28a9e0` | job `unittest` de cada versão com sucesso | — |
 | CI2 | CI | Suíte e instalação isolada em `macos-latest` com Python 3.12 e 3.13 | **PASS** | `c28a9e0` | job `unittest` de cada versão com sucesso | no `4507f16` o 3.13 falhava: `bootstrap.sh` ignorava `$TMPDIR` no macOS (corrigido em `c28a9e0`) |

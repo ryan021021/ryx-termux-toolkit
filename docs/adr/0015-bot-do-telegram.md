@@ -20,6 +20,8 @@ painel exigem estar na mesma rede; um bot só faz pedido de saída, então funci
    o endereço, redirecionamento é recusado e o log mascara o formato.
 7. **Consulta longa (`getUpdates`)**: o pedido fica aberto até 50 s. Sem rede, a espera cresce até 5 minutos.
 8. **Quem mantém no ar é o runit,** como em qualquer serviço (`ryx server create bot`).
+9. **Avisa sozinho** quando um serviço cai, para ou volta. Olha a cada minuto e manda no máximo um aviso de queda por hora para cada
+   serviço. O que o dono mandou pelo bot não vira aviso; o que ele parou pelo painel ou pelo Termux, sim.
 
 ## Riscos e limites
 
@@ -27,4 +29,4 @@ painel exigem estar na mesma rede; um bot só faz pedido de saída, então funci
 - Quem tomar a conta do dono no Telegram manda nos serviços já cadastrados, inclusive parar o sshd.
 - O contrato da API foi conferido pela documentação embutida no pacote `aiogram` 3.34.0, porque o site do Telegram não abre no
   ambiente de desenvolvimento.
-- O bot não avisa sozinho que um serviço caiu; é preciso perguntar.
+- O aviso de queda depende do próprio bot: se o Android fechar o Termux inteiro, ou faltar internet, nada chega.

@@ -493,6 +493,11 @@ class Service:
             raise UserError("módulo server desligado em modules.toml")
         return ctx
 
+    def service_states(self) -> list[services.ServiceInfo]:
+        """Só o estado de cada serviço, sem medir o resto do aparelho. Para quem olha sempre."""
+        unit = server.runit(self._server_ctx())
+        return unit.list() if unit.installed else []
+
     def service_log(self, name: str) -> Section:
         """O mesmo que `ryx server logs`."""
         lines = server.runit(self._server_ctx()).tail(name, SERVICE_LOG_LINES)

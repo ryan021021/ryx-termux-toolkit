@@ -231,6 +231,64 @@ class ChangeTest(BotCase):
             self.bot.handle(message("/estado"))
 
 
+class WatchTest(BotCase):
+    def look(self, state=services.RUNNING, pid=10, seconds=100, name="site"):
+        item = services.ServiceInfo(name, state, True, pid, seconds, True, "")
+        self.now += bot.WATCH_S
+        before = len(self.api.sent)
+        with mock.patch.object(self.bot.service, "service_states", return_value=[item]):
+            self.bot.watch()
+        return [text for _chat, text, _b in self.api.sent[before:]]
+
+    def test_avisa_queda_uma_vez_e_a_volta(self):
+        self.assertEqual(self.look(), [])
+        self.assertIn("caiu", self.look(services.FAILING, None)[0])
+        self.assertEqual(self.look(services.FAILING, None), [])
+        self.assertEqual(self.look(pid=11, seconds=3), [])  # acabou de subir: ainda não conta
+        self.assertIn("voltou", self.look(pid=11)[0])
+        self.assertEqual(self.look(pid=11), [])
+        self.assertEqual(self.look(services.FAILING, None), [])  # dentro da mesma hora
+        self.now += bot.ALERT_GAP_S
+        self.assertIn("caiu", self.look(services.FAILING, None)[0])
+
+    def test_queda_entre_duas_olhadas_e_parada(self):
+        self.look()
+        self.assertIn("já está de pé", self.look(pid=99)[0])
+        self.now += bot.ALERT_GAP_S
+        self.assertIn("parou", self.look(services.STOPPED, None)[0])
+
+    def test_nao_avisa_o_que_nao_e_queda(self):
+        self.assertEqual(self.look(services.STOPPED, None), [])
+        self.assertEqual(self.look(services.UNKNOWN, None), [])
+        self.assertEqual(self.look(services.FAILING, os.getpid()), [])
+
+    def test_ordem_do_dono_nao_vira_aviso(self):
+        self.unit.act("site", "start")
+        self.bot.watch()
+        yes, _ = self.ask("/parar site")
+        self.bot.handle(press(yes))
+        before = len(self.api.sent)
+        self.now += bot.WATCH_S
+        self.bot.watch()
+        self.assertEqual(len(self.api.sent), before)
+
+    def test_sem_rede_tenta_avisar_de_novo_e_respeita_o_intervalo(self):
+        self.look()
+        with mock.patch.object(self.api, "send", side_effect=TelegramError("x")):
+            self.look(services.STOPPED, None)
+        self.assertIn("parou", self.look(services.STOPPED, None)[0])
+        with mock.patch.object(self.bot.service, "service_states") as states:
+            self.bot.watch()
+        states.assert_not_called()
+
+    def test_modulo_desligado_ou_erro_nao_derruba(self):
+        for error in (UserError("desligado"), ValueError("x")):
+            self.now += bot.WATCH_S
+            with mock.patch.object(self.bot.service, "service_states", side_effect=error):
+                self.bot.watch()
+        self.assertEqual(self.api.sent, [])
+
+
 class LoopTest(BotCase):
     def run_with(self, *batches):
         self.api.batches = list(batches)

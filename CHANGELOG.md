@@ -16,7 +16,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 
 ### Adicionado
 - Bot do Telegram (ADR-0015): `ryx bot` mostra o estado do aparelho, os serviços, o registro e as tarefas, e liga, para ou
-  religa serviço com confirmação. Só responde ao dono. Testado com servidor falso; Telegram real e aparelho, não.
+  religa serviço com confirmação, e avisa quando um serviço cai ou volta. Só responde ao dono. Testado com servidor falso; Telegram real e aparelho, não.
 - `docs/AGENTES.md`: como deixar bots e agentes seus morando no celular.
 - O celular como servidor (ADR-0014): `ryx server` cadastra, liga, para, religa e remove serviços seus, mostra o registro,
   deixa o SSH só com chave e pode ligar tudo junto com o aparelho. Testado no Termux oficial em contêiner; em aparelho, não.
@@ -98,6 +98,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 - Testes unitários, de integração, de instalador e de segurança; workflows de CI (testes, lint, segurança).
 
 ### Corrigido
+- Tarefa interrompida depois do prazo volta para a fila se ainda tem tentativa, em vez de terminar como falha.
 - Chave de par revogado continua lembrada mesmo se o mesmo id voltar com outra chave.
 - Tarefa que morreu no meio não ocupa mais vaga depois do prazo; `ryx tasks run` avisa se a trava ficar presa, em vez de
   pular tarefa; e falta de `ssh` não conta mais como envio na fila do mesh.

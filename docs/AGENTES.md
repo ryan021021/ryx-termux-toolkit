@@ -32,7 +32,7 @@ ryx server start bot --apply --yes
 ryx server enable bot --apply --yes
 ```
 
-Mande `/estado` ou `/servicos`. Ligar, parar e religar pedem confirmação. Token vazado: `/revoke` no @BotFather e `setup` de novo.
+Mande `/estado` ou `/servicos`. Ligar, parar e religar pedem confirmação, e ele avisa sozinho quando um serviço cai ou volta. Token vazado: `/revoke` no @BotFather e `setup` de novo.
 
 ## 3. Outro agente ou bot seu
 
