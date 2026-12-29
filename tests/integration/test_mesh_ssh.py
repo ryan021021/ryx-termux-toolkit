@@ -292,6 +292,15 @@ class MeshSshTest(SshBase):
             mesh.call(self.paths_b, self.node_a.node_id, "ping")
         self.assertTrue(mesh.call(self.paths_b, "f" * 16, "ping")["ok"])
 
+    def test_pasta_com_espaco_e_porcentagem_no_nome(self):
+        """O ssh separa por espaço e troca `%x`; o caminho tem de ir inteiro."""
+        for name in ("b com espaço", "b%d"):
+            home = self.root / name
+            shutil.copytree(self.root / "b", home)
+            paths = resolve_paths({"HOME": str(home), "RYX_HOME": str(home / "ryx")})
+            with self.subTest(name=name):
+                self.assertTrue(mesh.call(paths, self.node_a.node_id, "ping")["ok"])
+
     def test_known_hosts_antigo_continua_funcionando(self):
         files = mesh.mesh_files(self.paths_b)
         line = self.host_key.with_suffix(".pub").read_text(encoding="utf-8").strip()

@@ -42,19 +42,27 @@ def _text(path: Path) -> str:
 
 
 def read_supply(folder: Path) -> tuple[bool | None, int | None, bool | None]:
-    """(tem bateria?, nível, na tomada?) pelo kernel do Linux. Sem a pasta, tudo desconhecido."""
+    """(tem bateria?, nível, na tomada?) pelo kernel do Linux. Sem a pasta, tudo desconhecido.
+
+    Com duas baterias, o notebook gasta uma e deixa a outra parada: vale a que está gastando.
+    """
     try:
         units = sorted(folder.iterdir())
     except OSError:
         return None, None, None
+    found: tuple[bool | None, int | None, bool | None] = (False, None, None)
     for unit in units:
         # scope=Device é bateria de periférico (mouse, fone), não do computador.
         if _text(unit / "type") != "Battery" or _text(unit / "scope") == "Device":
             continue
         level, state = _text(unit / "capacity"), _text(unit / "status")
         charging = {"Discharging": False, "Charging": True, "Full": True, "Not charging": True}
-        return True, percent(int(level)) if level.isdecimal() else None, charging.get(state)
-    return False, None, None
+        read = (True, percent(int(level)) if level.isdecimal() else None, charging.get(state))
+        if read[2] is False:
+            return read
+        if not found[0]:
+            found = read
+    return found
 
 
 def measure_facts(

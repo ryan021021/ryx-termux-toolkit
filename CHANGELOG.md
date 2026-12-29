@@ -7,6 +7,18 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 ## [0.1.0]
 
 ### Adicionado
+- Bot do Telegram (ADR-0015): `ryx bot` mostra o estado do aparelho, os serviços, o registro e as tarefas, e liga, para ou
+  religa serviço com confirmação. Só responde ao dono. Testado com servidor falso; Telegram real e aparelho, não.
+- `docs/AGENTES.md`: como deixar bots e agentes seus morando no celular.
+- O celular como servidor (ADR-0014): `ryx server` cadastra, liga, para, religa e remove serviços seus, mostra o registro,
+  deixa o SSH só com chave e pode ligar tudo junto com o aparelho. Testado no Termux oficial em contêiner; em aparelho, não.
+- Painel refeito em volta do servidor: estado, consumo, serviços com botões que funcionam e registro de cada um. No celular o
+  menu fica embaixo. O mesh virou uma página opcional.
+- `scripts/testar-servidor.py`: serviços do ryx com o runit de verdade, num supervisor à parte. Entra no teste do aparelho.
+- `scripts/testar-mesh-termux.sh`: dois Termux oficiais em contêineres trocando tarefa, passos 5 a 12 do MVP.
+- `scripts/testar-no-aparelho.sh`: teste completo dentro do Termux do aparelho, com o mesmo comando antes e depois de
+  fechar o Termux.
+- `scripts/testar-termux.sh`: a suíte inteira na imagem oficial do Termux, com um comando. Não substitui o aparelho.
 - `install.sh` mostra o plano e pergunta antes de mudar qualquer coisa; `--yes` dispensa a pergunta e, sem terminal na
   entrada, ele avisa e segue. **Script que chama o `install.sh` num terminal precisa de `--yes`.** O manifesto guarda a
   versão e o commit de origem, e a atualização diz para onde voltar.
@@ -78,6 +90,24 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 - Testes unitários, de integração, de instalador e de segurança; workflows de CI (testes, lint, segurança).
 
 ### Corrigido
+- Chave de par revogado continua lembrada mesmo se o mesmo id voltar com outra chave.
+- Tarefa que morreu no meio não ocupa mais vaga depois do prazo; `ryx tasks run` avisa se a trava ficar presa, em vez de
+  pular tarefa; e falta de `ssh` não conta mais como envio na fila do mesh.
+- `ryx server status` podia dizer que o login por senha estava desligado com ele ligado, quando havia `Match` ou `Include`
+  dentro de um arquivo incluído.
+- `ryx tasks run` pulava tarefa se outro processo segurasse a trava; agora espera até 5 s.
+- `ryx scheduler run` mandava a um par a tarefa que já estava na fila deste nó.
+- `ryx node revoke` corta o acesso do par antes de qualquer outra coisa: ambiente ruim ou fila ocupada não impedem mais, e
+  repetir `revoke` ou `deny` termina a limpeza da fila.
+- Dois `ryx node pair` ou `ryx node init` ao mesmo tempo não gravam mais um por cima do outro.
+- Sem `ssh` ou sem identidade, `ryx node sync` deixa os pedidos pendentes em vez de marcar tudo como falha; pedido cancelado
+  por outro processo não sai mais, e resposta atrasada de um par não conclui pedido já passado a outro.
+- `nonces.json` com data estragada é recusado, em vez de aceitar mensagem repetida.
+- Mesh em pasta com espaço ou `%` no nome, e resposta do par sempre em UTF-8.
+- Terminal fechado na hora de gravar o resultado deixava a tarefa presa em `RUNNING`.
+- Aparelho com duas baterias contava como ligado na tomada; nome de provider com quebra de linha passava na validação.
+- `install.sh` e `bootstrap.sh` paravam no Termux quando faltava `TMPDIR` (cron, ssh, serviço), porque o Android não tem
+  `/tmp`. Agora usam `$PREFIX/tmp`.
 - Backup feito com o relógio atrasado continua sendo o mais novo na ordem, e o `prune` não o apaga.
 - `modules.toml`: módulo escrito fora de `[modules]` é recusado, em vez de ignorado calado.
 - Backup: nome com barra invertida ou nomes que colidem não geram mais backup impossível de restaurar; o `prune` não conta

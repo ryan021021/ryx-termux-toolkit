@@ -20,6 +20,7 @@ Regras desta matriz:
 |---|---|---|
 | L | Linux x86_64 (container de desenvolvimento), Python 3.13.18 | execução desta matriz, em 14/12/2026 |
 | A15 | Galaxy A15 5G, Android 16, Termux sem root, aarch64, Python 3.14.8 | `docs/VERIFICATION.md` (commit `5597d76`, 21/10/2026) e `docs/adr/0003-capacidades-com-frescor.md` |
+| TX | Termux oficial em contêiner (`termux/termux-docker:x86_64`), Python 3.14.11, OpenSSH 10.6p2. Não é Android nem conta como aparelho | `sh scripts/testar-termux.sh`, em 28/12/2026 |
 | W | Windows | nenhuma transcrição neste repositório (ver linha W1) |
 | CI | GitHub Actions: `ubuntu-latest` e `macos-latest`, Python 3.11, 3.12 e 3.13 | PR #1, execuções `tests` 49302388580, `lint` 49302388607 e `security` 49302388519 |
 
@@ -36,15 +37,22 @@ Regras desta matriz:
 | A15-3 | A15 | `backup create`/`list`/`verify`/`restore` com e sem `--apply` | **PASS** | `5597d76` | `íntegro`, restauração só dentro do destino | commit `5597d76` |
 | A15-4 | A15 | `shell install --apply` e idempotência | **PASS** | `5597d76` | 2ª execução: `nada a fazer` | commit `5597d76` |
 | A15-5 | A15 | Capacidades: `proc.loadavg` negado e `battery.read` via termux-api | **PASS** | `95f11ec` (T104) | ADR-0003: `UNSUPPORTED` e `SUPPORTED` medidos no aparelho em 21/10 | não reexecutado no HEAD |
-| A15-6 | A15 | `doctor` com nó, severidade e orçamento de automação (T110, T111) | **NOT RUN** | — | — | falta rodar no aparelho: `sh scripts/verificar-a15.sh antes` |
-| A15-7 | A15 | Fila: `tasks submit`, `run` e `show` no aparelho, com reinício real | **NOT RUN** | — | só Linux (L3) | falta rodar no aparelho antes de dizer que funciona no Termux: `verificar-a15.sh antes`, fechar o Termux, `verificar-a15.sh depois` |
+| A15-6 | A15 | `doctor` com nó, severidade e orçamento de automação (T110, T111) | **NOT RUN** | — | — | falta rodar no aparelho: `sh scripts/testar-no-aparelho.sh` |
+| A15-7 | A15 | Fila: `tasks submit`, `run` e `show` no aparelho, com reinício real | **NOT RUN** | — | só Linux (L3) | falta rodar no aparelho antes de dizer que funciona no Termux: `testar-no-aparelho.sh`, fechar o Termux, `testar-no-aparelho.sh` |
 | A15-8 | A15 | `packages install --apply` (`pkg install`) | **NOT VERIFIED** | — | — | não há transcrição no HEAD |
 | A15-9 | A15 | `server status` e checagem do sshd (T106) | **NOT VERIFIED** | — | `VERIFICATION.md` registra um aviso falso de `sv` na 1ª rodada, tratado na T106 | sem nova rodada depois da T106 |
 | A15-10 | A15 | Simulação de perfil do A15 (`tests/compatibility/`) | **NOT RUN** como aparelho | `2e2f8b5` | roda em L1, mas a fixture é simulada (`_meta.simulated`) | não é prova de aparelho |
-| A15-11 | A15 | Diagnóstico do Android no `doctor` (API, sinal 9, armazenamento) | **NOT RUN** | — | só simulado no Linux | falta rodar `sh scripts/verificar-a15.sh antes` |
+| A15-11 | A15 | Diagnóstico do Android no `doctor` (API, sinal 9, armazenamento) | **NOT RUN** | — | só simulado no Linux | falta rodar `sh scripts/testar-no-aparelho.sh` |
 | A15-12 | A15 | Início no boot pelo Termux:Boot (`ryx automation boot`) | **NOT RUN** | — | só o arquivo gerado foi testado, no Linux | exige o app Termux:Boot, perfil `worker` e religar o aparelho |
-| A15-13 | A15 | Instalar, atualizar e remover a partir do pacote | **NOT RUN** | — | só Linux (L7) | falta rodar no aparelho |
+| A15-13 | A15 | Instalar, atualizar e remover a partir do pacote | **NOT RUN** | — | só Linux (L7) e contêiner (TX1) | falta rodar no aparelho: `sh scripts/testar-no-aparelho.sh` |
 | A15-14 | A15 | Painel (`ryx panel`) no Termux, aberto no navegador do Android | **NOT RUN** | — | só Linux (L8) | falta rodar no aparelho |
+| A15-15 | A15 | Celular como servidor: `ryx server` e botões do painel | **NOT RUN** | — | só contêiner (TX3) | os serviços entram em `sh scripts/testar-no-aparelho.sh`, num supervisor à parte; SSH, boot e botões do painel, à mão. Exige `pkg install termux-services` |
+| A15-16 | A15 | Bot do Telegram: `ryx bot setup`, no ar como serviço, `/estado` e religar um serviço | **NOT RUN** | — | só com servidor falso da API (`tests/unit/test_bot.py`) | à mão, por [AGENTES.md](AGENTES.md); o Telegram real também é NOT RUN |
+| TX1 | TX | Suíte completa, doctor, fila, instalar, reinstalar e remover, com `testar-no-aparelho.sh` | **PASS** | `4f44517` | 933 testes, 0 falhas, 10 pulados; antes da correção, `install.sh` e `bootstrap.sh` paravam sem `TMPDIR` | o diagnóstico do Android (A15-11) dá FAIL, porque a imagem não informa a versão do Android |
+| TX2 | TX | Painel instalado e aberto no Chromium do computador, com tela de celular simulada | **PASS** | `4f44517` | 7 páginas sem erro nem rolagem lateral; cancelar tarefa mudou a fila; endereço já usado responde 401 | o navegador do Android não foi testado (A15-14) |
+| TX3 | TX | Servidor: SSH só com chave, serviço criado, morto e religado, supervisor de volta depois de reiniciar, botões do painel | **PASS** | `07107f4` | senha recusada e chave aceita; site respondeu depois do reinício do contêiner; 5 ordens dadas pelo Chromium | bateria, carga e encerramento pelo Android não existem no contêiner |
+| TX4 | TX | Mesh entre dois contêineres, passos 5 a 12 (`testar-mesh-termux.sh`) | **PASS** | `a4e8cbc` | 10 de 10 checagens | não conta como dois aparelhos (MESH1) |
+| TX5 | TX | Suítes e serviços do ryx num supervisor à parte (`testar-termux.sh`) | **PASS** | `cb38052` | 988 testes, 0 falhas, 9 pulados; serviço morto com sinal 9 voltou; `testar-no-aparelho.sh` completo nas duas etapas | não conta como aparelho |
 | W1 | W | Suíte no Windows | **NOT VERIFIED** | — | `docs/specs/COBERTURA_v2.1.md` cita "295 OK no Windows", sem transcrição | o mesmo documento cita 320 no A15, então os números não batem; não usar como prova |
 | CI1 | CI | Suíte e instalação isolada em `ubuntu-latest` com Python 3.11, 3.12 e 3.13 | **PASS** | `c28a9e0` | job `unittest` de cada versão com sucesso | — |
 | CI2 | CI | Suíte e instalação isolada em `macos-latest` com Python 3.12 e 3.13 | **PASS** | `c28a9e0` | job `unittest` de cada versão com sucesso | no `4507f16` o 3.13 falhava: `bootstrap.sh` ignorava `$TMPDIR` no macOS (corrigido em `c28a9e0`) |

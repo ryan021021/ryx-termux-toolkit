@@ -22,7 +22,8 @@ Uso: sh uninstall.sh [opções]
   --yes       confirma o --purge
   -h, --help  esta ajuda
 Sempre: remove o bloco do ryx do ~/.bashrc e ~/.zshrc (com backup, via 'ryx shell uninstall')
-        e o script de boot do ryx, se existir e não tiver mudado.
+        e os scripts de boot do ryx, se existirem e não tiverem mudado.
+Serviços que você cadastrou com 'ryx server create' continuam: tire antes com 'ryx server remove'.
 Nunca apaga: config do usuário, estado nem backups.
 Sai com 1 se alguma parte não pôde ser removida (a saída diz qual).
 EOF
@@ -70,7 +71,7 @@ pending() { printf 'aviso: %s\n' "$*" >&2; INCOMPLETE=1; }
 
 has_block() { [ -f "$1" ] && grep -q '^# >>> ryx >>>' "$1"; }
 
-AVISO_BOOT="não tirei o script de boot; se ele existir, apague à mão: ~/.termux/boot/ryx-tasks"
+AVISO_BOOT="não tirei o script de boot; se ele existir, apague à mão: ~/.termux/boot"
 if [ "$DRY_RUN" = 1 ]; then APPLY=; else APPLY=--apply; fi
 if command -v "$PYTHON" >/dev/null 2>&1 && "$PYTHON" -P -c 'import ryx' >/dev/null 2>&1; then
   # Primeiro os arquivos de shell.rc_files; depois o ~/.bashrc e o ~/.zshrc que ainda tiverem o bloco
@@ -89,7 +90,9 @@ if command -v "$PYTHON" >/dev/null 2>&1 && "$PYTHON" -P -c 'import ryx' >/dev/nu
     "$PYTHON" -P -m ryx shell uninstall --shell "$kind" $APPLY || true
   done
   # shellcheck disable=SC2086
-  "$PYTHON" -P -m ryx automation boot remove $APPLY || say "$AVISO_BOOT"
+  "$PYTHON" -P -m ryx automation boot remove $APPLY || say "$AVISO_BOOT/ryx-tasks"
+  # shellcheck disable=SC2086
+  "$PYTHON" -P -m ryx server boot remove $APPLY || say "$AVISO_BOOT/ryx-server"
 else
   say "ryx não está importável; não dá para remover o bloco do shell por ele"
 fi

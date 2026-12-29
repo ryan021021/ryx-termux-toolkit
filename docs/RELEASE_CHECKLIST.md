@@ -15,7 +15,7 @@ aparelho, e só há um aparelho. O preparo que cabe no Linux está feito.
 
 | Falta | De quem depende |
 |---|---|
-| Rodar a versão atual no A15 (`sh scripts/verificar-a15.sh antes`, fechar o Termux, `depois`) | mantenedor, com o aparelho |
+| Rodar a versão atual no A15 (`sh scripts/testar-no-aparelho.sh`, fechar o Termux, o mesmo comando de novo) | mantenedor, com o aparelho |
 | Segundo aparelho para os passos 5 a 12 do MVP; sem ele, não lançar como runtime distribuído (§26) | mantenedor |
 | CI verde no commit que vai sair, com os três jobs do macOS | push e execução da CI |
 | Ligar o relato privado de vulnerabilidade no GitHub (*Settings* → *Security*): o [SECURITY.md](../SECURITY.md) manda usar, e está desligado | mantenedor |

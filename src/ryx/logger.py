@@ -11,10 +11,6 @@ from pathlib import Path
 
 REDACTED = "[REDACTED]"
 PRIVATE_FILE = 0o600
-NOTICE_LEVEL = 25
-if not hasattr(logging, "NOTICE"):
-    logging.addLevelName(NOTICE_LEVEL, "NOTICE")
-    logging.NOTICE = NOTICE_LEVEL
 
 _NAMES = (
     r"(?:token|secret|password|passwd|senha|api[_-]?key|access[_-]?key"
@@ -42,6 +38,8 @@ _PATTERNS = [
         r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{20,}"
         r"|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,})\b"
     ),
+    # token de bot do Telegram, que também aparece dentro do endereço: .../bot123:ABC/metodo
+    re.compile(r"(?<!\d)\d{5,20}:[A-Za-z0-9_-]{30,100}"),
 ]
 
 

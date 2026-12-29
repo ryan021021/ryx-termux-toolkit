@@ -37,9 +37,11 @@ class ScriptTestCase(unittest.TestCase):
         self.home = self.root / "home"
         self.home.mkdir()
         self.ryx_home = self.root / "ryx"
+        (self.root / "temporarios").mkdir()
         self.env = {
             "PATH": os.environ.get("PATH", ""),
             "HOME": self.home.as_posix(),
+            "TMPDIR": (self.root / "temporarios").as_posix(),  # no Android não existe /tmp
             "USERPROFILE": str(self.home),
             "RYX_HOME": self.ryx_home.as_posix(),
             "PYTHON": Path(sys.executable).as_posix(),
@@ -196,19 +198,25 @@ class UninstallTest(ScriptTestCase):
 
     def test_script_de_boot_do_ryx_sai_e_o_alterado_fica(self):
         self.installed()
-        path = boot.boot_file(self.home)
-        path.parent.mkdir(parents=True)
-        text = boot.render("/data/data/com.termux/files/usr", {})
-        path.write_text(text, encoding="utf-8")
+        prefix = "/data/data/com.termux/files/usr"
+        texts = {
+            boot.boot_file(self.home): boot.render(prefix, {}),
+            boot.boot_file(self.home, boot.SERVER): boot.render_server(prefix),
+        }
+        for path, text in texts.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
         self.sh("uninstall.sh", "--dry-run", "--no-pip")
-        self.assertTrue(path.exists())
+        self.assertTrue(all(path.exists() for path in texts))
         self.assertEqual(self.sh("uninstall.sh", "--no-pip")[0], 0)
-        self.assertFalse(path.exists())
-        path.write_text(text + "echo meu\n", encoding="utf-8")
+        self.assertFalse(any(path.exists() for path in texts))
+        for path, text in texts.items():
+            path.write_text(text + "echo meu\n", encoding="utf-8")
         code, out, _ = self.sh("uninstall.sh", "--no-pip")
         self.assertEqual(code, 0)
-        self.assertIn("não tirei o script de boot", out)
-        self.assertTrue(path.exists())
+        for path in texts:
+            self.assertRegex(out, f"não tirei o script de boot.*{path.name}")
+            self.assertTrue(path.exists())
 
     def test_sem_purge_mantem_os_recursos(self):
         self.installed()
@@ -429,6 +437,41 @@ class ScriptsDirTest(ScriptTestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("RESULTADO A15-7: FAIL", out)
 
+    def test_testar_no_aparelho_em_duas_rodadas(self):
+        script, env = "scripts/testar-no-aparelho.sh", {"RYX_VERIFICAR_SEM_SUITE": "1"}
+        code, out, err = self.sh(script, env=env)
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("FALTA UM PASSO", out)
+        code, _, err = self.sh(script, env=env)  # mesmo processo pai: o Termux não foi fechado
+        self.assertEqual(code, 3)
+        self.assertIn("ainda é o mesmo", err)
+        outro = self.root / "outro.sh"
+        outro.write_text(f'sh "{(REPO / script).as_posix()}"\nexit $?\n', newline="\n")
+        code, out, err = self.sh(outro.as_posix(), env=env)
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("RESULTADO A15-7: PASS", out.split("RESUMO")[1])
+        self.assertIn("A15-13: NOT RUN", out)
+
+    def bateria(self, corpo):
+        fake = self.root / "bin" / "termux-battery-status"
+        fake.parent.mkdir()
+        fake.write_text(f"#!{SH}\n{corpo}\n", newline="\n")  # no Termux não existe /bin/sh
+        fake.chmod(0o700)
+        path = f"{fake.parent}{os.pathsep}{self.env['PATH']}"
+        env = {"PATH": path, "RYX_VERIFICAR_SEM_SUITE": "1"}
+        return self.sh("scripts/testar-no-aparelho.sh", env=env)
+
+    def test_testar_no_aparelho_nao_comeca_com_bateria_baixa(self):
+        code, out, _ = self.bateria('echo \'{"percentage": 12, "temperature": 30}\'')
+        self.assertEqual(code, 3, out)
+        self.assertIn("12%", out)
+        self.assertFalse((self.ryx_home / "relatorio-antes.txt").exists())
+
+    def test_testar_no_aparelho_segue_se_a_bateria_nao_responde(self):
+        code, out, err = self.bateria("sleep 40")  # sem o app Termux:API, o comando trava
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("bateria: não medida", out)
+
     def test_verify_install_antes_e_depois(self):
         code, out, _ = self.sh("scripts/verify-install.sh")
         self.assertEqual(code, 1)
@@ -461,6 +504,23 @@ class BootstrapTest(ScriptTestCase):
     def test_url_inexistente_falha(self):
         code, _, _ = self.sh("bootstrap.sh", env={"RYX_REPO_URL": (self.root / "nada").as_posix()})
         self.assertNotEqual(code, 0)
+
+    def test_sem_tmpdir_usa_a_pasta_temporaria_do_termux(self):
+        remote, _ = self.make_remote()
+        prefix = self.root / "usr"
+        (prefix / "tmp").mkdir(parents=True)
+        stub = remote / "install.sh"
+        stub.write_text('#!/bin/sh\necho "STUB-EM $0"\n', newline="\n")
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        subprocess.run([*git, "commit", "-qam", "y"], cwd=remote, check=True)  # noqa: S603
+        env = {"RYX_REPO_URL": remote.as_posix(), "PREFIX": prefix.as_posix(), "TMPDIR": ""}
+        sha = subprocess.run(  # noqa: S603
+            [*git, "rev-parse", "HEAD"], cwd=remote, capture_output=True, text=True, check=True
+        ).stdout.strip()
+        code, out, err = self.sh("bootstrap.sh", env={**env, "RYX_COMMIT": sha})
+        self.assertEqual(code, 0, err)
+        self.assertIn(f"STUB-EM {(prefix / 'tmp').as_posix()}/ryx.", out)
+        self.assertEqual(list((prefix / "tmp").iterdir()), [])
 
     def test_repassa_argumentos_e_confere_o_commit(self):
         remote, sha = self.make_remote()

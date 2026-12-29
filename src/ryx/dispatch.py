@@ -17,7 +17,7 @@ from ryx.mesh import Clock, LinkError, MeshError
 from ryx.mesh_tasks import Caller, Measure
 from ryx.paths import Paths
 from ryx.scheduler import Candidate, excluded
-from ryx.taskqueue import KINDS, TaskBusy, TaskError, open_queue
+from ryx.taskqueue import CANCELLED, KINDS, TaskBusy, TaskError, open_queue
 
 LOCAL_ID = "local"
 MAX_PLACEMENTS = 3
@@ -117,7 +117,17 @@ class Outcome:
 def _run_here(paths: Paths, kind: str, args: dict[str, Any]) -> dict[str, Any]:
     queue = open_queue(paths)
     task = queue.submit(kind, args)
-    return queue.run_one(task["id"]) if task["state"] == "QUEUED" else task
+    if task["state"] != "QUEUED":
+        return task
+    try:
+        return queue.run_one(task["id"])
+    except TaskError:
+        # Já está na fila deste nó: outro processo a pegou ou a rodará depois. Tratar como recusa
+        # mandaria a mesma tarefa também a outro nó.
+        task = queue.get(task["id"])
+        if task["state"] == CANCELLED:
+            raise
+        return task
 
 
 def place(

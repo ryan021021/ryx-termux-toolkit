@@ -108,6 +108,15 @@ class PipTest(PackageTestCase):
         self.assertEqual(tree_hashes(self.pkg), before)
         self.assertEqual(list(self.root.glob("ryx-pip.*")), [], "cópia temporária sobrou")
 
+    def test_sem_tmpdir_usa_a_pasta_temporaria_do_termux(self):
+        prefix = self.root / "usr"
+        (prefix / "tmp").mkdir(parents=True)
+        code, out, err = self.install(env={"TMPDIR": "", "PREFIX": prefix.as_posix()})
+        self.assertEqual(code, 0, out + err)
+        copia = Path(self.pip_calls()[-1]["argv"][-1])
+        self.assertEqual(copia.parent.parent, prefix / "tmp")
+        self.assertEqual(list((prefix / "tmp").iterdir()), [], "cópia temporária sobrou")
+
     def test_pip_que_falha_nao_toca_na_instalacao_que_existe(self):
         self.copy_only()
         before = tree_hashes(self.data)

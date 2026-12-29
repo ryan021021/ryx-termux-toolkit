@@ -165,6 +165,30 @@ class PareamentoTest(Base):
         self.assertEqual(backup.read_text(encoding="utf-8"), "ssh-ed25519 AAAA minha-chave\n")
 
     @unittest.skipIf(IS_WINDOWS, "modos POSIX")
+    def test_duas_identidades_criadas_ao_mesmo_tempo(self):
+        """A impressão digital que `init` mostra tem de ser a que ficou no disco."""
+        files = mesh.mesh_files(self.paths)
+        for path in (files.node, files.key, files.pub):
+            path.unlink()
+        shown = []
+
+        def keygen(_argv, timeout, nested=False):
+            if not nested:
+                try:
+                    other = mesh.create_identity(
+                        self.paths, lambda a, timeout: keygen(a, timeout, True)
+                    )
+                    shown.append(other)
+                except mesh.MeshBusy:
+                    pass
+            files.key.write_text("privada", encoding="utf-8")
+            files.pub.write_text(key_line() + "\n", encoding="utf-8")
+            return subprocess.CompletedProcess([], 0, "", "")
+
+        shown.append(mesh.create_identity(self.paths, keygen))
+        kept = mesh.load_identity(self.paths)
+        self.assertEqual({(i.node_id, i.key.line) for i in shown}, {(kept.node_id, kept.key.line)})
+
     def test_modos_privados(self):
         self.pair()
         target = mesh.authorized_keys_path(self.home)
@@ -212,6 +236,18 @@ class PareamentoTest(Base):
         self.assertNotIn(self.peer_key.line, self.authorized())
         with self.assertRaisesRegex(mesh.MeshError, "já revogado"):
             mesh.revoke(self.paths, self.home, self.peer_id, self.command)
+
+    def test_mesma_chave_pareada_por_dois_processos_ao_mesmo_tempo(self):
+        """Com a chave em dois pares, revogar um deixaria o outro valendo."""
+        key = self.peer_key
+        plans = [
+            mesh.plan_pair(self.paths, peer_id, "par", key.line, key.fingerprint)
+            for peer_id in (self.peer_id, "f" * 16)
+        ]
+        mesh.apply_pair(self.paths, self.home, plans[0], self.command)
+        with self.assertRaisesRegex(mesh.MeshError, "já pertence"):
+            mesh.apply_pair(self.paths, self.home, plans[1], self.command)
+        self.assertEqual(self.authorized().count(key.line), 1)
 
     def test_disco_cheio_nao_estraga_o_authorized_keys(self):
         """Vazio, ele trancaria o dono do lado de fora do próprio ssh."""
@@ -305,6 +341,19 @@ class PareamentoTest(Base):
         fresh = mesh.plan_pair(self.paths, "e" * 16, "x", other.line, other.fingerprint)
         self.assertIsNone(fresh.revoked_key)
 
+    def test_chave_revogada_continua_lembrada_se_o_id_volta_com_outra(self):
+        self.pair()
+        mesh.revoke(self.paths, self.home, self.peer_id, self.command)
+        old, new = self.peer_key, mesh.parse_public_key(key_line())
+        plan = mesh.plan_pair(self.paths, self.peer_id, "par", new.line, new.fingerprint)
+        mesh.apply_pair(self.paths, self.home, plan, self.command)
+        back = mesh.plan_pair(self.paths, "f" * 16, "outro", old.line, old.fingerprint)
+        self.assertEqual(back.revoked_key, self.peer_id)
+        with self.assertRaisesRegex(mesh.MeshError, "par revogado"):
+            mesh.apply_pair(self.paths, self.home, back, self.command)
+        self.assertNotIn(old.line, self.authorized())
+        self.assertIn(new.line, self.authorized())
+
     def test_quebra_de_linha_no_fim_e_recusada(self):
         good = key_line()
         for host, user in (("h\n", "u"), ("h", "u\n")):
@@ -347,6 +396,26 @@ class PareamentoTest(Base):
             files.peers.write_text(text, encoding="utf-8")
             with self.subTest(text=text), self.assertRaises(mesh.MeshError):
                 mesh.load_peers(self.paths)
+
+    def test_registros_com_campo_estragado_dizem_qual_arquivo(self):
+        self.pair(endpoint=mesh.make_endpoint("10.0.0.5", 8022, "u0_a1", key_line()))
+        path = mesh.mesh_files(self.paths).peers
+        good = json.loads(path.read_text(encoding="utf-8"))
+        endpoint = good["peers"][self.peer_id]["endpoint"]
+        for field, value in (
+            ("key", "ssh-ed25519 AAAA"),
+            ("fingerprint", None),
+            ("endpoint", []),
+            ("endpoint", {**endpoint, "port": "22"}),
+            ("endpoint", {**endpoint, "host": "-oProxyCommand=x"}),
+            ("endpoint", {**endpoint, "host_key": None}),
+            ("endpoint", {k: v for k, v in endpoint.items() if k != "host_key"}),
+        ):
+            bad = {**good["peers"][self.peer_id], field: value}
+            path.write_text(json.dumps({**good, "peers": {self.peer_id: bad}}), encoding="utf-8")
+            with self.subTest(field=field, value=value):
+                with self.assertRaisesRegex(mesh.StoreError, "peers.json"):
+                    mesh.load_peers(self.paths)
 
 
 class ComandoForcadoTest(unittest.TestCase):
@@ -531,6 +600,15 @@ class RpcTest(Base):
                 self.assertNotIn(str(self.root), reply["error"])
                 self.assertEqual(nonces.read_text(encoding="utf-8"), text)
 
+    def test_nonce_com_data_estragada_nao_libera_o_replay(self):
+        raw = self.message()
+        self.assertTrue(self.rpc(raw)["ok"])
+        path = mesh.mesh_files(self.paths).nonces
+        seen = json.loads(path.read_text(encoding="utf-8"))
+        seen[self.peer_id] = {nonce: str(ts) for nonce, ts in seen[self.peer_id].items()}
+        path.write_text(json.dumps(seen), encoding="utf-8")
+        self.assertFalse(self.rpc(raw)["ok"])
+
     def test_lista_de_pares_estragada_recusa_sem_mostrar_caminho(self):
         mesh.mesh_files(self.paths).peers.write_text("{", encoding="utf-8")
         reply = self.rpc(self.message())
@@ -707,6 +785,28 @@ class CliTest(Base):
         warning = [line for line in self.lines if "ATENÇÃO" in line]
         self.assertIn("authorized_keys, linha 1", warning[0])
         self.assertNotIn(self.peer_key.line.split()[1], warning[0])
+
+    def test_ambiente_ruim_nao_impede_revogar(self):
+        """PYTHONPATH com `:` sobrando não serve para a linha, mas o acesso tem de cair já."""
+        other_id, other_key = secrets.token_hex(8), mesh.parse_public_key(key_line())
+        self.pair()
+        self.pair(other_id, other_key)
+        args = self.args(action="revoke", peer_id=self.peer_id, apply=True)
+        with mock.patch.dict(os.environ, {"PYTHONPATH": "/x:"}):
+            with self.assertRaisesRegex(node.UserError, "já é recusado.*PYTHONPATH"):
+                node.run(args, self.ctx)
+        self.assertEqual(mesh.load_peers(self.paths)[self.peer_id]["state"], "REVOKED")
+        with mock.patch.dict(os.environ, {"PYTHONPATH": ""}):
+            node.run(args, self.ctx)
+        self.assertNotIn(self.peer_key.line, self.authorized())
+        self.assertIn(other_key.line, self.authorized())
+
+    def test_ambiente_ruim_nao_atrapalha_quando_nao_sobra_par(self):
+        args = self.args(action="revoke", peer_id=self.peer_id, apply=True)
+        self.pair()
+        with mock.patch.dict(os.environ, {"PYTHONPATH": "/x:"}):
+            node.run(args, self.ctx)
+        self.assertNotIn(self.peer_key.line, self.authorized())
 
     def test_parear_chave_revogada_pela_cli(self):
         self.pair()

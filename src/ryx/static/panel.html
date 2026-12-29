@@ -10,36 +10,47 @@
 </head>
 <body>
 <a class="skip" href="#conteudo">Ir para o conteúdo</a>
-<header class="top">
+<header class="side">
   <p class="name">KRAKEN MESH</p>
   <nav class="tabs" aria-label="Seções do painel">
-    <a href="#geral" aria-current="page">Geral</a>
+    <a href="#servidor" aria-current="page">Servidor<span class="badge" id="n-servidor"></span></a>
     <a href="#tarefas">Tarefas<span class="badge" id="n-tarefas"></span></a>
+    <a href="#registro">Registro</a>
     <a href="#mesh">Mesh<span class="badge" id="n-mesh"></span></a>
     <a href="#sistema">Sistema<span class="badge" id="n-sistema"></span></a>
-    <a href="#registro">Registro</a>
   </nav>
   <div class="fresh">
     <p id="medido">Medindo…</p>
     <button type="button" id="atualizar">Atualizar</button>
   </div>
 </header>
+<div class="page">
 <p id="aviso" class="notice" role="status"></p>
 <noscript><p class="notice bad">O painel precisa de JavaScript. Na linha de comando, use ryx doctor e ryx tasks list.</p></noscript>
 <main id="conteudo" tabindex="-1" aria-busy="true">
-  <div class="view" id="v-geral">
-    <section class="hero" id="resumo" aria-labelledby="t-resumo">
-      <div class="say">
-        <h1 id="t-resumo">Medindo este nó…</h1>
-        <div data-body="resumo"></div>
-      </div>
-      <div class="map" data-body="mapa"></div>
+  <div class="view" id="v-servidor">
+    <section class="lead" aria-labelledby="t-servidor">
+      <h1 id="t-servidor">Medindo este aparelho…</h1>
+      <div data-body="servidor"></div>
     </section>
-    <section aria-label="Medidas deste nó"><div data-body="medidas"></div></section>
-    <section aria-labelledby="t-recentes">
-      <div class="title"><h2 id="t-recentes">Últimas tarefas</h2><a class="more" href="#tarefas">Ver todas</a></div>
-      <div data-body="recentes"><p class="quiet">Carregando…</p></div>
+    <section aria-labelledby="t-consumo">
+      <h2 id="t-consumo">Aparelho agora</h2>
+      <div data-body="consumo"><p class="quiet">Carregando…</p></div>
     </section>
+    <section aria-labelledby="t-servicos">
+      <h2 id="t-servicos">Serviços</h2>
+      <div data-body="servicos"><p class="quiet">Carregando…</p></div>
+    </section>
+    <div class="pair">
+      <section aria-labelledby="t-resolver">
+        <div class="title"><h2 id="t-resolver">Para resolver</h2><a class="more" href="#sistema">Ver checagens</a></div>
+        <div data-body="resumo"><p class="quiet">Carregando…</p></div>
+      </section>
+      <section aria-labelledby="t-recentes">
+        <div class="title"><h2 id="t-recentes">Últimas tarefas</h2><a class="more" href="#tarefas">Ver todas</a></div>
+        <div data-body="recentes"><p class="quiet">Carregando…</p></div>
+      </section>
+    </div>
   </div>
   <div class="view" id="v-tarefas" hidden>
     <section aria-labelledby="t-tarefas">
@@ -54,6 +65,8 @@
   <div class="view" id="v-mesh" hidden>
     <section aria-labelledby="t-pares">
       <h1 id="t-pares">Mesh</h1>
+      <p class="quiet">Opcional: junta outros aparelhos a este servidor.</p>
+      <div class="map" data-body="mapa"></div>
       <div data-body="pares"><p class="quiet">Carregando…</p></div>
     </section>
   </div>
@@ -107,18 +120,20 @@
   <div class="view" id="v-registro" hidden>
     <section aria-labelledby="t-registro">
       <h1 id="t-registro">Registro</h1>
+      <div class="filters" id="fontes" role="group" aria-label="De quem é o registro"></div>
       <div data-body="registro"><p class="quiet">Carregando…</p></div>
     </section>
   </div>
 </main>
 <footer><p lang="en">MANY DEVICES. ONE SWARM. YOUR RULES.</p><p id="versao"></p></footer>
+</div>
 <svg id="svg" hidden aria-hidden="true"></svg>
 <dialog id="confirma" aria-labelledby="t-confirma">
-  <h2 id="t-confirma">Cancelar esta tarefa?</h2>
+  <h2 id="t-confirma"></h2>
   <div id="simulacao"></div>
   <div class="actions">
     <button type="button" id="voltar">Voltar</button>
-    <button type="button" id="confirmar" class="danger" disabled>Cancelar a tarefa</button>
+    <button type="button" id="confirmar" disabled></button>
   </div>
 </dialog>
 </body>

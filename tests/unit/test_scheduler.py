@@ -248,6 +248,15 @@ class MedidaTest(unittest.TestCase):
                 write(supply / "BAT0" / "status", state + "\n")
                 self.assertEqual(facts.read_supply(supply), expected)
 
+    def test_duas_baterias_uma_parada_e_outra_gastando_nao_e_tomada(self):
+        supply = self.root / "duas"
+        for name, level, state in (("BAT0", "90", "Not charging"), ("BAT1", "20", "Discharging")):
+            for field, value in (("type", "Battery"), ("capacity", level), ("status", state)):
+                write(supply / name / field, value + "\n")
+        self.assertEqual(facts.read_supply(supply), (True, 20, False))
+        write(supply / "BAT1" / "status", "Charging\n")
+        self.assertEqual(facts.read_supply(supply), (True, 90, True))
+
 
 class ConfigTest(unittest.TestCase):
     def test_perfil_padrao_e_validacao(self):

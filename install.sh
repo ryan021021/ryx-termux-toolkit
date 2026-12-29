@@ -309,7 +309,11 @@ fi
 if [ "$USE_PIP" = 1 ]; then
   # O pip monta a partir de uma cópia: o build/ que ele deixa na pasta de origem faria a próxima
   # atualização reinstalar módulos que a versão nova já não tem.
-  STAGE=$(mktemp -d "${TMPDIR:-/tmp}/ryx-pip.XXXXXX")
+  # No Android não existe /tmp: sem TMPDIR (cron, ssh, serviço), a pasta temporária do Termux é $PREFIX/tmp.
+  if [ -n "${TMPDIR:-}" ]; then TMP_BASE=$TMPDIR
+  elif [ -d "${PREFIX:-}/tmp" ]; then TMP_BASE=${PREFIX:-}/tmp
+  else TMP_BASE=/tmp; fi
+  STAGE=$(mktemp -d "$TMP_BASE/ryx-pip.XXXXXX")
   trap 'rm -rf -- "$STAGE"' EXIT
   trap 'exit 130' HUP INT TERM
   mkdir "$STAGE/ryx" "$STAGE/tmp"

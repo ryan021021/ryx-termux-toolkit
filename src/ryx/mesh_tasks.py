@@ -18,6 +18,7 @@ import re
 import secrets
 import time
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,7 @@ from ryx.mesh import (
     MeshBusy,
     MeshError,
     RefusedError,
+    SetupError,
     StoreError,
 )
 from ryx.paths import Paths
@@ -104,13 +106,16 @@ def deny(paths: Paths, peer_id: str, kind: str) -> None:
     with mesh.locked(mesh.mesh_files(paths)):
         peers = mesh.load_peers(paths)
         peer = peers.get(peer_id)
-        if peer is None or kind not in granted(peer_id, peer):
-            raise MeshError(f"{kind} não está liberado para {peer_id}")
-        del peer["grants"][kind]
-        mesh.save_peers(paths, peers)
-    _cancelled, problem = _drop_tasks(paths, peer_id, kind)
+        repeated = peer is None or kind not in granted(peer_id, peer)
+        if peer is not None and not repeated:
+            del peer["grants"][kind]
+            mesh.save_peers(paths, peers)
+    # Repetir o comando termina a limpeza que a fila ocupada ou uma queda deixou pela metade.
+    cancelled, problem = _drop_tasks(paths, peer_id, kind)
     if problem:
         raise MeshError(f"liberação retirada, mas {problem}")
+    if repeated and not cancelled:
+        raise MeshError(f"{kind} não está liberado para {peer_id}")
 
 
 def _drop_tasks(paths: Paths, peer_id: str, kind: str | None = None) -> tuple[int, str | None]:
@@ -130,11 +135,21 @@ class Revocation:
 
 
 def revoke(
-    paths: Paths, home: Path, peer_id: str, command: str, now: Clock = time.time
+    paths: Paths, home: Path, peer_id: str, command: str | None = None, now: Clock = time.time
 ) -> Revocation:
-    """`mesh.revoke` completo: também esvazia a fila do par e diz se a chave dele sobrou solta."""
-    backup = mesh.revoke(paths, home, peer_id, command, now)
+    """`mesh.revoke` completo: também esvazia a fila do par e diz se a chave dele sobrou solta.
+
+    Repetir termina a limpeza da fila que tenha ficado pela metade.
+    """
+    repeated: mesh.AlreadyRevoked | None = None
+    backup = None
+    try:
+        backup = mesh.revoke(paths, home, peer_id, command, now)
+    except mesh.AlreadyRevoked as exc:
+        repeated = exc
     cancelled, problem = _drop_tasks(paths, peer_id)
+    if repeated is not None and not cancelled and problem is None:
+        raise repeated
     key = mesh.parse_public_key(mesh.load_peers(paths)[peer_id]["key"])
     return Revocation(backup, cancelled, mesh.loose_keys(home, key), problem)
 
@@ -191,7 +206,7 @@ def _run_submitted(
     known = queue.find_remote(peer_id, key)
     if known is None or known["state"] not in FINAL_STATES:
         # Tarefa pronta devolve o resultado mesmo com o aparelho sem folga: não roda nada.
-        others = queue.open_count() - (known is not None)
+        others = queue.open_count(except_id=known["id"] if known else None)
         verdict = judge_here(kind, measure, others, is_termux)
         if not verdict.ok:
             why = "; ".join(reason.detail for reason in verdict.refusals)
@@ -305,7 +320,8 @@ def contact(
     except LinkError as exc:
         error = exc
     answered = error is None or isinstance(error, RefusedError)
-    with mesh.locked(mesh.mesh_files(paths)):
+    # A presença é só um aviso de 2 minutos: não gravar não pode jogar a resposta fora.
+    with suppress(MeshBusy, OSError), mesh.locked(mesh.mesh_files(paths)):
         contacts = _load_contacts(paths)
         seen = contacts.setdefault(peer_id, {})
         seen["tried_at"] = int(now())
@@ -416,14 +432,21 @@ def cancel(paths: Paths, key: str, why: str) -> None:
     _update(paths, key, state=CANCELLED, error=why)
 
 
-def _update(paths: Paths, key: str, **values: Any) -> dict[str, Any]:
-    """Grava só por cima de item PENDING: resposta atrasada não muda um estado final."""
+def _update(
+    paths: Paths, key: str, sending: int = 0, answer_of: str | None = None, **values: Any
+) -> dict[str, Any]:
+    """Grava só por cima de item PENDING: resposta atrasada não muda um estado final.
+
+    `sending` soma um envio ao que está no disco: outro processo pode ter contado o dele.
+    `answer_of` é o par que respondeu: se o pedido já passou para outro, a resposta não vale.
+    """
     with mesh.locked(mesh.mesh_files(paths)):
         items = load_outbox(paths)
         for item in items:
             if item["key"] == key:
-                if item["state"] == PENDING:
+                if item["state"] == PENDING and answer_of in (None, item["peer"]):
                     item.update(values)
+                    item["attempts"] += sending
                     _save_store(paths, "outbox.json", items)
                 return copy.deepcopy(item)
     raise MeshError(f"pedido não encontrado na fila de saída: {key}")
@@ -472,17 +495,23 @@ def deliver(
         why = f"limite de {OUTBOX_MAX_ATTEMPTS} envios sem confirmação: pode ter rodado no par"
         return _update(paths, key, state=EXPIRED, error=why), True
     # Conta antes de enviar: se este processo morrer no meio, fica registrado que houve envio.
-    _update(paths, key, attempts=item["attempts"] + 1)
+    item = _update(paths, key, sending=1)
+    if item["state"] != PENDING:  # cancelado ou concluído por outro processo depois da leitura
+        return item, True
+    peer = item["peer"]
     body = {"key": key, "kind": item["kind"], "args": item["args"]}
     try:
-        reply = contact(paths, item["peer"], "submit", body, now, caller)
+        reply = contact(paths, peer, "submit", body, now, caller)
     except LinkError as exc:
-        return _update(paths, key, error=str(exc)), False
+        return _update(paths, key, answer_of=peer, error=str(exc)), False
+    except SetupError:  # nada saiu daqui: não conta como envio
+        _update(paths, key, sending=-1)
+        raise
     except (MeshBusy, StoreError):  # nada a concluir sobre o pedido: continua pendente
         raise
     except MeshError as exc:  # par revogado ou sem endereço deste lado: repetir não resolve
-        return _update(paths, key, state=FAILED, error=str(exc)), True
-    return _update(paths, key, **_read_outcome(key, reply)), True
+        return _update(paths, key, answer_of=peer, state=FAILED, error=str(exc)), True
+    return _update(paths, key, answer_of=peer, **_read_outcome(key, reply)), True
 
 
 def sync(paths: Paths, now: Clock = time.time, caller: Caller = mesh.call) -> list[dict[str, Any]]:

@@ -18,3 +18,5 @@ Mudar uma decisão aceita exige ADR nova que aponte a antiga.
 | [0011](0011-confiabilidade.md) | Confiabilidade: na dúvida, pendente; a tarefa pode repetir | ACEITA para o Linux |
 | [0012](0012-painel-local.md) | Painel local, só enquanto o comando está aberto | ACEITA para o Linux |
 | [0013](0013-marca-kraken-mesh.md) | Marca KRAKEN MESH, só em texto por enquanto | ACEITA (busca de marca pendente) |
+| [0014](0014-celular-como-servidor.md) | O celular como servidor, com serviços no runit | ACEITA para o Termux em contêiner |
+| [0015](0015-bot-do-telegram.md) | Bot do Telegram, só para o dono | ACEITA para o Linux |

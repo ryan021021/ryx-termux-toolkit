@@ -23,6 +23,7 @@ MODULE_NAMES = [
     "node",
     "scheduler",
     "panel",
+    "bot",
 ]
 
 

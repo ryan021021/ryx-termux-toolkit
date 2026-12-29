@@ -102,6 +102,14 @@ class StoreError(MeshError):
         self.what = what
 
 
+class AlreadyRevoked(MeshError):
+    """O par já estava revogado e a linha dele já tinha saído."""
+
+
+class SetupError(MeshError):
+    """Falta algo neste nó para chamar qualquer par (ssh, identidade): nada foi enviado."""
+
+
 class LinkError(MeshError):
     """O par não respondeu ou respondeu algo que não é do protocolo: não se sabe se ele agiu."""
 
@@ -311,7 +319,7 @@ def load_identity(paths: Paths) -> Identity | None:
         raise StoreError(files.node, "identidade do nó", "node_id inválido")
     try:
         key = parse_public_key(files.pub.read_text(encoding="utf-8"))
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError, MeshError) as exc:
         raise StoreError(files.pub, "chave pública do nó", exc) from exc
     if not files.key.is_file():
         raise StoreError(files.key, "chave privada do nó", "ausente")
@@ -323,8 +331,13 @@ def create_identity(paths: Paths, runner: Runner = _run) -> Identity:
     current = load_identity(paths)
     if current is not None:
         return current
+    with locked(mesh_files(paths)):
+        # De novo, com a trava: outro processo pode ter criado enquanto este esperava.
+        return load_identity(paths) or _generate_identity(paths, runner)
+
+
+def _generate_identity(paths: Paths, runner: Runner) -> Identity:
     files = mesh_files(paths)
-    _private_dir(files.root)
     if files.key.exists() or files.pub.exists():
         raise MeshError(f"chave sem node.json em {files.root}: mova os arquivos e rode de novo")
     node_id = secrets.token_hex(8)
@@ -366,6 +379,31 @@ def make_endpoint(host: str, port: int, user: str, host_key: str) -> Endpoint:
     return Endpoint(host, port, user, parse_public_key(host_key))
 
 
+def _check_peer(peer_id: str, peer: Any) -> None:
+    """Levanta MeshError se faltar ou estiver estragado um campo que o resto do mesh usa."""
+    ok = (
+        NODE_ID_RE.fullmatch(peer_id)
+        and isinstance(peer, dict)
+        and peer.get("state") in TRUST_STATES
+        and all(isinstance(peer.get(field), str) for field in ("key", "name", "fingerprint"))
+    )
+    if not ok:
+        raise MeshError("campo ausente ou com formato inválido")
+    parse_public_key(peer["key"])
+    revoked = peer.get("revoked_keys", [])
+    if not isinstance(revoked, list) or not all(isinstance(line, str) for line in revoked):
+        raise MeshError("revoked_keys com formato inválido")
+    if "endpoint" not in peer:
+        return
+    where = peer["endpoint"]
+    texts = isinstance(where, dict) and all(
+        isinstance(where.get(field), str) for field in ("host", "user", "host_key")
+    )
+    if not texts or not isinstance(where.get("port"), int):
+        raise MeshError("endereço com formato inválido")
+    make_endpoint(where["host"], where["port"], where["user"], where["host_key"])
+
+
 def load_peers(paths: Paths) -> dict[str, dict[str, Any]]:
     files = mesh_files(paths)
     data = read_json(files.peers, "lista de pares")
@@ -377,15 +415,11 @@ def load_peers(paths: Paths) -> dict[str, dict[str, Any]]:
     if not isinstance(peers, dict):
         raise StoreError(files.peers, "lista de pares", "'peers' precisa ser um objeto")
     for peer_id, peer in peers.items():
-        ok = (
-            NODE_ID_RE.fullmatch(peer_id)
-            and isinstance(peer, dict)
-            and peer.get("state") in TRUST_STATES
-            and isinstance(peer.get("key"), str)
-            and isinstance(peer.get("name"), str)
-        )
-        if not ok:
-            raise StoreError(files.peers, "lista de pares", f"par {peer_id!r} inválido")
+        try:
+            _check_peer(peer_id, peer)
+        except MeshError as exc:
+            detail = f"par {peer_id!r} inválido: {exc}"
+            raise StoreError(files.peers, "lista de pares", detail) from exc
     return peers
 
 
@@ -432,18 +466,26 @@ def plan_pair(
     if peer_id == own.node_id or key.blob == own.key.blob:
         raise MeshError("um nó não pode parear consigo mesmo")
     peers = load_peers(paths)
-    for other_id, other in peers.items():
-        if other_id != peer_id and other["key"] == key.line and other["state"] == "AUTHORIZED":
-            raise MeshError(f"essa chave já pertence ao par {other_id} ({other['name']})")
+    _refuse_shared(peers, peer_id, key)
     _refuse_loose(paths.home, key)
     previous = peers.get(peer_id, {}).get("state")
     return PairPlan(peer_id, name, key, endpoint, previous, _revoked_with(peers, key))
 
 
+def _refuse_shared(peers: Mapping[str, Mapping[str, Any]], peer_id: str, key: PublicKey) -> None:
+    """Chave em dois pares: revogar um deixaria o outro valendo."""
+    for other_id, other in peers.items():
+        if other_id != peer_id and other["key"] == key.line and other["state"] == "AUTHORIZED":
+            raise MeshError(f"essa chave já pertence ao par {other_id} ({other['name']})")
+
+
 def _revoked_with(peers: Mapping[str, Mapping[str, Any]], key: PublicKey) -> str | None:
     """Quem escolhe o node_id é o próprio par: o que identifica um revogado é a chave."""
     for peer_id in sorted(peers):
-        if peers[peer_id]["state"] == "REVOKED" and peers[peer_id]["key"] == key.line:
+        peer = peers[peer_id]
+        if key.line in peer.get("revoked_keys", []):
+            return peer_id
+        if peer["state"] == "REVOKED" and peer["key"] == key.line:
             return peer_id
     return None
 
@@ -631,17 +673,21 @@ def _renew_known_hosts(paths: Paths, peer_id: str) -> None:
 
 
 def _sync(
-    paths: Paths, home: Path, peers: dict[str, dict[str, Any]], command: str, peers_first: bool
+    paths: Paths,
+    home: Path,
+    peers: dict[str, dict[str, Any]],
+    command: str | None,
+    peers_first: bool,
 ) -> Path | None:
     """Grava pares, known_hosts e o bloco. Corte no meio sempre deixa o lado sem acesso.
 
     Na revogação, os pares vão primeiro: o RPC já recusa. No pareamento, vão por último: linha
-    sem par no registro não vale nada.
+    sem par no registro não vale nada. Sem `command`, ele é montado só se sobrar par autorizado.
     """
     if peers_first:
         save_peers(paths, peers)
     authorized = any(p["state"] == "AUTHORIZED" for p in peers.values())
-    block = render_block(peers, command) if authorized else None
+    block = render_block(peers, command or forced_command()) if authorized else None
     old, new = _plan_authorized_keys(home, block)
     save_text_private(mesh_files(paths).known_hosts, _known_hosts_text(peers))
     backup = _write_authorized_keys(paths, home, old, new)
@@ -665,6 +711,7 @@ def apply_pair(
     files = mesh_files(paths)
     with locked(files):
         peers = load_peers(paths)
+        _refuse_shared(peers, plan.peer_id, plan.key)  # outro processo pode ter pareado agora
         revoked = _revoked_with(peers, plan.key)
         if revoked is not None and not accept_revoked:
             raise MeshError(
@@ -686,13 +733,22 @@ def apply_pair(
                 "user": plan.endpoint.user,
                 "host_key": plan.endpoint.host_key.line,
             }
+        # Id revogado que volta com chave nova: a chave velha continua lembrada como revogada.
+        before = peers.get(plan.peer_id, {})
+        revoked_keys = [*before.get("revoked_keys", [])]
+        if before.get("state") == "REVOKED":
+            revoked_keys.append(before["key"])
+        revoked_keys = [line for line in dict.fromkeys(revoked_keys) if line != plan.key.line]
+        if revoked_keys:
+            record["revoked_keys"] = revoked_keys
         peers[plan.peer_id] = record
         return _sync(paths, home, peers, command, peers_first=False)
 
 
 def revoke(
-    paths: Paths, home: Path, peer_id: str, command: str, now: Clock = time.time
+    paths: Paths, home: Path, peer_id: str, command: str | None = None, now: Clock = time.time
 ) -> Path | None:
+    """Corta o acesso primeiro: ambiente ou arquivo ruim não pode impedir a revogação."""
     files = mesh_files(paths)
     with locked(files):
         peers = load_peers(paths)
@@ -706,9 +762,15 @@ def revoke(
             peer.pop("endpoint", None)
             peer.pop("grants", None)
         # Revogação cortada no meio deixa a linha do par: repetir o comando termina o serviço.
-        backup = _sync(paths, home, peers, command, peers_first=True)
+        try:
+            backup = _sync(paths, home, peers, command, peers_first=True)
+        except MeshError as exc:
+            raise MeshError(
+                f"o par {peer_id} já é recusado neste nó, mas a linha dele pode ter ficado no "
+                f"authorized_keys: {exc}. Corrija e repita o comando"
+            ) from exc
         if repeated and backup is None:
-            raise MeshError(f"par já revogado: {peer_id}")
+            raise AlreadyRevoked(f"par já revogado: {peer_id}")
         return backup
 
 
@@ -761,13 +823,11 @@ def _consume_nonce(files: MeshFiles, peer_id: str, nonce: str, now: float) -> No
     data = read_json(files.nonces, what)
     seen: dict[str, dict[str, int]] = {} if data is None else data
     # Estragado, recusa: começar um vazio aceitaria de novo as mensagens dos últimos minutos.
-    if not isinstance(seen, dict) or not all(isinstance(v, dict) for v in seen.values()):
+    if not isinstance(seen, dict) or not all(
+        isinstance(v, dict) and all(isinstance(ts, int) for ts in v.values()) for v in seen.values()
+    ):
         raise StoreError(files.nonces, what, "formato desconhecido")
-    mine = {
-        n: ts
-        for n, ts in seen.get(peer_id, {}).items()
-        if isinstance(ts, int) and ts >= now - NONCE_TTL_S
-    }
+    mine = {n: ts for n, ts in seen.get(peer_id, {}).items() if ts >= now - NONCE_TTL_S}
     if nonce in mine:
         raise MeshError("mensagem repetida (replay): id já usado")
     mine[nonce] = int(now)
@@ -882,6 +942,12 @@ def new_message(
     return message if body is None else {**message, "body": dict(body)}
 
 
+def _ssh_path(path: Path) -> str:
+    """Caminho para `-o`: sem aspas o ssh o parte no espaço, e `%x` ele troca por outra coisa."""
+    text = str(path).replace("%", "%%").replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{text}"'
+
+
 def ssh_argv(paths: Paths, endpoint: Mapping[str, Any], peer_id: str) -> list[str]:
     """Sem config do usuário (-F /dev/null), só a chave do ryx, host key fixada no pareamento."""
     files = mesh_files(paths)
@@ -890,8 +956,8 @@ def ssh_argv(paths: Paths, endpoint: Mapping[str, Any], peer_id: str) -> list[st
         "-T",
         "-F",
         os.devnull,
-        "-i",
-        str(files.key),
+        "-o",
+        f"IdentityFile={_ssh_path(files.key)}",
         "-o",
         "IdentitiesOnly=yes",
         "-o",
@@ -899,7 +965,7 @@ def ssh_argv(paths: Paths, endpoint: Mapping[str, Any], peer_id: str) -> list[st
         "-o",
         "StrictHostKeyChecking=yes",
         "-o",
-        f"UserKnownHostsFile={files.known_hosts}",
+        f"UserKnownHostsFile={_ssh_path(files.known_hosts)}",
         "-o",
         f"HostKeyAlias={host_alias(peer_id)}",
         "-o",
@@ -964,14 +1030,14 @@ def call(
             f"par {peer_id} sem endereço: pareie com --host, --port, --user e --host-key"
         )
     if load_identity(paths) is None:
-        raise MeshError("este nó não tem identidade: rode ryx node init --apply")
+        raise SetupError("este nó não tem identidade: rode ryx node init --apply")
     _renew_known_hosts(paths, peer_id)
     message = new_message(kind, now, body)
     argv = ssh_argv(paths, endpoint, peer_id)
     try:
         done = runner(argv, input=json.dumps(message), timeout=CALL_TIMEOUT_S)
     except FileNotFoundError as exc:
-        raise MeshError("ssh não encontrado (no Termux: pkg install openssh)") from exc
+        raise SetupError("ssh não encontrado (no Termux: pkg install openssh)") from exc
     except subprocess.TimeoutExpired as exc:
         raise LinkError(f"par {peer_id} não respondeu em {CALL_TIMEOUT_S}s") from exc
     reply = _parse_reply(done.stdout)

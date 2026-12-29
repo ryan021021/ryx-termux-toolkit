@@ -103,8 +103,6 @@ def _rc_path(home: Path, raw: str) -> Path:
 
 def _targets(ctx: Context, only: str | None) -> list[tuple[str, Path]]:
     if only:
-        if only not in SHELLS:
-            raise UserError(f"shell desconhecido: {only} (use bash ou zsh)")
         return [(only, ctx.paths.home / SHELLS[only][1])]
     found = []
     for raw in ctx.config.get("shell", "rc_files"):

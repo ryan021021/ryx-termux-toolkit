@@ -12,7 +12,7 @@ import time
 import unittest
 from unittest import mock
 
-from ryx import mesh, rpclog
+from ryx import mesh, mesh_tasks, rpclog
 from tests.helpers import IS_WINDOWS, REPO
 from tests.unit.test_mesh import Base
 
@@ -55,6 +55,16 @@ class RpcCliTest(Base):
         self.assertIn(str(mesh.mesh_files(self.paths).nonces), self.log.read_text("utf-8"))
         if not IS_WINDOWS:
             self.assertEqual(stat.S_IMODE(self.log.stat().st_mode), 0o600)
+
+    def test_resposta_sai_em_utf8_valido_com_qualquer_ambiente_e_texto(self):
+        """O sshd não repassa o idioma; quem chama só lê UTF-8."""
+        self.env["PYTHONIOENCODING"] = "latin-1"
+        old = {**mesh.new_message("ping"), "ts": 0}
+        self.assertIn("fora da janela", self.rpc(old)[0]["error"])
+        mesh_tasks.grant(self.paths, self.peer_id, "validate-config")
+        body = {"key": "a" * 32, "kind": "validate-config", "args": {"text": '"\ud800ção" = 1'}}
+        reply, err = self.rpc(mesh.new_message("submit", body=body))
+        self.assertEqual((reply["result"]["state"], err), ("SUCCEEDED", ""), reply)
 
     def test_sem_a_chave_na_linha_manda_parear_de_novo(self):
         out, _ = self.start().communicate(json.dumps(mesh.new_message("ping")), timeout=30)

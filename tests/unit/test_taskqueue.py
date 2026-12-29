@@ -197,6 +197,23 @@ class QueueTest(unittest.TestCase):
         with busy:
             self.assertEqual(self.interrupted()["state"], RUNNING)  # o lease recupera depois
 
+    def test_interrupcao_ao_gravar_o_resultado_nao_prende_a_tarefa(self):
+        """O sinal chega com a tarefa pronta e a trava ocupada por outro processo."""
+        task = self.queue().submit("checksum", {"path": "config.toml"})
+        real, calls = taskqueue.TaskQueue._finish, []
+
+        def finish(*args):
+            calls.append(1)
+            if len(calls) == 1:
+                raise KeyboardInterrupt
+            return real(*args)
+
+        with mock.patch.object(taskqueue.TaskQueue, "_finish", finish):
+            with self.assertRaises(KeyboardInterrupt):
+                self.queue().run_one(task["id"])
+        done = self.queue().get(task["id"])
+        self.assertEqual((done["state"], done["attempts"]), (SUCCEEDED, 1))
+
     def test_trava_ocupada_por_um_instante_nao_joga_fora_o_resultado(self):
         task = self.queue().submit("checksum", {"path": "config.toml"})
         real = taskqueue.KINDS["checksum"]
@@ -219,6 +236,47 @@ class QueueTest(unittest.TestCase):
             done = self.queue().run_one(task["id"])
         other.join(5)
         self.assertEqual((done["state"], done["attempts"]), (SUCCEEDED, 1))
+
+    def test_trava_ocupada_por_um_instante_nao_pula_a_tarefa(self):
+        task = self.queue().submit("checksum", {"path": "config.toml"})
+        queue, held, release = self.queue(), threading.Event(), threading.Event()
+
+        def hold():
+            with exclusive(self.queue_file.parent / "tasks.lock"):
+                held.set()
+                release.wait(5)
+
+        other = threading.Thread(target=hold)
+
+        def list_tasks(real=queue.list_tasks):
+            found = real()
+            other.start()  # outro processo grava entre a listagem e a reivindicação
+            held.wait(5)
+            threading.Timer(0.2, release.set).start()
+            return found
+
+        with mock.patch.object(queue, "list_tasks", list_tasks):
+            done = queue.run_pending()
+        other.join(5)
+        self.assertEqual([(t["id"], t["state"]) for t in done], [(task["id"], SUCCEEDED)])
+
+    def test_trava_presa_demais_para_com_erro_em_vez_de_pular(self):
+        self.queue().submit("checksum", {"path": "config.toml"})
+        queue = self.queue()
+        busy = mock.patch.object(queue, "run_one", side_effect=taskqueue.TaskBusy("presa"))
+        with busy, self.assertRaises(taskqueue.TaskBusy):
+            queue.run_pending()
+
+    def test_tarefa_morta_e_vencida_nao_ocupa_vaga(self):
+        task = self.queue().submit("checksum", {"path": "config.toml"})
+        self.queue()._claim(task["id"])  # e o processo morre aqui
+        other = self.queue().submit("checksum", {"path": "config.toml"})
+        self.assertEqual(self.queue().open_count(), 2)
+        self.assertEqual(self.queue().open_count(except_id=other["id"]), 1)
+        self.clock.advance(61)
+        self.assertEqual(self.queue().open_count(), 1)
+        # Descontar a própria morta não pode tirar a vaga de outra da conta.
+        self.assertEqual(self.queue().open_count(except_id=task["id"]), 1)
 
     # ---- relógio, disco e conteúdo estranho ----------------------------------------------------
 

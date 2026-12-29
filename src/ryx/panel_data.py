@@ -1,4 +1,5 @@
-"""O que o painel mostra e a única coisa que ele faz (ADR-0012).
+"""O que o painel mostra e as duas coisas que ele faz (ADR-0012 e ADR-0014): cancelar tarefa na
+fila e mandar em serviço já cadastrado. Cadastrar programa novo só pela CLI.
 
 - Cada seção vem da mesma função que o comando da CLI usa. O que não foi medido sai como `None`, e a
   tela escreve "desconhecido".
@@ -24,7 +25,17 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from ryx import __version__, boot, capabilities, locks, mesh, mesh_tasks, providers, scheduler
+from ryx import (
+    __version__,
+    boot,
+    capabilities,
+    locks,
+    mesh,
+    mesh_tasks,
+    providers,
+    scheduler,
+    services,
+)
 
 # O painel precisa ler a config e os módulos exatamente como a CLI lê.
 from ryx.cli import _load as load_settings
@@ -42,6 +53,7 @@ LIST_LIMIT = 100
 LOG_TAIL_BYTES = 64 * 1024
 LOG_LINES = 50
 LOG_LINE_CHARS = 2000
+SERVICE_LOG_LINES = 200
 MEASURE_TTL_S = 15  # as sondas abrem processos: abas e recargas seguidas usam a mesma medida
 KNOWN_ERRORS = (UserError, ConfigError, StateError, TaskError, mesh.MeshError, ProviderError)
 
@@ -298,9 +310,11 @@ def _packages_gate(ctx: Context) -> tuple[bool, str]:
 
 
 def _server_gate(ctx: Context) -> tuple[bool, str]:
-    if ctx.platform.is_termux:  # aqui a checagem abriria conexão: só o comando faz
-        return True, "para checar: ryx server status"
-    return False, server.run_checks(ctx)[0].detail
+    try:
+        server.runit(ctx).require()
+    except UserError as exc:
+        return False, str(exc)
+    return True, "supervisor runit encontrado"
 
 
 def _time_limit_gate(_ctx: Context) -> tuple[bool, str]:
@@ -319,7 +333,7 @@ def _lock_gate(_ctx: Context) -> tuple[bool, str]:
 GATES: tuple[tuple[str, str | None, Callable[[Context], tuple[bool, str]]], ...] = (
     ("Rodar a fila ao ligar o aparelho", "automation", _boot_gate),
     ("Instalar pacotes", "packages", _packages_gate),
-    ("Checar o servidor SSH", "server", _server_gate),
+    ("Manter serviços de pé", "server", _server_gate),
     ("Limite de tempo das rotinas", "automation", _time_limit_gate),
     ("Trava da fila à prova de queda", None, _lock_gate),
 )
@@ -393,6 +407,7 @@ class Service:
         self._env = os.environ if env is None else env
         self._clock = clock
         self._measuring = threading.Lock()
+        self._acting = threading.Lock()
         self._measured: dict[str, tuple[float, Section]] = {}
 
     def _settings(self) -> tuple[Context, dict[str, bool], str | None]:
@@ -431,6 +446,7 @@ class Service:
             "system": ctx.platform.system,
             "is_termux": ctx.platform.is_termux,
             "health": section("diagnostics", lambda: self._cached("health", lambda: measure(ctx))),
+            "server": section("server", lambda: server.overview(ctx)),
             "node": section("scheduler", lambda: read_node(ctx, node())),
             "tasks": section("tasks", lambda: read_tasks(ctx)),
             "mesh": section("node", lambda: read_mesh(ctx)),
@@ -468,6 +484,42 @@ class Service:
         except Exception as exc:  # arquivo mexido à mão, com um campo a menos, por exemplo
             self.ctx.logger.warning("painel: seção ilegível (%s)", type(exc).__name__)
             return {"status": "error", "detail": "dado com formato inesperado"}
+
+    def _server_ctx(self) -> Context:
+        ctx, flags, error = self._settings()
+        if error:
+            raise UserError(error)
+        if not flags.get("server", False):
+            raise UserError("módulo server desligado em modules.toml")
+        return ctx
+
+    def service_log(self, name: str) -> Section:
+        """O mesmo que `ryx server logs`."""
+        lines = server.runit(self._server_ctx()).tail(name, SERVICE_LOG_LINES)
+        return clean(
+            {"exists": lines is not None, "lines": [x[:LOG_LINE_CHARS] for x in lines or []]}
+        )
+
+    def service_action(self, name: str, action: str, plan: str | None) -> Section:
+        """Como `cancel`: simula, devolve o hash e só faz se o serviço continua como estava.
+
+        Quem decide e quem faz é `server.act`, a função de `ryx server start` e das outras ações.
+        """
+        ctx = self._server_ctx()
+        with self._acting:  # duas abas não mandam ordens cruzadas ao mesmo serviço
+            found = server.runit(ctx).info(name)
+            # O pid de quem está caindo muda o tempo todo e não quer dizer nada.
+            pid = found.pid if found.state == services.RUNNING else None
+            target = f"{name} {found.state} {pid} {found.enabled}"
+            digest = Plan(f"server.{action}", (name,), target, __version__).digest()
+            if plan is not None and plan != digest:
+                raise UserError("o serviço mudou depois da simulação: nada foi feito")
+            lines: list[str] = []
+            apply = plan is not None
+            # Confirmar na tela, com o hash do plano, é o `--apply --yes` da CLI.
+            server.act(replace(ctx, out=lines.append), name, action, apply=apply, yes=apply)
+        warning = server.action_warning(name, action, found.enabled)
+        return clean({"applied": apply, "plan": digest, "lines": lines, "warning": warning})
 
     def cancel(self, task_id: str, plan: str | None) -> Section:
         """Sem `plan`, simula e devolve o hash do plano; com ele, cancela se nada mudou.

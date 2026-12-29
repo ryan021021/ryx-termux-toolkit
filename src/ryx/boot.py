@@ -1,8 +1,9 @@
 """Início opcional no boot do Android, pelo app Termux:Boot.
 
-Um script só, em `~/.termux/boot/`, que roda a fila uma vez e termina. Nunca é instalado sozinho,
-não segura o aparelho acordado e não deixa nada rodando. O arquivo leva o próprio SHA-256: o ryx só
-troca ou apaga o que ele mesmo escreveu e ninguém mexeu depois.
+Dois scripts possíveis em `~/.termux/boot/`, nenhum instalado sozinho: `ryx-tasks` roda a fila uma
+vez e termina (ADR-0010); `ryx-server` segura o aparelho acordado e liga o supervisor de serviços
+(ADR-0014). O arquivo leva o próprio SHA-256: o ryx só troca ou apaga o que ele mesmo escreveu e
+ninguém mexeu depois.
 """
 
 from __future__ import annotations
@@ -22,8 +23,11 @@ MAX_BYTES = 16 * 1024
 KEPT = ("RYX_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME")
 
 
-def boot_file(home: Path) -> Path:
-    return home / ".termux" / "boot" / "ryx-tasks"
+TASKS, SERVER = "ryx-tasks", "ryx-server"
+
+
+def boot_file(home: Path, name: str = TASKS) -> Path:
+    return home / ".termux" / "boot" / name
 
 
 def command(prefix: str) -> list[str]:
@@ -40,6 +44,25 @@ def render(prefix: str, env: Mapping[str, str]) -> str:
         if env.get(name):
             lines.append(f"export {name}={shlex.quote(os.path.abspath(env[name]))}")
     lines.append(f"exec {shlex.join(command(prefix))} tasks run --apply")
+    return _seal(prefix, lines)
+
+
+def render_server(prefix: str) -> str:
+    """Caminho completo em tudo: no boot não há perfil de shell carregado."""
+    return _seal(
+        prefix,
+        [
+            "# Gerenciado pelo ryx. Para tirar: ryx server boot remove --apply",
+            "# Liga o supervisor, que sobe os serviços marcados para ligar sozinhos.",
+            f"export PREFIX={shlex.quote(prefix)}",
+            'export PATH="$PREFIX/bin" SVDIR="$PREFIX/var/service" LOGDIR="$PREFIX/var/log"',
+            "command -v termux-wake-lock >/dev/null && termux-wake-lock",
+            "exec service-daemon start",
+        ],
+    )
+
+
+def _seal(prefix: str, lines: list[str]) -> str:
     body = "\n".join(lines) + "\n"
     return f"#!{prefix}/bin/sh\n{SEAL}{_digest(body)}\n{body}"
 
@@ -48,9 +71,9 @@ def _digest(body: str) -> str:
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 
-def inspect(home: Path) -> str:
+def inspect(home: Path, name: str = TASKS) -> str:
     """O que está no lugar do script. Link, pasta e arquivo alterado contam como de outra pessoa."""
-    path = boot_file(home)
+    path = boot_file(home, name)
     if not path.is_symlink() and not path.exists():
         return MISSING
     if path.is_symlink() or not path.is_file() or not inside(home, path):

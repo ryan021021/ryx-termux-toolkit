@@ -51,6 +51,7 @@ MAX_LINE = 1000  # uma linha de tarefa no terminal
 # Repetir não muda: nome que não cabe no sistema de arquivos ou link em círculo.
 FINAL_ERRNOS = (errno.ENAMETOOLONG, errno.ELOOP)
 FINISH_WAIT_S = 5.0  # quem já executou espera a trava: desistir jogaria o resultado fora
+CLAIM_WAIT_S = 5.0  # quem vai rodar também: desistir pularia a tarefa sem aviso
 # Por par: tarefas remotas ainda abertas (contrapressão) e já terminadas que ficam guardadas.
 REMOTE_ACTIVE = 10
 REMOTE_HISTORY = 50
@@ -455,8 +456,15 @@ class TaskQueue:
                 return copy.deepcopy(task)
         return None
 
-    def open_count(self) -> int:
-        return sum(task["state"] not in FINAL_STATES for task in self._read()["tasks"])
+    def open_count(self, except_id: str | None = None) -> int:
+        """Tarefas que ocupam vaga. A que morreu no meio e passou do prazo não ocupa mais."""
+        now = self.now()
+        return sum(
+            task["id"] != except_id
+            and task["state"] not in FINAL_STATES
+            and not (task["state"] == RUNNING and _lease_over(task, now))
+            for task in self._read()["tasks"]
+        )
 
     def list_tasks(self) -> list[dict[str, Any]]:
         return sorted(self._read()["tasks"], key=lambda t: t["created_at"])
@@ -541,7 +549,13 @@ class TaskQueue:
             raise
         except Exception as exc:  # registro mexido à mão, por exemplo: não pode parar as outras
             outcome = ("fail", None, f"erro interno ({type(exc).__name__})")
-        return self._finish(task_id, claim["attempts"], outcome)
+        try:
+            return self._finish(task_id, claim["attempts"], outcome)
+        except KeyboardInterrupt:
+            # O trabalho está feito: grava antes de sair. Se já tinha gravado, a segunda é recusada.
+            with suppress(TaskError, StateError, OSError):
+                self._finish(task_id, claim["attempts"], outcome)
+            raise
 
     def run_pending(self) -> list[dict[str, Any]]:
         """Recupera o que ficou para trás e roda tudo que está na fila, em ordem de criação."""
@@ -552,6 +566,8 @@ class TaskQueue:
                 continue
             try:
                 finished.append(self.run_one(task["id"]))
+            except TaskBusy:
+                raise  # trava presa por muito tempo: dizer, em vez de pular o resto calado
             except TaskError:
                 continue  # outra execução pegou primeiro, ou o tipo não existe neste ryx
         return finished
@@ -582,7 +598,7 @@ class TaskQueue:
                 "attempts": task["attempts"],
             }
 
-        return self._mutate(change)
+        return self._mutate(change, CLAIM_WAIT_S)
 
     def _finish(
         self,

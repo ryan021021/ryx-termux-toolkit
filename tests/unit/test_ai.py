@@ -68,7 +68,7 @@ class CheckProviderTest(unittest.TestCase):
         self.assertIn("versão desconhecida", check.detail)
 
     def test_nome_com_injecao_e_recusado(self):
-        for name in ("a;b", "A", "", "../x", "a b", "x" * 33):
+        for name in ("a;b", "A", "", "../x", "a b", "claude\n", "x" * 33):
             with self.subTest(name=name), self.assertRaises(UserError):
                 ai.check_provider(name, {}, which=found(), runner=lambda _c: "1")
 
