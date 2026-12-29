@@ -24,6 +24,7 @@ Uso: sh uninstall.sh [opções]
 Sempre: remove o bloco do ryx do ~/.bashrc e ~/.zshrc (com backup, via 'ryx shell uninstall')
         e os scripts de boot do ryx, se existirem e não tiverem mudado.
 Serviços que você cadastrou com 'ryx server create' continuam: tire antes com 'ryx server remove'.
+O token do bot do Telegram também fica: apague antes com 'ryx bot remove'.
 Nunca apaga: config do usuário, estado nem backups.
 Sai com 1 se alguma parte não pôde ser removida (a saída diz qual).
 EOF
@@ -218,7 +219,7 @@ EOF
 else
   say "recursos mantidos em: $DATA (use --purge --yes para apagar)"
 fi
-say "config, estado e backups não foram tocados."
+say "config, estado (com o token do bot do Telegram, se houver) e backups não foram tocados."
 if [ "$INCOMPLETE" = 1 ]; then
   say "remoção incompleta: veja os avisos acima."
   exit 1
