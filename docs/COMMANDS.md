@@ -195,6 +195,19 @@ O painel faz duas coisas, sempre com simulação e confirmação: cancelar taref
 ligar, parar, religar ou marcar para ligar sozinho um serviço já cadastrado, como `ryx server start NOME --apply --yes`.
 Cadastrar e remover serviço, só pela CLI. Módulo desligado em `modules.toml` some do painel também.
 
+## `bot`
+
+Bot do Telegram que só responde a você (ADR-0015). Passo a passo em [AGENTES.md](AGENTES.md).
+
+| Comando | Risco | O que faz |
+|---|---|---|
+| `ryx bot status` | leitura | diz se está configurado; não abre conexão |
+| `ryx bot setup` | sensível | pede o token no terminal, confere com o Telegram e reconhece o dono pelo código |
+| `ryx bot run` | rede | atende até ser encerrado; um por aparelho |
+| `ryx bot remove` | sensível | apaga token e dono do aparelho; o token só deixa de valer no @BotFather |
+
+No Telegram: `/estado`, `/servicos`, `/registro NOME`, `/tarefas`, e `/ligar`, `/parar` ou `/religar NOME`, que pedem confirmação.
+
 ## `ai`
 
 `ryx ai check` — para cada provedor em `ai.providers` (`claude`, `gemini`, `codex`): instalado?, versão e se a

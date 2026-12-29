@@ -7,6 +7,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 ## [0.1.0]
 
 ### Adicionado
+- Bot do Telegram (ADR-0015): `ryx bot` mostra o estado do aparelho, os serviços, o registro e as tarefas, e liga, para ou
+  religa serviço com confirmação. Só responde ao dono. Testado com servidor falso; Telegram real e aparelho, não.
+- `docs/AGENTES.md`: como deixar bots e agentes seus morando no celular.
 - O celular como servidor (ADR-0014): `ryx server` cadastra, liga, para, religa e remove serviços seus, mostra o registro,
   deixa o SSH só com chave e pode ligar tudo junto com o aparelho. Testado no Termux oficial em contêiner; em aparelho, não.
 - Painel refeito em volta do servidor: estado, consumo, serviços com botões que funcionam e registro de cada um. No celular o

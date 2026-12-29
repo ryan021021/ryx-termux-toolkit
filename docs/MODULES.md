@@ -15,6 +15,7 @@ Todos os módulos estão em estágio **experimental** na `0.1.0`. `config/module
 | `node` | mesh v1 pelo OpenSSH: identidade ed25519, pareamento por impressão digital, revogação, RPC tipado, tarefa remota e fila de saída | só com `--apply`; `pair` (mexe no `~/.ssh/authorized_keys`) e `grant` também com `--yes` | tarefa remota só de leitura, liberada por par e recusada se o aparelho estiver sem folga; reenvio só com `ryx node sync`; testado com dois nós na mesma máquina, não em aparelho |
 | `scheduler` | escolhe em que nó rodar uma tarefa portátil e explica a escolha (ADR-0008) | só com `--apply`; conteúdo só sai do nó com `--share` | só `validate-config`; limites não calibrados em aparelho; sem processo em segundo plano |
 | `panel` | painel local no navegador (ADR-0012) | só ao cancelar tarefa na fila, com simulação e confirmação | só em `127.0.0.1` e com o comando aberto; sem parear, liberar nem rodar a fila; não testado em aparelho |
+| `bot` | bot do Telegram para um dono só (ADR-0015) | `setup` e `remove`, com `--apply --yes`; pelo Telegram, liga, para e religa serviço já cadastrado, com confirmação | as respostas passam pelo Telegram; não testado com o Telegram real nem em aparelho |
 
 ## Como o módulo é escolhido
 
