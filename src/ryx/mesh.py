@@ -390,6 +390,9 @@ def _check_peer(peer_id: str, peer: Any) -> None:
     if not ok:
         raise MeshError("campo ausente ou com formato inválido")
     parse_public_key(peer["key"])
+    revoked = peer.get("revoked_keys", [])
+    if not isinstance(revoked, list) or not all(isinstance(line, str) for line in revoked):
+        raise MeshError("revoked_keys com formato inválido")
     if "endpoint" not in peer:
         return
     where = peer["endpoint"]
@@ -479,7 +482,10 @@ def _refuse_shared(peers: Mapping[str, Mapping[str, Any]], peer_id: str, key: Pu
 def _revoked_with(peers: Mapping[str, Mapping[str, Any]], key: PublicKey) -> str | None:
     """Quem escolhe o node_id é o próprio par: o que identifica um revogado é a chave."""
     for peer_id in sorted(peers):
-        if peers[peer_id]["state"] == "REVOKED" and peers[peer_id]["key"] == key.line:
+        peer = peers[peer_id]
+        if key.line in peer.get("revoked_keys", []):
+            return peer_id
+        if peer["state"] == "REVOKED" and peer["key"] == key.line:
             return peer_id
     return None
 
@@ -727,6 +733,14 @@ def apply_pair(
                 "user": plan.endpoint.user,
                 "host_key": plan.endpoint.host_key.line,
             }
+        # Id revogado que volta com chave nova: a chave velha continua lembrada como revogada.
+        before = peers.get(plan.peer_id, {})
+        revoked_keys = [*before.get("revoked_keys", [])]
+        if before.get("state") == "REVOKED":
+            revoked_keys.append(before["key"])
+        revoked_keys = [line for line in dict.fromkeys(revoked_keys) if line != plan.key.line]
+        if revoked_keys:
+            record["revoked_keys"] = revoked_keys
         peers[plan.peer_id] = record
         return _sync(paths, home, peers, command, peers_first=False)
 

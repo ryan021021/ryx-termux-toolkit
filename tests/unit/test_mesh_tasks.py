@@ -599,10 +599,10 @@ class FalhaTest(Base):
             with self.subTest(name=name):
                 with self.assertRaises(mesh.MeshError):
                     self.sync()
-                waiting = [
-                    i["key"] for i in mesh_tasks.load_outbox(self.a) if i["state"] == "PENDING"
-                ]
-                self.assertEqual(waiting, keys)
+                waiting = [i for i in mesh_tasks.load_outbox(self.a) if i["state"] == "PENDING"]
+                self.assertEqual([i["key"] for i in waiting], keys)
+                if name in ("sem ssh", "sem identidade"):  # nada saiu daqui: não gasta envio
+                    self.assertEqual([i["attempts"] for i in waiting], [0, 0])
             undo()
             self.sync()
 

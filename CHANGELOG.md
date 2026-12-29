@@ -11,6 +11,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
   deixa o SSH só com chave e pode ligar tudo junto com o aparelho. Testado no Termux oficial em contêiner; em aparelho, não.
 - Painel refeito em volta do servidor: estado, consumo, serviços com botões que funcionam e registro de cada um. No celular o
   menu fica embaixo. O mesh virou uma página opcional.
+- `scripts/testar-servidor.py`: serviços do ryx com o runit de verdade, num supervisor à parte. Entra no teste do aparelho.
 - `scripts/testar-mesh-termux.sh`: dois Termux oficiais em contêineres trocando tarefa, passos 5 a 12 do MVP.
 - `scripts/testar-no-aparelho.sh`: teste completo dentro do Termux do aparelho, com o mesmo comando antes e depois de
   fechar o Termux.
@@ -86,6 +87,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 - Testes unitários, de integração, de instalador e de segurança; workflows de CI (testes, lint, segurança).
 
 ### Corrigido
+- Chave de par revogado continua lembrada mesmo se o mesmo id voltar com outra chave.
+- Tarefa que morreu no meio não ocupa mais vaga depois do prazo; `ryx tasks run` avisa se a trava ficar presa, em vez de
+  pular tarefa; e falta de `ssh` não conta mais como envio na fila do mesh.
 - `ryx server status` podia dizer que o login por senha estava desligado com ele ligado, quando havia `Match` ou `Include`
   dentro de um arquivo incluído.
 - `ryx tasks run` pulava tarefa se outro processo segurasse a trava; agora espera até 5 s.

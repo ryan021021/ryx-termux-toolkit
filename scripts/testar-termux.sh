@@ -46,7 +46,7 @@ fi
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get -y -o Dpkg::Options::=--force-confnew full-upgrade
-apt-get -y install python git openssh curl zsh
+apt-get -y install python git openssh curl zsh termux-services
 python -m pip install --quiet setuptools
 git clone -q "$PREFIX/tmp/ryx.bundle" ryx
 FIM
@@ -56,7 +56,9 @@ export LD_PRELOAD="$PREFIX/lib/libtermux-exec.so"
 LOGNAME="u0_a$(id -u)"
 export LOGNAME
 [ ! -s "$PREFIX/tmp/ryx-ca.crt" ] || export PIP_CERT="$PREFIX/tmp/ryx-ca.crt"
-cd "$HOME/ryx" && exec python -m unittest discover -v -s "tests/$1" -t .
+cd "$HOME/ryx"
+[ "$1" != servidor ] || exec python scripts/testar-servidor.py
+exec python -m unittest discover -v -s "tests/$1" -t .
 FIM
 
 # O nome sem valor repassa o proxy do ambiente sem escrevê-lo na linha de comando.
@@ -69,7 +71,7 @@ docker cp -q "$PASTA/preparar.sh" "$CAIXA:$TMP_T/preparar.sh"
 docker cp -q "$PASTA/suite.sh" "$CAIXA:$TMP_T/suite.sh"
 docker exec "$CAIXA" sh -c "chmod 644 $TMP_T/ryx.bundle $TMP_T/ryx-ca.crt $TMP_T/*.sh"
 
-printf 'instalando python, git e openssh do Termux...\n'
+printf 'instalando python, git, openssh e termux-services do Termux...\n'
 docker exec -u system "$CAIXA" sh "$TMP_T/preparar.sh" >"$PASTA/preparar.log" 2>&1 || {
   tail -20 "$PASTA/preparar.log" >&2
   die "a preparação falhou"
@@ -99,4 +101,7 @@ for s in $SUITES; do
   status=1
   if grep -q '^=====' "$PASTA/$s.log"; then sed -n '/^=====/,$p' "$PASTA/$s.log"; else tail -20 "$PASTA/$s.log"; fi
 done
+
+# Depois das suítes: mede tempo de supervisor, e a máquina cheia atrapalharia.
+docker exec -u system "$CAIXA" sh "$TMP_T/suite.sh" servidor || status=1
 exit "$status"

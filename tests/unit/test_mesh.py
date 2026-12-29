@@ -341,6 +341,19 @@ class PareamentoTest(Base):
         fresh = mesh.plan_pair(self.paths, "e" * 16, "x", other.line, other.fingerprint)
         self.assertIsNone(fresh.revoked_key)
 
+    def test_chave_revogada_continua_lembrada_se_o_id_volta_com_outra(self):
+        self.pair()
+        mesh.revoke(self.paths, self.home, self.peer_id, self.command)
+        old, new = self.peer_key, mesh.parse_public_key(key_line())
+        plan = mesh.plan_pair(self.paths, self.peer_id, "par", new.line, new.fingerprint)
+        mesh.apply_pair(self.paths, self.home, plan, self.command)
+        back = mesh.plan_pair(self.paths, "f" * 16, "outro", old.line, old.fingerprint)
+        self.assertEqual(back.revoked_key, self.peer_id)
+        with self.assertRaisesRegex(mesh.MeshError, "par revogado"):
+            mesh.apply_pair(self.paths, self.home, back, self.command)
+        self.assertNotIn(old.line, self.authorized())
+        self.assertIn(new.line, self.authorized())
+
     def test_quebra_de_linha_no_fim_e_recusada(self):
         good = key_line()
         for host, user in (("h\n", "u"), ("h", "u\n")):

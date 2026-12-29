@@ -457,7 +457,13 @@ class TaskQueue:
         return None
 
     def open_count(self) -> int:
-        return sum(task["state"] not in FINAL_STATES for task in self._read()["tasks"])
+        """Tarefas que ocupam vaga. A que morreu no meio e passou do prazo não ocupa mais."""
+        now = self.now()
+        return sum(
+            task["state"] not in FINAL_STATES
+            and not (task["state"] == RUNNING and _lease_over(task, now))
+            for task in self._read()["tasks"]
+        )
 
     def list_tasks(self) -> list[dict[str, Any]]:
         return sorted(self._read()["tasks"], key=lambda t: t["created_at"])
@@ -559,6 +565,8 @@ class TaskQueue:
                 continue
             try:
                 finished.append(self.run_one(task["id"]))
+            except TaskBusy:
+                raise  # trava presa por muito tempo: dizer, em vez de pular o resto calado
             except TaskError:
                 continue  # outra execução pegou primeiro, ou o tipo não existe neste ryx
         return finished

@@ -47,7 +47,7 @@ Lido por ADB e por SSH via `adb forward`, só leitura; a impressão digital da c
 | F5 | MÉDIA | RAM disponível < 1 GB | Pelo perfil KRAKEN, este aparelho é `worker`, não `inference`; inferência local fica UNKNOWN até medir um modelo. |
 | F6 | MÉDIA | `openssl` ausente | Identidade e TLS do mesh não podem depender do binário `openssl`; ver ADR-0004. |
 | F7 | — | **REFUTADO em 21/10.** O `celular` instala `server/termux/sshd-servidor.conf` como `sshd_config.d/10-servidor.conf`. Valor efetivo lido no A15 (`sshd -T`, OpenSSH 10.6p1): `PasswordAuthentication no`, `KbdInteractiveAuthentication no`, `PubkeyAuthentication yes`, `MaxAuthTries 3`, `PerSourcePenalties` ligado, `ListenAddress 0.0.0.0:8022` | Achado original errado: o `sshd -T` da fase 0 rodou sem ler o drop-in. Escutar em todas as interfaces IPv4 é a escolha do `celular` para a rede local; a T114 confere contra o modo pessoal. |
-| F8 | BAIXA | CI nunca rodou | Lint e testes em Linux/macOS sem prova. Depende de remoto (decisão do mantenedor). |
+| F8 | — | **RESOLVIDO.** Era: CI nunca rodou | A CI roda lint, segurança e a suíte no Ubuntu e no macOS; no `ac7f127` tudo passou (28/12/2026). |
 
 ## 3. Validação do nome "KRAKEN MESH"
 

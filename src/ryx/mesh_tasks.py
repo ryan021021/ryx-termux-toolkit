@@ -433,7 +433,7 @@ def cancel(paths: Paths, key: str, why: str) -> None:
 
 
 def _update(
-    paths: Paths, key: str, sending: bool = False, answer_of: str | None = None, **values: Any
+    paths: Paths, key: str, sending: int = 0, answer_of: str | None = None, **values: Any
 ) -> dict[str, Any]:
     """Grava só por cima de item PENDING: resposta atrasada não muda um estado final.
 
@@ -495,7 +495,7 @@ def deliver(
         why = f"limite de {OUTBOX_MAX_ATTEMPTS} envios sem confirmação: pode ter rodado no par"
         return _update(paths, key, state=EXPIRED, error=why), True
     # Conta antes de enviar: se este processo morrer no meio, fica registrado que houve envio.
-    item = _update(paths, key, sending=True)
+    item = _update(paths, key, sending=1)
     if item["state"] != PENDING:  # cancelado ou concluído por outro processo depois da leitura
         return item, True
     peer = item["peer"]
@@ -504,7 +504,10 @@ def deliver(
         reply = contact(paths, peer, "submit", body, now, caller)
     except LinkError as exc:
         return _update(paths, key, answer_of=peer, error=str(exc)), False
-    except (MeshBusy, SetupError, StoreError):  # nada a concluir sobre o pedido: continua pendente
+    except SetupError:  # nada saiu daqui: não conta como envio
+        _update(paths, key, sending=-1)
+        raise
+    except (MeshBusy, StoreError):  # nada a concluir sobre o pedido: continua pendente
         raise
     except MeshError as exc:  # par revogado ou sem endereço deste lado: repetir não resolve
         return _update(paths, key, answer_of=peer, state=FAILED, error=str(exc)), True

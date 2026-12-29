@@ -260,6 +260,20 @@ class QueueTest(unittest.TestCase):
         other.join(5)
         self.assertEqual([(t["id"], t["state"]) for t in done], [(task["id"], SUCCEEDED)])
 
+    def test_trava_presa_demais_para_com_erro_em_vez_de_pular(self):
+        self.queue().submit("checksum", {"path": "config.toml"})
+        queue = self.queue()
+        busy = mock.patch.object(queue, "run_one", side_effect=taskqueue.TaskBusy("presa"))
+        with busy, self.assertRaises(taskqueue.TaskBusy):
+            queue.run_pending()
+
+    def test_tarefa_morta_e_vencida_nao_ocupa_vaga(self):
+        task = self.queue().submit("checksum", {"path": "config.toml"})
+        self.queue()._claim(task["id"])  # e o processo morre aqui
+        self.assertEqual(self.queue().open_count(), 1)
+        self.clock.advance(61)
+        self.assertEqual(self.queue().open_count(), 0)
+
     # ---- relógio, disco e conteúdo estranho ----------------------------------------------------
 
     def test_relogio_que_volta_nao_prende_a_tarefa(self):

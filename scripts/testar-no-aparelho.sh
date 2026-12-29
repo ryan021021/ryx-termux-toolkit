@@ -7,7 +7,9 @@
 #
 # Roda com prioridade mínima e nem começa com bateria abaixo de 30% ou aparelho a 42 °C ou mais
 # (só mede com o Termux:API). A instalação usa HOME, RYX_HOME e venv temporários, apagados no fim:
-# o ~/.bashrc e a config de verdade não entram. Grava só em $RYX_HOME (padrão: ~/ryx-verificacao).
+# o ~/.bashrc e a config de verdade não entram. O teste do servidor usa um supervisor só dele: seus
+# serviços e o sshd não são tocados; sem o termux-services, ele fica NOT RUN.
+# Grava só em $RYX_HOME (padrão: ~/ryx-verificacao).
 # Saída 0 = nada falhou; 1 = alguma checagem FAIL; 3 = não começou (bateria, calor ou Termux aberto).
 # RYX_VERIFICAR_SEM_SUITE=1 pula a suíte e a instalação (usado pelos próprios testes).
 # shellcheck disable=SC2030,SC2031  # instalar() troca HOME, RYX_HOME e PYTHON só dentro do subshell
@@ -20,10 +22,11 @@ export PYTHON RYX_HOME
 mkdir -p "$RYX_HOME"
 MARCA="$RYX_HOME/falta-depois"
 INSTALACAO="$RYX_HOME/relatorio-instalacao.txt"
+SERVIDOR="$RYX_HOME/relatorio-servidor.txt"
 
 resumo() {
   printf '\n===== RESUMO (mande esta parte) =====\ncommit: %s\n' "$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo desconhecido)"
-  for f in "$RYX_HOME/relatorio-antes.txt" "$INSTALACAO" "$RYX_HOME/relatorio-depois.txt"; do
+  for f in "$RYX_HOME/relatorio-antes.txt" "$INSTALACAO" "$SERVIDOR" "$RYX_HOME/relatorio-depois.txt"; do
     [ ! -f "$f" ] || grep -E 'RESULTADO|NOT RUN|^(FAIL|ERROR):|^Ran |processos: ' "$f" || true
   done
 }
@@ -68,7 +71,7 @@ if [ -f "$MARCA" ]; then
   sh "$REPO/scripts/verificar-a15.sh" depois || status=1
   rm -f -- "$MARCA"
   resumo
-  if grep -q 'RESULTADO.*FAIL' "$RYX_HOME/relatorio-antes.txt" "$INSTALACAO" 2>/dev/null; then status=1; fi
+  if grep -q 'RESULTADO.*FAIL' "$RYX_HOME/relatorio-antes.txt" "$INSTALACAO" "$SERVIDOR" 2>/dev/null; then status=1; fi
   exit "$status"
 fi
 
@@ -97,16 +100,24 @@ else
   printf 'bateria: não medida (sem o Termux:API)\n'
 fi
 
-rm -f -- "$INSTALACAO" "$RYX_HOME/relatorio-depois.txt"
+rm -f -- "$INSTALACAO" "$SERVIDOR" "$RYX_HOME/relatorio-depois.txt"
 printf 'Pode levar vários minutos parado na suíte. Deixe o Termux aberto na tela.\n'
 status=0
 nice -n 19 sh "$REPO/scripts/verificar-a15.sh" antes || status=1
 if [ "${RYX_VERIFICAR_SEM_SUITE:-}" = 1 ]; then
   echo "A15-13: NOT RUN (RYX_VERIFICAR_SEM_SUITE=1)" >"$INSTALACAO"
+  echo "A15-15: NOT RUN (RYX_VERIFICAR_SEM_SUITE=1)" >"$SERVIDOR"
 else
   instalar >"$INSTALACAO" 2>&1 || status=1
   grep -q RESULTADO "$INSTALACAO" || echo "RESULTADO A15-13: FAIL (parou no meio)" >>"$INSTALACAO"
   [ "$status" = 0 ] || tail -15 "$INSTALACAO"
+  servidor=0
+  "$PYTHON" "$REPO/scripts/testar-servidor.py" >"$SERVIDOR" 2>&1 || servidor=$?
+  case "$servidor" in
+    0 | 3) ;; # 3 = falta o termux-services: fica NOT RUN no resumo, não é falha
+    *) status=1; tail -15 "$SERVIDOR" ;;
+  esac
+  grep -q RESULTADO "$SERVIDOR" || echo "RESULTADO A15-15: FAIL (parou no meio)" >>"$SERVIDOR"
 fi
 resumo
 printf '%s\n' "$PPID" >"$MARCA"
