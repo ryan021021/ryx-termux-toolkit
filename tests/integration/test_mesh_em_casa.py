@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import suppress
 from pathlib import Path
 
 from tests.helpers import REPO
@@ -136,6 +137,16 @@ class HomeScriptTest(unittest.TestCase):
             if p.name != "ryx-verificacao"
         ]
 
+    def sshd_alive(self) -> list[str]:
+        """Processos sshd que ainda vivem na rede do nó A."""
+        space, found = os.readlink(f"/proc/{self.a.holder.pid}/ns/net"), []
+        for proc in Path("/proc").glob("[0-9]*"):
+            with suppress(OSError):  # terminou enquanto líamos
+                if os.readlink(proc / "ns" / "net") == space:
+                    name = (proc / "comm").read_text().strip()
+                    found += [name] if name.startswith("sshd") else []
+        return found
+
     def test_roteiro_inteiro_com_a_rede_solta_no_meio(self):
         phone, pc = self.phone, self.pc
         self.exchange()
@@ -172,6 +183,8 @@ class HomeScriptTest(unittest.TestCase):
         phone.type()
         pc.finish(0)
         phone.finish(0)
+        # A conexão cortada não pode deixar sessão viva depois do teste.
+        lan.wait_for(lambda: not self.sshd_alive(), "as sessões do sshd acabarem")
         for node, side, steps in (
             (self.a, "recebe", (5, 6, 7, 9, 10, 11, 12)),
             (self.b, "envia", (5, 6, 8, 9, 10, 11, 12)),

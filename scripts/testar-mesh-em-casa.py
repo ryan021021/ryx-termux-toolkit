@@ -262,7 +262,8 @@ class Receiver(Side):
             f"AuthorizedKeysFile {self.home}/.ssh/authorized_keys\nStrictModes no\n"
             "PubkeyAuthentication yes\nPasswordAuthentication no\n"
             "KbdInteractiveAuthentication no\nPermitRootLogin prohibit-password\n"
-            "LogLevel VERBOSE\n",
+            # Sessão cujo par sumiu (o Wi-Fi que caiu) termina sozinha.
+            "ClientAliveInterval 5\nClientAliveCountMax 2\nLogLevel VERBOSE\n",
             encoding="utf-8",
         )
         self.listen()
