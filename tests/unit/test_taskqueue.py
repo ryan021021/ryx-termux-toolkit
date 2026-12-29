@@ -192,6 +192,19 @@ class QueueTest(unittest.TestCase):
         (done,) = self.queue().run_pending()
         self.assertEqual(done["state"], SUCCEEDED)
 
+    def test_interrupcao_depois_do_prazo_tambem_volta_para_a_fila(self):
+        def stop(_root, _args):
+            self.clock.advance(3600)  # o aparelho dormiu no meio da tarefa
+            raise KeyboardInterrupt
+
+        for attempts, state in ((2, QUEUED), (1, taskqueue.FAILED)):
+            kind = replace(taskqueue.KINDS["checksum"], execute=stop, max_attempts=attempts)
+            with self.subTest(attempts), mock.patch.dict(taskqueue.KINDS, {"checksum": kind}):
+                task = self.queue().submit("checksum", {"path": "config.toml"})
+                with self.assertRaises(KeyboardInterrupt):
+                    self.queue().run_one(task["id"])
+                self.assertEqual(self.queue().get(task["id"])["state"], state)
+
     def test_interrupcao_sem_conseguir_gravar_continua_interrompendo(self):
         busy = mock.patch.object(taskqueue.TaskQueue, "_finish", side_effect=TaskError("ocupada"))
         with busy:
