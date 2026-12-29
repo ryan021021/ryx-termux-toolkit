@@ -4,7 +4,8 @@
 portões passando" ([v2.1 §18](specs/KRAKEN_MESH_v2.1.md)). O checklist não está completo: nada da versão atual rodou em
 aparelho, e só há um aparelho. O preparo que cabe no Linux está feito.
 
-- Commit conferido: `d77dbac`. Depois dele só mudou documentação. Os ensaios de recuperação à mão são anteriores: `ce15256`
+- Commit conferido: `d77dbac`. Depois dele entrou o PR 10 (roteiro do mesh entre dois aparelhos), então os portões
+  precisam rodar de novo no commit que vai sair. Os ensaios de recuperação à mão são anteriores: `ce15256`
   e `1d2575a`.
 - Máquina: Linux x86_64, Python 3.13.18, git 2.43.0. Onde diz "ensaio", foi uma pasta temporária com venv e `pip` de verdade.
 - **PASS** só com comando rodado nesse commit. **FAIL**: rodou e achou defeito. **BLOCKED**: falta algo fora do código.
@@ -16,8 +17,8 @@ aparelho, e só há um aparelho. O preparo que cabe no Linux está feito.
 | Falta | De quem depende |
 |---|---|
 | Rodar a versão atual no A15 (`sh scripts/testar-no-aparelho.sh`, fechar o Termux, o mesmo comando de novo) | mantenedor, com o aparelho |
-| Segundo aparelho para os passos 5 a 12 do MVP; sem ele, não lançar como runtime distribuído (§26) | mantenedor |
 | Testar o bot com o Telegram real, no aparelho ([AGENTES.md](AGENTES.md)) | mantenedor, com o token dele |
+| Segundo aparelho para os passos 5 a 12 do MVP, com `scripts/testar-mesh-em-casa.py` ([guia](TESTE_EM_CASA.md)); sem ele, não lançar como runtime distribuído (§26) | mantenedor |
 | CI verde no commit que vai sair, com os três jobs do macOS | push e execução da CI |
 | Ligar o relato privado de vulnerabilidade no GitHub (*Settings* → *Security*): o [SECURITY.md](../SECURITY.md) manda usar, e está desligado | mantenedor |
 | Criar a tag `v0.1.0` e pôr a data na seção do `CHANGELOG.md`, só depois do teste no aparelho | mantenedor |

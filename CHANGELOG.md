@@ -4,6 +4,14 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 
 ## [Unreleased]
 
+### Adicionado
+- `scripts/testar-mesh-em-casa.py` e [guia](docs/TESTE_EM_CASA.md): passos 5 a 12 do MVP entre dois aparelhos de verdade no
+  mesmo Wi-Fi, com um cartão para trocar as chaves e um `sshd` temporário. Em aparelho, ainda NOT RUN.
+
+### Corrigido
+- `ryx node pair` rodado com `PYTHONPATH=src`, como o README ensina, era recusado: caminho relativo em `PYTHONPATH` e
+  `RYX_HOME` agora vai absoluto para o `authorized_keys`.
+
 ## [0.1.0]
 
 ### Adicionado
