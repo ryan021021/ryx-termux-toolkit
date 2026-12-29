@@ -432,6 +432,18 @@ class ComandoForcadoTest(unittest.TestCase):
             "/usr/bin/python3 -P -m ryx node rpc",
         )
 
+    def test_caminho_relativo_vira_absoluto_na_linha(self):
+        # O README manda usar PYTHONPATH=src, e o sshd roda o comando em outra pasta.
+        env = {"RYX_HOME": "dados", "PYTHONPATH": "src:/fixo"}
+        with mock.patch("os.getcwd", return_value="/srv/ryx"):
+            command = mesh.forced_command(env, python="/usr/bin/python3", env_bin="/usr/bin/env")
+        self.assertIn("RYX_HOME=/srv/ryx/dados PYTHONPATH=/srv/ryx/src:/fixo ", command)
+        with (
+            mock.patch("os.getcwd", return_value="/srv/a b"),
+            self.assertRaises(mesh.MeshError),
+        ):
+            mesh.forced_command(env, python="/usr/bin/python3", env_bin="/usr/bin/env")
+
     def test_recusa_caracteres_que_escapariam_da_linha(self):
         for env, python in (
             ({}, '/usr/bin/py"thon'),

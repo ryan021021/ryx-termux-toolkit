@@ -533,7 +533,8 @@ def forced_command(
 ) -> str:
     """Comando que o sshd roda para o par. Só caminhos sem espaço, aspas ou `$` entram na linha.
 
-    O sshd não repassa o ambiente de quem pareou; RYX_HOME e PYTHONPATH vão fixos na linha.
+    O sshd não repassa o ambiente de quem pareou; RYX_HOME e PYTHONPATH vão fixos na linha, e o
+    relativo (`PYTHONPATH=src`) vira absoluto, porque o sshd roda o comando em outra pasta.
     """
     env = os.environ if env is None else env
     python = python or sys.executable
@@ -545,9 +546,10 @@ def forced_command(
     for name in FORWARDED_ENV:
         value = env.get(name)
         if value:
-            if not all(SAFE_PATH_RE.fullmatch(part) for part in value.split(":")):
+            parts = [os.path.join(os.getcwd(), part) if part else "" for part in value.split(":")]
+            if not all(SAFE_PATH_RE.fullmatch(part) for part in parts):
                 raise MeshError(f"{name} com caractere não aceito no authorized_keys: {value!r}")
-            prefix.append(f"{name}={value}")
+            prefix.append(f"{name}={':'.join(parts)}")
     head: list[str] = []
     if prefix:
         env_bin = env_bin or shutil.which("env") or ""

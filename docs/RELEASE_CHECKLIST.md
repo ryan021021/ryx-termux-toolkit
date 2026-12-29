@@ -16,7 +16,7 @@ aparelho, e só há um aparelho. O preparo que cabe no Linux está feito.
 | Falta | De quem depende |
 |---|---|
 | Rodar a versão atual no A15 (`sh scripts/testar-no-aparelho.sh`, fechar o Termux, o mesmo comando de novo) | mantenedor, com o aparelho |
-| Segundo aparelho para os passos 5 a 12 do MVP; sem ele, não lançar como runtime distribuído (§26) | mantenedor |
+| Segundo aparelho para os passos 5 a 12 do MVP, com `scripts/testar-mesh-em-casa.py` ([guia](TESTE_EM_CASA.md)); sem ele, não lançar como runtime distribuído (§26) | mantenedor |
 | CI verde no commit que vai sair, com os três jobs do macOS | push e execução da CI |
 | Ligar o relato privado de vulnerabilidade no GitHub (*Settings* → *Security*): o [SECURITY.md](../SECURITY.md) manda usar, e está desligado | mantenedor |
 | Criar a tag `v0.1.0` e pôr a data na seção do `CHANGELOG.md`, só depois do teste no aparelho | mantenedor |
