@@ -206,7 +206,7 @@ def _run_submitted(
     known = queue.find_remote(peer_id, key)
     if known is None or known["state"] not in FINAL_STATES:
         # Tarefa pronta devolve o resultado mesmo com o aparelho sem folga: não roda nada.
-        others = queue.open_count() - (known is not None)
+        others = queue.open_count(except_id=known["id"] if known else None)
         verdict = judge_here(kind, measure, others, is_termux)
         if not verdict.ok:
             why = "; ".join(reason.detail for reason in verdict.refusals)

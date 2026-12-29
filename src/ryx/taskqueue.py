@@ -456,11 +456,12 @@ class TaskQueue:
                 return copy.deepcopy(task)
         return None
 
-    def open_count(self) -> int:
+    def open_count(self, except_id: str | None = None) -> int:
         """Tarefas que ocupam vaga. A que morreu no meio e passou do prazo não ocupa mais."""
         now = self.now()
         return sum(
-            task["state"] not in FINAL_STATES
+            task["id"] != except_id
+            and task["state"] not in FINAL_STATES
             and not (task["state"] == RUNNING and _lease_over(task, now))
             for task in self._read()["tasks"]
         )

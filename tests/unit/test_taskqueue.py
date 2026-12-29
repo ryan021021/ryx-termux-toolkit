@@ -270,9 +270,13 @@ class QueueTest(unittest.TestCase):
     def test_tarefa_morta_e_vencida_nao_ocupa_vaga(self):
         task = self.queue().submit("checksum", {"path": "config.toml"})
         self.queue()._claim(task["id"])  # e o processo morre aqui
-        self.assertEqual(self.queue().open_count(), 1)
+        other = self.queue().submit("checksum", {"path": "config.toml"})
+        self.assertEqual(self.queue().open_count(), 2)
+        self.assertEqual(self.queue().open_count(except_id=other["id"]), 1)
         self.clock.advance(61)
-        self.assertEqual(self.queue().open_count(), 0)
+        self.assertEqual(self.queue().open_count(), 1)
+        # Descontar a própria morta não pode tirar a vaga de outra da conta.
+        self.assertEqual(self.queue().open_count(except_id=task["id"]), 1)
 
     # ---- relógio, disco e conteúdo estranho ----------------------------------------------------
 
