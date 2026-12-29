@@ -366,7 +366,7 @@ class CompatibilityTest(PanelCase):
         self.assertFalse(found["Instalar pacotes"][0])
 
     def test_no_termux_o_boot_depende_do_perfil_e_nada_e_gravado(self):
-        self.use(is_termux=True, prefix="/data/data/com.termux/files/usr")
+        self.use(is_termux=True, prefix=str(self.root / "usr"))  # sem termux-services
         ok, why = self.gates()["Rodar a fila ao ligar o aparelho"]
         self.assertFalse(ok)
         self.assertIn("perfil personal", why)
