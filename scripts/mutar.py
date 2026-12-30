@@ -16,6 +16,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -42,16 +43,21 @@ class Relatorio:
 
 
 def _rodar_testes(testes: list[str], raiz: Path) -> bool:
-    """True se os testes passaram (mutante vivo)."""
-    env = {**os.environ, "PYTHONPATH": str(raiz / "src")}
-    feito = subprocess.run(  # noqa: S603
-        [sys.executable, "-m", "unittest", *testes],
-        cwd=raiz,
-        env=env,
-        capture_output=True,
-        timeout=TIMEOUT_S,
-        check=False,
-    )
+    """True se os testes passaram (mutante vivo).
+
+    Cada rodada tem o seu cache. O Python só compara data (em segundos) e tamanho do `.pyc`: dois
+    mutantes do mesmo tamanho no mesmo segundo rodariam o código do anterior.
+    """
+    with tempfile.TemporaryDirectory() as cache:
+        env = {**os.environ, "PYTHONPATH": str(raiz / "src"), "PYTHONPYCACHEPREFIX": cache}
+        feito = subprocess.run(  # noqa: S603
+            [sys.executable, "-m", "unittest", *testes],
+            cwd=raiz,
+            env=env,
+            capture_output=True,
+            timeout=TIMEOUT_S,
+            check=False,
+        )
     return feito.returncode == 0
 
 

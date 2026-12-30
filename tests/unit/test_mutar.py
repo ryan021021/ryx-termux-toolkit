@@ -6,10 +6,12 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tests.helpers import REPO
 
@@ -56,6 +58,19 @@ class MutarTest(unittest.TestCase):
         self.assertEqual(rel.nao_aplicados, ["texto que não existe"])
         self.assertEqual((self.root / "src" / "alvo.py").read_bytes(), FONTE)  # CRLF intacto
         self.assertFalse(rel.ok)
+
+    def test_mutantes_do_mesmo_tamanho_no_mesmo_segundo_nao_se_confundem(self):
+        fonte = self.root / "src" / "alvo.py"
+
+        def mesmo_segundo(testes, raiz):
+            os.utime(fonte, (1_700_000_000, 1_700_000_000))
+            return mutar._rodar_testes(testes, raiz)
+
+        mutantes = [["morre", "x * 2", "x * 3"], ["vive", "return 1", "return 2"]]
+        with mock.patch.dict(os.environ):
+            os.environ.pop("PYTHONDONTWRITEBYTECODE", None)  # sem cache não há o que confundir
+            rel = mutar.run(self.config(mutantes), self.root, runner=mesmo_segundo)
+        self.assertEqual((rel.mortos, rel.vivos), (["morre"], ["vive"]))
 
     def test_texto_repetido_nao_e_aplicado(self):
         rel = mutar.run(self.config([["ambíguo", "return", "pass"]]), self.root)

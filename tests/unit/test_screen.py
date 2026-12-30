@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from ryx import agents
+from ryx import agents, store
 from ryx import screen_views as views
 from ryx.modules import UserError
 from ryx.panel_data import Service
@@ -56,6 +56,10 @@ class FakeService(Service):
             raise UserError("o serviço mudou depois da simulação: nada foi feito")
         return {"applied": plan is not None, "plan": "abc", "lines": [f"{action} {name}"],
                 "warning": None}  # fmt: skip
+
+    def store_state(self) -> dict[str, Any]:
+        """A vitrine fora do Termux, mesmo quando o teste roda num celular cheio de apps."""
+        return {"items": store.overview(None, {}), "ready": False}
 
     def service_log(self, name: str) -> dict[str, Any]:
         return {"exists": True, "lines": [f"linha de {name}"]}
