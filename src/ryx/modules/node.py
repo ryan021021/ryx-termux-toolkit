@@ -14,9 +14,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from ryx import __version__, mesh, mesh_tasks
+from ryx import __version__, mesh, mesh_diag, mesh_tasks
 from ryx.mesh import MeshError
-from ryx.modules import UserError, add_apply_flags
+from ryx.modules import UserError, add_apply_flags, report
 from ryx.permissions import Risk, decide
 from ryx.registry import Context, ModuleSpec
 from ryx.rpclog import note
@@ -279,6 +279,10 @@ def _check(args: argparse.Namespace, ctx: Context) -> int:
     return 1 if failed else 0
 
 
+def _diag(args: argparse.Namespace, ctx: Context) -> int:
+    return report(ctx, mesh_diag.diagnose(ctx.paths, args.peer_id))
+
+
 def _show_item(ctx: Context, item: dict[str, Any]) -> None:
     what = describe_args(item["args"])
     ctx.out(
@@ -387,6 +391,8 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
         add_apply_flags(sub)
     check = actions.add_parser("check", help="ping em um par, ou em todos os que têm endereço")
     check.add_argument("peer_id", nargs="?")
+    diag = actions.add_parser("diag", help="explica por que este nó não fala com um par")
+    diag.add_argument("peer_id")
     submit = actions.add_parser("submit", help="pede uma tarefa a um par e guarda o resultado")
     submit.add_argument("peer_id")
     submit.add_argument("kind", choices=mesh_tasks.remote_kinds())
@@ -410,6 +416,7 @@ _HANDLERS = {
     "grant": _grant,
     "deny": _deny,
     "check": _check,
+    "diag": _diag,
     "submit": _submit,
     "sync": _sync,
     "outbox": _outbox,

@@ -14,7 +14,8 @@ PYTHONPATH=src python -m ryx doctor      # roda direto da árvore
 ## Testes
 
 ```sh
-python -m unittest discover -s tests -t .          # tudo
+python scripts/suite.py                            # tudo, em paralelo (-j 3 no celular)
+python -m unittest discover -s tests -t .          # tudo, em sequência
 python -m unittest tests.unit.test_backup          # um arquivo
 python -m unittest discover -s tests/installer -t . # instaladores (exigem sh)
 ```

@@ -84,7 +84,8 @@ Referência completa: [docs/COMMANDS.md](docs/COMMANDS.md). Bots e agentes no ce
 ## Desenvolvimento
 
 ```sh
-python -m unittest discover -s tests -t .     # toda a suíte (1 a 2 min)
+python scripts/suite.py                       # toda a suíte, em paralelo
+python -m unittest discover -s tests -t .     # a mesma, em sequência
 python -m ruff check . && python -m ruff format --check .
 ```
 

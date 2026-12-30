@@ -134,6 +134,7 @@ um `sshd` rodando; chamar precisa de `ssh`.
 | `ryx node list` | leitura | lista pares, estado, impressão digital, endereço, tarefas liberadas e presença |
 | `ryx node call ID ping\|status\|capabilities [--json]` | leitura | manda uma mensagem tipada ao par pelo `ssh`, com a chave de host fixada no pareamento |
 | `ryx node check [ID]` | leitura | ping em um par, ou em todos os que têm endereço; sai com 1 se algum não responder |
+| `ryx node diag ID` | leitura | diz em que ponto a conexão com o par falha: endereço, porta, chave do `sshd` e ping, nesta ordem, e para no primeiro que falhar |
 | `ryx node grant ID TIPO [--apply --yes]` | sensível | deixa o par rodar `checksum` (lê arquivos da pasta de config) ou `validate-config` (só o texto que ele mandar) neste nó |
 | `ryx node deny ID TIPO [--apply]` | reversível | tira a liberação e cancela as tarefas desse tipo que o par deixou na fila |
 | `ryx node submit ID checksum ARQUIVO [--apply]` | reversível | pede a tarefa ao par; `ARQUIVO` é relativo à pasta de config **do par**. Sem resposta, fica pendente |
@@ -185,8 +186,14 @@ Mostra o mesmo que `doctor`, `scheduler facts`, `tasks list`, `node list`, `node
 `ryx.log`, se existir. O que não foi medido aparece como "desconhecido". Abrir não chama par pela rede nem modelo de IA:
 para medir a presença use `ryx node check`; para o estado dos adaptadores, `ryx ai status`.
 
-A página tem cinco abas: Servidor (estado, como entrar por SSH, consumo do aparelho, serviços e avisos), Tarefas (com filtro
-por estado), Registro (do ryx e de cada serviço, do mais novo para o mais antigo), Mesh e Sistema. A aba Sistema tem três
+A página tem seis abas: Servidor (estado, como entrar por SSH, consumo do aparelho, serviços e avisos), Tarefas (com filtro
+por estado), Mesh, IA (cada adaptador, se o pedido sai do aparelho e o comando para usar), Sistema e Registro (do ryx e de cada
+serviço, do mais novo para o mais antigo, com filtro). Na abertura, cada braço do Kraken segura um serviço: aceso está no ar,
+cinza está parado, vermelho está caindo. O traço ao lado de cada medida mostra só o que a aba leu desde que abriu.
+
+A lupa, ou a tecla `/`, busca página, serviço e qualquer comando do ryx. Comando é copiado, nunca rodado.
+
+A aba Sistema tem três
 páginas: Checagens, Políticas (limites do perfil, teto de gasto da IA, rotinas e módulos) e Compatibilidade (o que foi
 detectado neste nó e o que isso libera ou bloqueia). A aba Mesh avisa quando a liberação de um par deixou de valer e mostra o
 comando para liberar de novo.
@@ -217,8 +224,11 @@ variável de chave existe no ambiente (`sim`/`não`). **Nunca imprime o valor da
 `AUTHENTICATED` (conta conectada, uso não provado), `DISABLED`, `UNAVAILABLE`, `AUTHENTICATION_REQUIRED`,
 `CONFIGURATION_REQUIRED` ou `FAILED`. Não gasta nada.
 
-`ryx ai ask "pergunta" [--adapter llama|claude] [--max-tokens N] [--yes] [--share]` — pergunta ao modelo do
-`llama-server` que você ligou neste aparelho, ou ao Claude Code. `--yes` é exigido em celular de perfil pessoal, ou quando não dá para saber se é móvel.
+`ryx ai ask "pergunta" [--adapter llama|colab|claude] [--max-tokens N] [--show-think] [--yes] [--share]` — pergunta ao modelo do
+`llama-server` que você ligou neste aparelho, ao do seu Colab, ou ao Claude Code. `--show-think` mostra o raciocínio, quando o modelo manda um. `--yes` é exigido em celular de perfil pessoal, ou quando não dá para saber se é móvel.
+
+`ryx ai chat [--adapter llama|colab] [--max-tokens N] [--show-think] [--yes] [--share]` — conversa com memória até você sair
+(digite `sair`). Nada é gravado: fechou, a conversa acabou. A mais antiga sai quando passa de 64 KiB.
 
 `ryx ai propose "pedido" [--adapter rules|llama|claude] [--yes] [--share]` — sugere uma tarefa e mostra o comando; **não executa nada**.
 O `rules`, que é o padrão, entende só `TIPO ARQUIVO`, por exemplo `"checksum config.toml"`.
@@ -226,6 +236,17 @@ O `rules`, que é o padrão, entende só `TIPO ARQUIVO`, por exemplo `"checksum 
 Para usar o modelo local, instale o llama.cpp, ligue com `llama-server -m MODELO.gguf --host 127.0.0.1 --port 8080` e
 ponha na config `[ai]` `adapter = "llama"` e `llama_url = "http://127.0.0.1:8080"`. Se o servidor usar `--api-key`,
 exporte a chave em `RYX_LLAMA_API_KEY`. O ryx não baixa modelo.
+
+O adaptador `colab` fala com um modelo que **você** ligou num notebook do Google Colab, por um túnel `https`. O pedido **sai do
+aparelho**: cada `ask` ou `chat` exige `--share`.
+
+| Comando | Risco | O que faz |
+|---|---|---|
+| `ryx ai colab-set --url https://NOME [--token-env VAR] [--model M] [--context N] [--max-tokens N] [--no-opencode] [--apply --yes]` | sensível | guarda endereço, token e modelo em `state/colab.json` (0600, fora do backup). O token é pedido sem aparecer na tela, ou vem da variável cujo **nome** você passar; nunca é argumento. Também aponta o OpenCode para o Colab |
+| `ryx ai colab-remove [--apply --yes]` | sensível | apaga endereço e token deste aparelho; no Colab, o token vale até você desligar o notebook |
+| `ryx ai opencode-sync [--apply --yes]` | sensível | põe o Colab no `opencode.json` sem mexer em plugins, agentes e permissões; guarda o original uma vez como `opencode.json.antes-ryx` |
+
+O endereço do túnel muda quando o notebook reinicia: rode `colab-set` de novo.
 
 O adaptador `claude` **manda o pedido para fora do aparelho e gasta a sua conta**. Vem desligado. Para ligar, instale e
 conecte o Claude Code e ponha na config `[ai]` `claude_max_usd = 0.05`, que é o teto por pergunta pela estimativa do

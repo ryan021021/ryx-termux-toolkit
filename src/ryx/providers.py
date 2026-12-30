@@ -3,6 +3,7 @@
 Regras deste arquivo:
 - `rules` e `llama` não saem do aparelho: o único endereço aceito é o loopback, por IP, sem proxy.
 - `claude` sai do aparelho e gasta: nasce desligado, tem teto por pergunta e `external` avisa a CLI.
+- `colab` sai do aparelho, para o servidor que a pessoa ligou: só HTTPS, com `external` ligado.
 - Falha é falha. Não existe troca automática para outro adaptador, pago ou não.
 - Texto de modelo é entrada não confiável: passa por `clean` antes da tela e por `parse_action`
   antes de virar proposta. Nada aqui executa o que o modelo escreveu.
@@ -20,17 +21,20 @@ import subprocess
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from decimal import ROUND_DOWN, Decimal
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
+from ryx.colab import MAX_REPLY_TOKENS, Settings
 from ryx.config import is_local_url
 from ryx.taskqueue import KINDS, TaskError
 
 GENERATE = "generate"  # texto livre
 PROPOSE = "propose"  # uma ação tipada da lista
+CHAT = "chat"  # conversa com histórico
 
 CONFIGURATION_REQUIRED = "CONFIGURATION_REQUIRED"
 AUTHENTICATION_REQUIRED = "AUTHENTICATION_REQUIRED"
@@ -43,6 +47,7 @@ DISABLED = "DISABLED"
 
 MAX_PROMPT_BYTES = 16 * 1024
 MAX_TOKENS = 1024
+DEFAULT_TOKENS = 256
 MAX_REPLY_BYTES = 1024 * 1024
 MAX_ACTION_CHARS = 2000
 PROBE_TIMEOUT_S = 5
@@ -75,12 +80,15 @@ class Reply:
     prompt_tokens: int | None = None
     output_tokens: int | None = None
     cost_usd: float | None = None  # estimativa de quem respondeu, não a fatura
+    thinking: str = ""  # raciocínio, quando o servidor manda separado
 
 
 class Provider(Protocol):
     name: str
     supports: frozenset[str]
     external: bool  # o pedido sai do aparelho?
+    default_tokens: int
+    top_tokens: int
 
     def probe(self) -> Status: ...
 
@@ -94,7 +102,7 @@ def clean(text: str) -> str:
     return "".join(ch for ch in text if ch.isprintable() or ch in "\n\t")
 
 
-def check_prompt(prompt: str, max_tokens: int = 1) -> None:
+def check_prompt(prompt: str, max_tokens: int = 1, top: int = MAX_TOKENS) -> None:
     try:
         size = len(prompt.encode("utf-8"))
     except UnicodeEncodeError as exc:
@@ -103,8 +111,8 @@ def check_prompt(prompt: str, max_tokens: int = 1) -> None:
         raise ProviderError("invalid", "pedido vazio")
     if size > MAX_PROMPT_BYTES:
         raise ProviderError("too_large", f"pedido maior que {MAX_PROMPT_BYTES // 1024} KiB")
-    if not 1 <= max_tokens <= MAX_TOKENS:
-        raise ProviderError("invalid", f"limite de tokens: use de 1 a {MAX_TOKENS}")
+    if not 1 <= max_tokens <= top:
+        raise ProviderError("invalid", f"limite de tokens: use de 1 a {top}")
 
 
 # ---------------------------------------------------------------- ação proposta
@@ -160,6 +168,8 @@ class Rules:
     name = "rules"
     supports = frozenset({PROPOSE})
     external = False
+    default_tokens = DEFAULT_TOKENS
+    top_tokens = MAX_TOKENS
 
     def probe(self) -> Status:
         return Status(HEALTHY, "regras fixas, sem modelo e sem rede")
@@ -204,20 +214,28 @@ class LlamaServer:
     name = "llama"
     supports = frozenset({GENERATE, PROPOSE})
     external = False
+    default_tokens = DEFAULT_TOKENS
+    top_tokens = MAX_TOKENS
+    who = "llama-server"
+    auth_hint = f"o llama-server exige chave: defina {KEY_VAR}"
+    down_hint = ""
 
     def __init__(
         self, url: str, timeout_s: float, key: str = "", clock: Callable[[], float] = time.monotonic
     ) -> None:
         self._url, self._timeout, self._key, self._clock = url, timeout_s, key, clock
 
-    def _request(self, method: str, path: str, body: object, timeout: float) -> tuple[int, Any]:
+    def _connection(self, timeout: float) -> http.client.HTTPConnection:
         host, port = parse_local_url(self._url)
+        return http.client.HTTPConnection(host, port, timeout=timeout)
+
+    def _request(self, method: str, path: str, body: object, timeout: float) -> tuple[int, Any]:
         deadline = self._clock() + timeout
         expired = threading.Event()
         guard: threading.Timer | None = None
-        # http.client não lê HTTP_PROXY nem segue redirecionamento: o pedido fica no aparelho.
-        connection = http.client.HTTPConnection(host, port, timeout=timeout)
-        headers = {"Content-Type": "application/json", "Connection": "close"}
+        # http.client não lê HTTP_PROXY nem segue redirecionamento: o pedido só vai a este endereço.
+        connection = self._connection(timeout)
+        headers = {"Content-Type": "application/json", "Connection": "close", "User-Agent": "ryx"}
         if self._key:
             headers["Authorization"] = f"Bearer {self._key}"
         response = None
@@ -255,12 +273,12 @@ class LlamaServer:
             # Fechar a conexão faz o llama-server cancelar a geração.
             raise ProviderError("timeout", f"sem resposta em {timeout:g} s", True) from exc
         except ConnectionRefusedError as exc:
-            why = "nenhum llama-server nesse endereço"
+            why = f"nenhum {self.who} nesse endereço{self.down_hint}"
             raise ProviderError("unavailable", why, True) from exc
         except (OSError, http.client.HTTPException, ValueError) as exc:
             if expired.is_set():
                 raise ProviderError("timeout", f"sem resposta em {timeout:g} s", True) from exc
-            why = f"falha na conversa com o llama-server ({type(exc).__name__})"
+            why = f"falha na conversa com o {self.who} ({type(exc).__name__}){self.down_hint}"
             raise ProviderError("unavailable", why, True) from exc
         finally:
             if guard is not None:
@@ -284,15 +302,16 @@ class LlamaServer:
         error = data.get("error") if isinstance(data, dict) else None
         kind = error.get("type") if isinstance(error, dict) else None
         if status in (http.client.UNAUTHORIZED, http.client.FORBIDDEN):
-            raise ProviderError("auth", f"o llama-server exige chave: defina {KEY_VAR}")
+            raise ProviderError("auth", self.auth_hint)
         if status == http.client.TOO_MANY_REQUESTS:
-            raise ProviderError("rate_limit", "o llama-server pediu para esperar", True)
+            raise ProviderError("rate_limit", f"o {self.who} pediu para esperar", True)
         if status == http.client.SERVICE_UNAVAILABLE:
             raise ProviderError("loading", "o modelo ainda está carregando", True)
         if kind == "exceed_context_size_error":
             raise ProviderError("too_large", "o pedido não cabe no contexto do modelo")
         # A mensagem do servidor pode repetir o pedido, então só o código aparece.
-        raise ProviderError("failed", f"o llama-server respondeu HTTP {status}", status >= 500)
+        hint = self.down_hint if status >= 500 else ""
+        raise ProviderError("failed", f"o {self.who} respondeu HTTP {status}{hint}", status >= 500)
 
     def probe(self) -> Status:
         if not self._url:
@@ -344,6 +363,94 @@ class LlamaServer:
         return reply
 
 
+# ---------------------------------------------------------------- modelo no Colab
+
+
+_COLAB_SYSTEM = "Responda em português, direto e sem inventar. Se não souber, diga que não sabe."
+
+
+class Colab(LlamaServer):
+    """`llama-server` que a pessoa ligou num notebook do Colab, atrás de um túnel HTTPS.
+
+    O pedido e o token saem do aparelho, só para o endereço guardado com `ryx ai colab-set`.
+    """
+
+    name = "colab"
+    supports = frozenset({GENERATE, CHAT})
+    external = True
+    top_tokens = MAX_REPLY_TOKENS
+    who = "servidor do Colab"
+    auth_hint = "o servidor do Colab recusou o token: rode ryx ai colab-set"
+    down_hint = "; a sessão do Colab pode ter acabado"
+
+    def __init__(self, saved: Settings | None, timeout_s: float) -> None:
+        super().__init__(saved.url if saved else "", timeout_s, saved.token if saved else "")
+        self._model = saved.model if saved else ""
+        self.default_tokens = saved.max_tokens if saved else DEFAULT_TOKENS
+
+    def _connection(self, timeout: float) -> http.client.HTTPConnection:
+        where = urlsplit(self._url)
+        if where.scheme == "https" and where.hostname:
+            return http.client.HTTPSConnection(where.hostname, where.port or 443, timeout=timeout)
+        return super()._connection(timeout)
+
+    def model(self) -> str | None:
+        """O modelo que o servidor diz ter carregado, ou None se ele não disser."""
+        items = self._call("GET", "/v1/models", None, PROBE_TIMEOUT_S * 3).get("data")
+        first = items[0] if isinstance(items, list) and items else None
+        name = first.get("id") if isinstance(first, dict) else None
+        return clean(name).replace("\n", " ")[:200] if isinstance(name, str) and name else None
+
+    def probe(self) -> Status:
+        if not self._url:
+            hint = "rode: ryx ai colab-set --url ENDEREÇO --apply --yes"
+            return Status(CONFIGURATION_REQUIRED, hint)
+        try:
+            name = self.model()
+        except ProviderError as exc:
+            if exc.code == "auth":
+                return Status(AUTHENTICATION_REQUIRED, str(exc))
+            return Status(UNAVAILABLE if exc.retry else FAILED, str(exc))
+        return Status(HEALTHY, "responde; o token e a geração só são provados ao usar", name)
+
+    def chat(self, messages: Sequence[Mapping[str, str]], max_tokens: int) -> Reply:
+        if not self._url:
+            raise ProviderError("invalid", "colab não configurado: rode ryx ai colab-set")
+        body = {
+            "model": self._model,
+            "messages": [{"role": "system", "content": _COLAB_SYSTEM}, *messages],
+            "max_tokens": max_tokens,
+            "temperature": 0.6,
+            "stream": False,
+        }
+        data = self._call("POST", "/v1/chat/completions", body, self._timeout)
+        choices = data.get("choices")
+        choice = choices[0] if isinstance(choices, list) and choices else None
+        message = choice.get("message") if isinstance(choice, dict) else None
+        if not isinstance(message, dict):
+            raise ProviderError("bad_response", "resposta com formato inesperado")
+        text, thinking = message.get("content"), message.get("reasoning_content")
+        stop = {"stop": "end", "length": "limit"}.get(str(choice.get("finish_reason")), "unknown")
+        if not isinstance(text, str) or not text.strip():
+            why = "o modelo gastou o teto pensando: aumente --max-tokens"
+            raise ProviderError("bad_response", why if stop == "limit" else "resposta sem texto")
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        return Reply(
+            clean(text),
+            stop,
+            _count(usage.get("prompt_tokens")),
+            _count(usage.get("completion_tokens")),
+            thinking=clean(thinking) if isinstance(thinking, str) else "",
+        )
+
+    def generate(self, prompt: str, max_tokens: int) -> Reply:
+        check_prompt(prompt, max_tokens, self.top_tokens)
+        return self.chat([{"role": "user", "content": prompt}], max_tokens)
+
+    def propose(self, request: str) -> Reply:
+        raise ProviderError("unsupported", "o adaptador colab não propõe tarefa")
+
+
 # ---------------------------------------------------------------- Claude Code
 
 
@@ -365,6 +472,8 @@ class ClaudeCode:
     name = "claude"
     supports = frozenset({GENERATE, PROPOSE})
     external = True
+    default_tokens = DEFAULT_TOKENS
+    top_tokens = MAX_TOKENS
 
     def __init__(self, max_usd: float, timeout_s: float, env: Mapping[str, str]) -> None:
         # Quatro casas, sempre para baixo: o teto mandado nunca passa do pedido nem vira 0 calado.
@@ -484,11 +593,15 @@ class ClaudeCode:
         return self._reply(data, json.dumps(data["structured_output"]))
 
 
-def build(name: str, settings: Mapping[str, Any], env: Mapping[str, str]) -> Provider:
+def build(
+    name: str, settings: Mapping[str, Any], env: Mapping[str, str], colab: Settings | None = None
+) -> Provider:
     if name == "rules":
         return Rules()
     if name == "llama":
         return LlamaServer(settings["llama_url"], settings["timeout_seconds"], env.get(KEY_VAR, ""))
+    if name == "colab":
+        return Colab(colab, settings["timeout_seconds"])
     if name == "claude":
         return ClaudeCode(settings["claude_max_usd"], settings["timeout_seconds"], env)
     raise ProviderError("invalid", f"adaptador desconhecido: {name!r}")

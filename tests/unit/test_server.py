@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from argparse import Namespace
@@ -392,6 +393,16 @@ class SvdirTest(unittest.TestCase):
             check = server.service_check("sshd", Path(tmp), lambda _c: "/bin/sv", lambda _c: None)
         self.assertNotIn("sv-enable", check.fix)
         self.assertIn("SVDIR", check.fix)
+
+
+class IncludeTest(unittest.TestCase):
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "sem FIFO")
+    def test_include_de_fifo_nao_trava_o_doctor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pipe = Path(tmp) / "a.conf"
+            os.mkfifo(pipe)
+            with self.assertRaises(OSError):
+                server._read_config(pipe)
 
 
 if __name__ == "__main__":

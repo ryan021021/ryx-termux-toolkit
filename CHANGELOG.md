@@ -4,11 +4,19 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 
 ## [Unreleased]
 
+### Mudado
+- Painel refeito do zero: um Kraken em que cada braço é um serviço, medidas com traço desde que a aba abriu, página própria para a
+  IA, filtro no registro e busca (`/`) por página, serviço e todos os comandos do ryx. As ações e a segurança são as mesmas.
+
 ### Adicionado
+- As duas linhas do ryx viraram uma. Da antiga vieram o adaptador `colab`, `ryx ai chat`, a ligação com o OpenCode,
+  `ryx node diag`, o validador de apps (ADR-0007, sem comando ainda) e `scripts/suite.py`, que roda os testes em paralelo.
+  O que ficou de fora e como trocar o aparelho: [guia](docs/TROCA_DE_LINHA.md).
 - `scripts/testar-mesh-em-casa.py` e [guia](docs/TESTE_EM_CASA.md): passos 5 a 12 do MVP entre dois aparelhos de verdade no
   mesmo Wi-Fi, com um cartão para trocar as chaves e um `sshd` temporário. Em aparelho, ainda NOT RUN.
 
 ### Corrigido
+- `ryx doctor` e `ryx server status` não travam mais quando um `Include` do sshd aponta para um FIFO.
 - `ryx node pair` rodado com `PYTHONPATH=src`, como o README ensina, era recusado: caminho relativo em `PYTHONPATH` e
   `RYX_HOME` agora vai absoluto para o `authorized_keys`.
 

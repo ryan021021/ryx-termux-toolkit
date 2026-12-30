@@ -11,6 +11,7 @@ import re
 import shlex
 import shutil
 import socket
+import stat
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -33,6 +34,7 @@ DIRECTIVE_RE = re.compile(r"\s*([A-Za-z][A-Za-z0-9]*)(?:\s*=\s*|\s+)(.*)")
 MATCH_RELAXES = "match religa"  # chave interna: nenhuma diretiva do sshd tem espaço
 PASSWORD_KEYS = ("passwordauthentication", "kbdinteractiveauthentication")
 MAX_INCLUDE_DEPTH = 16  # o mesmo teto do sshd
+MAX_CONFIG_BYTES = 1024 * 1024
 TOKEN_RE = re.compile(r"\"[^\"]*\"|'[^']*'|\S+")
 
 
@@ -111,14 +113,22 @@ def _first_wins(
         if key == "include" and main is not None:
             for path in _include_files(main, found[1]) if depth < MAX_INCLUDE_DEPTH else []:
                 try:
-                    text = path.read_text(encoding="utf-8", errors="replace")
+                    included = _read_config(path)
                 except OSError:
                     continue
-                _first_wins(text.splitlines(), settings, main, depth + 1)
+                _first_wins(included, settings, main, depth + 1)
         elif key == "listenaddress":
             settings["listenaddress"] = f"{settings.get('listenaddress', '')} {value}".strip()
         else:
             settings.setdefault(key, value)
+
+
+def _read_config(path: Path) -> list[str]:
+    """Só arquivo comum e pequeno: FIFO ou dispositivo num `Include` travaria o doctor."""
+    info = path.stat()
+    if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_CONFIG_BYTES:
+        raise OSError(f"{path}: não é arquivo comum, ou é grande demais")
+    return path.read_text(encoding="utf-8", errors="replace").splitlines()
 
 
 def _include_files(main: Path, patterns: list[str]) -> list[Path]:
@@ -137,7 +147,7 @@ def _match_password(path: Path, main: Path, inside: bool = False, depth: int = 0
     if depth > MAX_INCLUDE_DEPTH:
         return False
     try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = _read_config(path)
     except OSError:
         return False
     for line in lines:

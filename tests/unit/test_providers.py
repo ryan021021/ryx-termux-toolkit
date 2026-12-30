@@ -165,7 +165,8 @@ class ContratoTest(ServerCase):
         for name in ai.AI_ADAPTERS:
             provider = providers.build(name, settings, {})
             self.assertEqual(provider.name, name)
-            self.assertTrue(provider.supports <= {providers.GENERATE, providers.PROPOSE})
+            known = {providers.GENERATE, providers.PROPOSE, providers.CHAT}
+            self.assertTrue(provider.supports <= known)
         with self.assertRaises(ProviderError):
             providers.build("nuvem", settings, {})
 

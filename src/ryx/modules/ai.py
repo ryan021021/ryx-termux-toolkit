@@ -6,16 +6,19 @@ Nunca imprime o valor de chave nenhuma, e nunca executa o que um modelo escreveu
 from __future__ import annotations
 
 import argparse
+import getpass
 import os
 import re
 import shlex
 import shutil
+import sys
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 
-from ryx import facts, providers, scheduler
+from ryx import colab, facts, providers, scheduler
 from ryx.config import AI_ADAPTERS
-from ryx.modules import OK, WARN, Check, UserError, render_checks
-from ryx.permissions import inside
+from ryx.modules import OK, WARN, Check, UserError, add_apply_flags, render_checks
+from ryx.permissions import Risk, decide, inside
 from ryx.platform import run_text
 from ryx.providers import Provider, ProviderError
 from ryx.registry import Context, ModuleSpec
@@ -29,6 +32,9 @@ KEY_VARS = {
     "codex": ("OPENAI_API_KEY",),
 }
 VERSION_MAX = 80
+ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
+MAX_CHAT_BYTES = 64 * 1024
+CHAT_HELP = "/clear limpa a conversa, /think mostra ou esconde o raciocínio, /exit sai"
 
 
 def check_provider(
@@ -64,21 +70,45 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     actions.add_parser("check", help="CLIs de IA instaladas e se há chave no ambiente")
     actions.add_parser("status", help="estado de cada adaptador, medido agora")
     ask = actions.add_parser("ask", help="pergunta ao modelo e mostra a resposta")
+    chat = actions.add_parser("chat", help="conversa com o modelo do Colab, com histórico")
     propose = actions.add_parser("propose", help="sugere uma tarefa; não executa nada")
     for sub in (ask, propose):
         sub.add_argument("text", help="o pedido")
+    for sub in (ask, chat, propose):
         sub.add_argument("--adapter", choices=AI_ADAPTERS, help="padrão: ai.adapter da config")
         sub.add_argument(
             "--yes", action="store_true", help="aceita rodar modelo em celular de perfil pessoal"
         )
         sub.add_argument(
-            "--share", action="store_true", help="deixa o pedido sair do aparelho (claude)"
+            "--share", action="store_true", help="deixa o pedido sair do aparelho (claude, colab)"
         )
-    ask.add_argument("--max-tokens", type=int, help="teto da resposta no llama (padrão: 256)")
+    for sub in (ask, chat):
+        sub.add_argument(
+            "--max-tokens",
+            type=int,
+            help="teto da resposta (padrão: 256; no colab, o do colab-set)",
+        )
+        sub.add_argument("--show-think", action="store_true", help="mostra o raciocínio do modelo")
+    setup = actions.add_parser(
+        "colab-set",
+        help="guarda endereço, token e modelo do Colab",
+        allow_abbrev=False,  # senão `--token SEGREDO` valeria como --token-env
+    )
+    setup.add_argument("--url", required=True, help="endereço do túnel: https://NOME")
+    setup.add_argument("--token-env", metavar="VAR", help="variável com o token (padrão: pergunta)")
+    setup.add_argument("--model", help="padrão: o que o servidor disser")
+    setup.add_argument("--context", type=int, default=colab.DEFAULT_CONTEXT)
+    setup.add_argument("--max-tokens", type=int, default=colab.DEFAULT_REPLY_TOKENS)
+    setup.add_argument("--no-opencode", action="store_true", help="não atualiza o OpenCode")
+    add_apply_flags(setup)
+    add_apply_flags(actions.add_parser("colab-remove", help="apaga endereço e token do Colab"))
+    sync = actions.add_parser("opencode-sync", help="aponta o OpenCode para o modelo do Colab")
+    add_apply_flags(sync)
 
 
 def _build(ctx: Context, name: str, env: Mapping[str, str]) -> Provider:
-    return providers.build(name, ctx.config.values["ai"], env)
+    saved = colab.load(ctx.paths) if name == "colab" else None
+    return providers.build(name, ctx.config.values["ai"], env, saved)
 
 
 def _check_device(ctx: Context, provider: Provider, yes: bool) -> None:
@@ -103,8 +133,9 @@ def _check_device(ctx: Context, provider: Provider, yes: bool) -> None:
 
 def _check_share(provider: Provider, share: bool) -> None:
     if provider.external and not share:
+        cost = " e gasta a sua conta" if provider.name == "claude" else ""
         raise UserError(
-            f"{provider.name} manda o pedido para fora do aparelho e gasta a sua conta; "
+            f"{provider.name} manda o pedido para fora do aparelho{cost}; "
             "se quiser, acrescente --share"
         )
 
@@ -115,33 +146,174 @@ def _cost(reply: providers.Reply) -> str:
 
 def _status(_args: argparse.Namespace, ctx: Context, env: Mapping[str, str]) -> int:
     for name in AI_ADAPTERS:
-        provider = _build(ctx, name, env)
+        try:
+            provider = _build(ctx, name, env)
+        except UserError as exc:  # arquivo do Colab estragado não esconde os outros
+            ctx.out(f"{name}: {providers.CONFIGURATION_REQUIRED} ({exc})")
+            continue
         status = provider.probe()
         ctx.out(f"{name}: {status.state} ({status.detail})")
         ctx.out(f"  faz: {', '.join(sorted(provider.supports))}; não faz: streaming, ferramentas")
         if status.model:
             context = status.context_tokens or "não informado"
             ctx.out(f"  modelo: {status.model}; contexto: {context}")
+    if colab.legacy_path(ctx.paths).exists():
+        ctx.out(
+            f"aviso: {colab.legacy_path(ctx.paths)} tem o token numa pasta que entra no backup; "
+            "ryx ai colab-set guarda em outro lugar e apaga esse arquivo"
+        )
     return 0
+
+
+def _show(ctx: Context, reply: providers.Reply, think: bool) -> None:
+    if think and reply.thinking:
+        ctx.out(f"<think>\n{reply.thinking}\n</think>")
+    ctx.out(reply.text)
 
 
 def _ask(args: argparse.Namespace, ctx: Context, env: Mapping[str, str]) -> int:
     provider = _build(ctx, args.adapter or ctx.config.get("ai", "adapter"), env)
     if providers.GENERATE not in provider.supports:
         raise UserError(f"o adaptador {provider.name} não gera texto; use --adapter llama")
-    if provider.external and args.max_tokens is not None:
+    if provider.name == "claude" and args.max_tokens is not None:
         raise UserError(f"--max-tokens não vale para {provider.name}; use ai.claude_max_usd")
-    max_tokens = 256 if args.max_tokens is None else args.max_tokens
-    providers.check_prompt(args.text, max_tokens)
+    max_tokens = provider.default_tokens if args.max_tokens is None else args.max_tokens
+    providers.check_prompt(args.text, max_tokens, provider.top_tokens)
     _check_share(provider, args.share)
     _check_device(ctx, provider, args.yes)
     reply = provider.generate(args.text, max_tokens)
-    ctx.out(reply.text)
+    _show(ctx, reply, getattr(args, "show_think", False))
     note = {"limit": "; cortada no teto de tokens", "unknown": "; fim não informado"}
     used = "?" if reply.prompt_tokens is None else reply.prompt_tokens
     made = "?" if reply.output_tokens is None else reply.output_tokens
     end = note.get(reply.stop, "") + _cost(reply)
     ctx.out(f"[{provider.name}: {used} tokens lidos, {made} gerados{end}]")
+    return 0
+
+
+def _trim(history: list[dict[str, str]]) -> bool:
+    """Tira as trocas mais antigas até caber; a pergunta atual, a última, sempre fica."""
+    cut = False
+    while len(history) > 1 and sum(len(m["content"].encode()) for m in history) > MAX_CHAT_BYTES:
+        del history[:2]
+        cut = True
+    return cut
+
+
+def _chat(args: argparse.Namespace, ctx: Context, env: Mapping[str, str]) -> int:
+    provider = _build(ctx, args.adapter or ctx.config.get("ai", "adapter"), env)
+    if not isinstance(provider, providers.Colab):
+        raise UserError(f"o adaptador {provider.name} não tem conversa; use --adapter colab")
+    max_tokens = provider.default_tokens if args.max_tokens is None else args.max_tokens
+    providers.check_prompt("oi", max_tokens, provider.top_tokens)
+    _check_share(provider, args.share)
+    _check_device(ctx, provider, args.yes)
+    think, history = args.show_think, []
+    ctx.out(f"conversa com o Colab; {CHAT_HELP}")
+    for line in iter(sys.stdin.readline, ""):
+        text = line.strip()
+        if text in ("/exit", "/quit", "sair"):
+            break
+        if text == "/clear":
+            history = []
+            ctx.out("conversa limpa")
+        elif text == "/think":
+            think = not think
+            ctx.out(f"raciocínio: {'mostrar' if think else 'esconder'}")
+        elif text:
+            history.append({"role": "user", "content": text})
+            try:
+                providers.check_prompt(text)
+                if _trim(history):
+                    ctx.out("[a conversa ficou longa: o começo saiu]")
+                reply = provider.chat(history, max_tokens)
+            except ProviderError as exc:
+                history.pop()  # a pergunta sem resposta não entra na próxima
+                ctx.out(f"erro: {exc}")
+                continue
+            history.append({"role": "assistant", "content": reply.text})
+            _show(ctx, reply, think)
+            if reply.stop == "limit":
+                ctx.out("[cortada no teto de tokens]")
+    return 0
+
+
+def _read_token(args: argparse.Namespace, env: Mapping[str, str]) -> str:
+    if args.token_env:
+        if not ENV_NAME_RE.fullmatch(args.token_env):  # sem citar: pode ser o próprio token
+            raise UserError("--token-env recebe o NOME de uma variável, não o token")
+        token = env.get(args.token_env, "").strip()
+        if not token:
+            raise UserError(f"a variável {args.token_env} está vazia")
+        return token
+    if not sys.stdin.isatty():
+        raise UserError("rode num terminal, para digitar o token, ou use --token-env VAR")
+    return getpass.getpass("token do servidor do Colab (não aparece; vazio se não tiver): ").strip()
+
+
+def _sync_opencode(ctx: Context, saved: colab.Settings, current: Mapping[str, object]) -> None:
+    merged = colab.merge_opencode(current, saved, colab.instructions_path(ctx.paths))
+    original = colab.write_opencode(ctx.paths, merged)
+    ctx.out(f"OpenCode aponta para colab/{saved.model}: {colab.opencode_path(ctx.paths)}")
+    if original is not None:
+        ctx.out(f"a config de antes do ryx está em {original}")
+
+
+def _colab_set(args: argparse.Namespace, ctx: Context, env: Mapping[str, str]) -> int:
+    decision = decide(Risk.REVERSIBLE, args.apply, args.yes)
+    url = colab.normalize_url(args.url)
+    colab.check(colab.Settings(url, "", args.model or "auto", args.context, args.max_tokens))
+    current = {} if args.no_opencode else colab.read_opencode(ctx.paths)
+    follow = colab.uses_colab(current)
+    if not decision.execute:
+        ctx.out(f"[simulação] guardar {url} e o token em {colab.secret_path(ctx.paths)}")
+        if args.model is None:
+            ctx.out("[simulação] perguntar ao servidor qual é o modelo, mandando o token a ele")
+        if follow:
+            ctx.out(f"[simulação] atualizar {colab.opencode_path(ctx.paths)}")
+        ctx.out(f"[simulação] nada gravado ({decision.reason})")
+        return 0
+    token = _read_token(args, env)
+    saved = colab.check(
+        colab.Settings(url, token, args.model or "auto", args.context, args.max_tokens)
+    )
+    if args.model is None:
+        name = providers.Colab(saved, providers.PROBE_TIMEOUT_S).model()
+        if name is None:
+            raise UserError("o servidor não disse qual é o modelo: informe com --model")
+        saved = colab.check(replace(saved, model=name))
+    colab.save(ctx.paths, saved)
+    kept = "guardado, sem mostrar" if token else "nenhum"
+    ctx.out(f"Colab: {url}, modelo {saved.model}, token {kept}")
+    if follow:
+        _sync_opencode(ctx, saved, current)
+    ctx.out('experimente: ryx ai ask "oi" --adapter colab --share')
+    return 0
+
+
+def _colab_remove(args: argparse.Namespace, ctx: Context, _env: Mapping[str, str]) -> int:
+    decision = decide(Risk.SENSITIVE, args.apply, args.yes)
+    if not decision.execute:
+        ctx.out(f"[simulação] apagar endereço e token do Colab ({decision.reason})")
+        return 0
+    ctx.out("Colab: apagado deste aparelho" if colab.remove(ctx.paths) else "nada guardado")
+    if colab.uses_colab(colab.read_opencode(ctx.paths)):
+        ctx.out(f"o token continua em {colab.opencode_path(ctx.paths)}: tire 'colab' de lá à mão")
+    return 0
+
+
+def _opencode_sync(args: argparse.Namespace, ctx: Context, _env: Mapping[str, str]) -> int:
+    decision = decide(Risk.REVERSIBLE, args.apply, args.yes)
+    saved = colab.load(ctx.paths)
+    if saved is None:
+        raise UserError("Colab não configurado: rode ryx ai colab-set --url ENDEREÇO --apply --yes")
+    current = colab.read_opencode(ctx.paths)
+    if not decision.execute:
+        where = colab.opencode_path(ctx.paths)
+        ctx.out(f"[simulação] apontar {where} para colab/{saved.model}, com o token dentro")
+        ctx.out(f"[simulação] nada gravado ({decision.reason})")
+        return 0
+    _sync_opencode(ctx, saved, current)
     return 0
 
 
@@ -171,7 +343,15 @@ def _check(ctx: Context, env: Mapping[str, str]) -> int:
     return 0
 
 
-_HANDLERS = {"status": _status, "ask": _ask, "propose": _propose}
+_HANDLERS = {
+    "status": _status,
+    "ask": _ask,
+    "chat": _chat,
+    "propose": _propose,
+    "colab-set": _colab_set,
+    "colab-remove": _colab_remove,
+    "opencode-sync": _opencode_sync,
+}
 
 
 def run(args: argparse.Namespace, ctx: Context, env: Mapping[str, str] | None = None) -> int:

@@ -11,7 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from ryx import mesh, mesh_tasks, panel_data, scheduler
+from ryx import colab, mesh, mesh_tasks, panel_data, scheduler
 from ryx.modules import UserError, automation, packages
 from ryx.panel_data import Service
 from ryx.permissions import Risk
@@ -139,20 +139,33 @@ class SnapshotTest(PanelCase):
         self.assertEqual(peer["grants"], ["checksum"])
         self.assertNotIn("AAAAC3", json.dumps(peer))
 
+    def test_catalogo_vem_do_parser_e_so_com_modulo_ligado(self):
+        found = {item["command"]: item["help"] for item in self.service.commands()["items"]}
+        self.assertEqual(found["ryx node diag"], "explica por que este nó não fala com um par")
+        self.assertIn("ryx server start", found)
+        self.assertNotIn("ryx server", found)  # só o que dá para rodar, não o grupo
+        write(self.ctx.paths.config_dir / "modules.toml", "[modules]\nserver = false\n")
+        names = {item["command"] for item in self.service.commands()["items"]}
+        self.assertFalse([name for name in names if name.startswith("ryx server")])
+
     def test_nao_chama_par_nem_modelo(self):
         self.add_peer()
         write(
             self.ctx.paths.user_config,
             '[ai]\nadapter = "claude"\nclaude_max_usd = 1.0\nllama_url = "http://127.0.0.1:9"\n',
         )
+        settings = colab.Settings("https://exemplo.trycloudflare.com", "t" * 32, "modelo")
+        colab.save(self.ctx.paths, settings)
         with (
             mock.patch.object(mesh, "call", side_effect=AssertionError("rede")),
+            mock.patch("ryx.providers.Colab.probe", side_effect=AssertionError("colab")),
             mock.patch("ryx.providers.LlamaServer.probe", side_effect=AssertionError("llama")),
             mock.patch("ryx.providers.ClaudeCode.probe", side_effect=AssertionError("claude")),
         ):
             found = self.service.snapshot()
         states = {item["name"]: item["state"] for item in found["ai"]["adapters"]}
-        self.assertEqual(states, {"rules": "HEALTHY", "llama": None, "claude": None})
+        unknown = {"llama": None, "colab": None, "claude": None}
+        self.assertEqual(states, {"rules": "HEALTHY", **unknown})
         self.assertEqual([a["name"] for a in found["ai"]["adapters"] if a["chosen"]], ["claude"])
 
     def test_adaptador_sem_configuracao_diz_o_estado_real(self):

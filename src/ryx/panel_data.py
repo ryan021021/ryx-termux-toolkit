@@ -29,6 +29,7 @@ from ryx import (
     __version__,
     boot,
     capabilities,
+    colab,
     locks,
     mesh,
     mesh_tasks,
@@ -39,6 +40,7 @@ from ryx import (
 
 # O painel precisa ler a config e os módulos exatamente como a CLI lê.
 from ryx.cli import _load as load_settings
+from ryx.cli import build_parser
 from ryx.config import AI_ADAPTERS, ConfigError
 from ryx.facts import measure_facts
 from ryx.logger import redact
@@ -198,10 +200,15 @@ def read_outbox(ctx: Context) -> Section:
 def _adapter(ctx: Context, name: str, env: Mapping[str, str]) -> Section:
     keys = ("llama_url", "timeout_seconds", "claude_max_usd")
     settings = {key: ctx.config.get("ai", key) for key in keys}
-    provider = providers.build(name, settings, env)
-    # Só estes três casos respondem sem abrir conexão nem processo.
+    try:
+        saved = colab.load(ctx.paths) if name == "colab" else None
+    except UserError:  # arquivo estragado: aparece como não configurado, sem derrubar a seção
+        saved = None
+    provider = providers.build(name, settings, env, saved)
+    # Só estes casos respondem sem abrir conexão nem processo.
     offline = (
         name == "rules"
+        or (name == "colab" and saved is None)
         or (name == "llama" and not settings["llama_url"])
         or (name == "claude" and settings["claude_max_usd"] <= 0)
     )
@@ -227,6 +234,23 @@ def read_modules(flags: dict[str, bool]) -> Section:
             for spec, enabled in build_registry(flags).specs()
         ]
     }
+
+
+def read_commands(flags: dict[str, bool]) -> Section:
+    """Tudo o que `ryx` aceita com os módulos ligados agora, tirado do próprio parser."""
+    items: list[Section] = []
+
+    def walk(parser: argparse.ArgumentParser, name: str, text: str | None) -> None:
+        groups = [a for a in parser._actions if isinstance(a, argparse._SubParsersAction)]
+        if not groups:
+            items.append({"command": name, "help": text})
+        for group in groups:
+            helps = {choice.dest: choice.help for choice in group._choices_actions}
+            for word, child in group.choices.items():
+                walk(child, f"{name} {word}", helps.get(word) or text)
+
+    walk(build_parser(build_registry(flags)), "ryx", None)
+    return {"items": items}
 
 
 def read_policy(ctx: Context, measured: Section, ai_enabled: bool) -> Section:
@@ -461,6 +485,11 @@ class Service:
             "log": self._read(lambda: read_log(ctx.paths.log_file)),
         }
         return clean(found)
+
+    def commands(self) -> Section:
+        """Catálogo para a busca. Só leitura: o painel copia o comando, não roda."""
+        _ctx, flags, _error = self._settings()
+        return clean(read_commands(flags))
 
     def _routines(self, ctx: Context) -> Section:
         items = []
