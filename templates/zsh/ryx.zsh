@@ -7,5 +7,6 @@ alias ryx-ai='ryx ai chat --adapter colab --share'
 alias ryx-ask='ryx ai ask --adapter colab --share'
 alias ryx-colab='ryx ai status'
 alias ryx-code='opencode'
+alias ryx-tela='ryx panel --terminal'
 setopt HIST_IGNORE_DUPS
 export HISTSIZE=5000

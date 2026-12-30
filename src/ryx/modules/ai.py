@@ -15,7 +15,7 @@ import sys
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 
-from ryx import colab, facts, providers, scheduler
+from ryx import colab, facts, grok, providers, scheduler
 from ryx.config import AI_ADAPTERS
 from ryx.modules import OK, WARN, Check, UserError, add_apply_flags, render_checks
 from ryx.permissions import Risk, decide, inside
@@ -70,7 +70,7 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     actions.add_parser("check", help="CLIs de IA instaladas e se há chave no ambiente")
     actions.add_parser("status", help="estado de cada adaptador, medido agora")
     ask = actions.add_parser("ask", help="pergunta ao modelo e mostra a resposta")
-    chat = actions.add_parser("chat", help="conversa com o modelo do Colab, com histórico")
+    chat = actions.add_parser("chat", help="conversa com o Colab ou o Grok, com histórico")
     propose = actions.add_parser("propose", help="sugere uma tarefa; não executa nada")
     for sub in (ask, propose):
         sub.add_argument("text", help="o pedido")
@@ -80,7 +80,9 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
             "--yes", action="store_true", help="aceita rodar modelo em celular de perfil pessoal"
         )
         sub.add_argument(
-            "--share", action="store_true", help="deixa o pedido sair do aparelho (claude, colab)"
+            "--share",
+            action="store_true",
+            help="deixa o pedido sair do aparelho (claude, colab, grok)",
         )
     for sub in (ask, chat):
         sub.add_argument(
@@ -102,16 +104,37 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     setup.add_argument("--no-opencode", action="store_true", help="não atualiza o OpenCode")
     add_apply_flags(setup)
     add_apply_flags(actions.add_parser("colab-remove", help="apaga endereço e token do Colab"))
+    account = actions.add_parser(
+        "grok-set",
+        help="guarda a chave da xAI e os limites do Grok",
+        allow_abbrev=False,
+    )
+    account.add_argument("--key-env", metavar="VAR", help="variável com a chave (padrão: pergunta)")
+    account.add_argument("--model", default=grok.DEFAULT_MODEL, help="padrão: %(default)s")
+    account.add_argument("--max-tokens", type=int, default=grok.DEFAULT_REPLY_TOKENS)
+    account.add_argument(
+        "--daily", type=int, default=grok.DEFAULT_DAILY, help="teto de perguntas por dia"
+    )
+    add_apply_flags(account)
+    add_apply_flags(actions.add_parser("grok-remove", help="apaga a chave da xAI deste aparelho"))
     sync = actions.add_parser("opencode-sync", help="aponta o OpenCode para o modelo do Colab")
     add_apply_flags(sync)
 
 
 def _build(ctx: Context, name: str, env: Mapping[str, str]) -> Provider:
     saved = colab.load(ctx.paths) if name == "colab" else None
-    return providers.build(name, ctx.config.values["ai"], env, saved)
+    account = grok.load(ctx.paths) if name == "grok" else None
+
+    def spend() -> None:
+        if account is not None:
+            grok.spend(ctx.paths, account.daily)
+
+    return providers.build(name, ctx.config.values["ai"], env, saved, account, spend)
 
 
-def _check_device(ctx: Context, provider: Provider, yes: bool) -> None:
+def _check_device(
+    ctx: Context, provider: Provider, yes: bool, how: str = "acrescente --yes"
+) -> None:
     """Modelo local esquenta e gasta bateria: confere o aparelho antes, com os limites do perfil."""
     if provider.name == "rules":
         return
@@ -127,16 +150,15 @@ def _check_device(ctx: Context, provider: Provider, yes: bool) -> None:
     if found.mobile is not False and not (limits and limits.heavy) and not yes:
         raise UserError(
             "rodar modelo é tarefa pesada, e este aparelho é de perfil pessoal ou de pouca memória "
-            "(ou não deu para saber se é móvel); se quiser mesmo assim, acrescente --yes"
+            f"(ou não deu para saber se é móvel); se quiser mesmo assim, {how}"
         )
 
 
-def _check_share(provider: Provider, share: bool) -> None:
+def _check_share(provider: Provider, share: bool, how: str = "acrescente --share") -> None:
     if provider.external and not share:
-        cost = " e gasta a sua conta" if provider.name == "claude" else ""
+        cost = " e gasta a sua conta" if provider.name in ("claude", "grok") else ""
         raise UserError(
-            f"{provider.name} manda o pedido para fora do aparelho{cost}; "
-            "se quiser, acrescente --share"
+            f"{provider.name} manda o pedido para fora do aparelho{cost}; se quiser, {how}"
         )
 
 
@@ -202,14 +224,14 @@ def _trim(history: list[dict[str, str]]) -> bool:
 
 def _chat(args: argparse.Namespace, ctx: Context, env: Mapping[str, str]) -> int:
     provider = _build(ctx, args.adapter or ctx.config.get("ai", "adapter"), env)
-    if not isinstance(provider, providers.Colab):
-        raise UserError(f"o adaptador {provider.name} não tem conversa; use --adapter colab")
+    if not isinstance(provider, (providers.Colab, providers.Grok)):
+        raise UserError(f"o adaptador {provider.name} não tem conversa; use colab ou grok")
     max_tokens = provider.default_tokens if args.max_tokens is None else args.max_tokens
     providers.check_prompt("oi", max_tokens, provider.top_tokens)
     _check_share(provider, args.share)
     _check_device(ctx, provider, args.yes)
     think, history = args.show_think, []
-    ctx.out(f"conversa com o Colab; {CHAT_HELP}")
+    ctx.out(f"conversa com o {provider.name.capitalize()}; {CHAT_HELP}")
     for line in iter(sys.stdin.readline, ""):
         text = line.strip()
         if text in ("/exit", "/quit", "sair"):
@@ -236,6 +258,35 @@ def _chat(args: argparse.Namespace, ctx: Context, env: Mapping[str, str]) -> int
             if reply.stop == "limit":
                 ctx.out("[cortada no teto de tokens]")
     return 0
+
+
+def converse(
+    ctx: Context,
+    name: str,
+    history: list[dict[str, str]],
+    env: Mapping[str, str],
+    share: bool,
+    heavy: bool,
+    system: str = "",
+) -> providers.Reply:
+    """Uma resposta para painel, agente e bot, com as travas de `ask` e `chat`.
+
+    Só colab e grok têm memória; `system` diz ao modelo como responder.
+    """
+    provider = _build(ctx, name, env)
+    text = history[-1]["content"]
+    providers.check_prompt(text)
+    _check_share(provider, share, "marque que o pedido pode sair do aparelho")
+    _check_device(ctx, provider, heavy, "marque que pode rodar modelo aqui")
+    if providers.GENERATE not in provider.supports:
+        return provider.propose(text)
+    if isinstance(provider, (providers.Colab, providers.Grok)):
+        sent = [dict(message) for message in history]
+        _trim(sent)
+        return provider.chat(sent, provider.default_tokens, system or providers.SYSTEM)
+    if isinstance(provider, providers.ClaudeCode):
+        return provider.generate(text, provider.default_tokens, system)
+    return provider.generate(f"{system}\n\n{text}" if system else text, provider.default_tokens)
 
 
 def _read_token(args: argparse.Namespace, env: Mapping[str, str]) -> str:
@@ -317,6 +368,45 @@ def _opencode_sync(args: argparse.Namespace, ctx: Context, _env: Mapping[str, st
     return 0
 
 
+def _read_key(args: argparse.Namespace, env: Mapping[str, str]) -> str:
+    if args.key_env:
+        if not ENV_NAME_RE.fullmatch(args.key_env):  # sem citar: pode ser a própria chave
+            raise UserError("--key-env recebe o NOME de uma variável, não a chave")
+        return env.get(args.key_env, "").strip()
+    if not sys.stdin.isatty():
+        raise UserError("rode num terminal, para digitar a chave, ou use --key-env VAR")
+    return getpass.getpass("chave da xAI, de console.x.ai (não aparece): ").strip()
+
+
+def _grok_set(args: argparse.Namespace, ctx: Context, env: Mapping[str, str]) -> int:
+    grok.check(grok.Settings("x" * 20, args.model, args.max_tokens, args.daily))
+    decision = decide(Risk.SENSITIVE, args.apply, args.yes)
+    if not decision.execute:
+        ctx.out(f"[simulação] guardar a chave da xAI ({decision.reason}):")
+        ctx.out(f"  em {grok.secret_path(ctx.paths)}, só para o seu usuário e fora do backup")
+        ctx.out(f"  modelo {args.model}, até {args.max_tokens} tokens por resposta")
+        ctx.out(f"  no máximo {args.daily} perguntas por dia; a xAI cobra por uso na sua conta")
+        return 0
+    saved = grok.check(grok.Settings(_read_key(args, env), args.model, args.max_tokens, args.daily))
+    status = providers.Grok(saved, providers.PROBE_TIMEOUT_S).probe()
+    if status.state != providers.HEALTHY:
+        raise UserError(f"nada foi guardado: {status.detail}")
+    grok.save(ctx.paths, saved)
+    ctx.out(f"Grok: chave conferida e guardada, sem mostrar; modelo {saved.model}")
+    ctx.out('experimente: ryx ai ask "oi" --adapter grok --share')
+    return 0
+
+
+def _grok_remove(args: argparse.Namespace, ctx: Context, _env: Mapping[str, str]) -> int:
+    decision = decide(Risk.SENSITIVE, args.apply, args.yes)
+    if not decision.execute:
+        ctx.out(f"[simulação] apagar a chave da xAI deste aparelho ({decision.reason})")
+        return 0
+    ctx.out("Grok: apagado deste aparelho" if grok.remove(ctx.paths) else "nada guardado")
+    ctx.out("para a chave deixar de valer em qualquer lugar, revogue em console.x.ai")
+    return 0
+
+
 def _propose(args: argparse.Namespace, ctx: Context, env: Mapping[str, str]) -> int:
     provider = _build(ctx, args.adapter or ctx.config.get("ai", "adapter"), env)
     providers.check_prompt(args.text)
@@ -351,6 +441,8 @@ _HANDLERS = {
     "colab-set": _colab_set,
     "colab-remove": _colab_remove,
     "opencode-sync": _opencode_sync,
+    "grok-set": _grok_set,
+    "grok-remove": _grok_remove,
 }
 
 

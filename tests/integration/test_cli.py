@@ -61,10 +61,11 @@ class BasicsTest(CliTestCase):
         code, out, _ = self.ryx("--version")
         self.assertEqual((code, out.strip()), (0, "ryx 0.1.0"))
 
-    def test_modules_lista_os_sete(self):
+    def test_modules_lista_os_principais(self):
         code, out, _ = self.ryx("modules")
         self.assertEqual(code, 0)
-        for name in ("shell", "diagnostics", "packages", "server", "automation", "ai", "tasks"):
+        old = ("shell", "diagnostics", "packages", "server", "automation", "ai", "tasks")
+        for name in (*old, "store", "agents", "app", "bot", "panel"):
             self.assertIn(f"{name} [experimental, ligado]", out)
 
     def test_uso_incorreto_sai_com_2(self):

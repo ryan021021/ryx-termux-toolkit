@@ -1,0 +1,209 @@
+"""A loja (ADR-0017) com um apt de mentira. O texto do `apt-get -s` é o do apt do Termux."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from ryx import apps, store
+from ryx.modules import UserError, server
+from ryx.modules import store as cli
+from tests.helpers import IS_WINDOWS, make_ctx
+from tests.unit.test_services import RunitCase
+
+PLAN = """NOTE: This is only a simulation!
+Inst libuv [1.50.0] (1.51.0 Termux [aarch64])
+Inst dufs (0.43.0 Termux [aarch64])
+Conf dufs (0.43.0 Termux [aarch64])
+"""
+
+
+class FakeApt:
+    """No lugar de `run_status`: guarda o que foi pedido e responde por programa."""
+
+    def __init__(self, plan=(0, PLAN), packages="ii |bash\nii |nano\nrc |vim\n"):
+        self.calls, self.plan, self.packages, self.found = [], plan, packages, (0, "")
+
+    def __call__(self, command, timeout=0.0):
+        self.calls.append(command)
+        if command[0] == "dpkg-query":
+            return 0, self.packages
+        return self.plan if "apt-get" in command else self.found
+
+
+def shop(apt, missing=()):
+    return store.Store(apt, lambda name: None if name in missing else f"/bin/{name}")
+
+
+class CatalogueTest(unittest.TestCase):
+    def test_vitrine_sem_repetir_e_com_nome_de_pacote_valido(self):
+        self.assertEqual(len(store.CATALOGUE), len(store.APPS))
+        for app in store.APPS:
+            with self.subTest(app.id):
+                self.assertEqual(store.package_name(app.id), app.package)
+                self.assertGreater(app.mb, 0)
+                self.assertTrue(app.about)
+
+    def test_app_com_pagina_passa_no_validador_e_so_abre_no_aparelho(self):
+        web = [app for app in store.APPS if app.web]
+        self.assertEqual(len({app.web.port for app in web}), len(web))
+        for app in web:
+            with self.subTest(app.id):
+                self.assertEqual(apps.validate_manifest(store.manifest(app)), [])
+                command = " ".join(store.command(app, Path("/home")))
+                self.assertNotIn("0.0.0.0", command)  # noqa: S104 - é o que não pode aparecer
+                self.assertNotRegex(command, r"[{}]")
+
+    def test_nome_de_fora_nunca_vira_opcao(self):
+        for bad in ("--reinstall", "-y", "a b", "a;id", "../x", "", "A", "a\n", "a" * 65):
+            with self.subTest(bad), self.assertRaises(UserError):
+                store.package_name(bad)
+        with self.assertRaises(UserError):
+            shop(FakeApt()).search("--config")
+
+    def test_sem_dpkg_fica_desconhecido_e_nao_nao(self):
+        self.assertIsNone(shop(FakeApt(), {"dpkg-query"}).installed())
+        self.assertTrue(all(x["installed"] is None for x in store.overview(None, {})))
+        rows = {x["id"]: x for x in store.overview({"dufs"}, {"dufs": "RUNNING"})}
+        self.assertEqual((rows["dufs"]["installed"], rows["dufs"]["service"]), (True, "RUNNING"))
+        self.assertTrue(rows["dufs"]["url"].startswith("http://localhost:"))
+
+
+class PlanTest(unittest.TestCase):
+    def test_le_o_que_entra_atualiza_e_sai(self):
+        apt = FakeApt()
+        found = shop(apt).change("install", "dufs")
+        self.assertEqual((found.adds, found.updates, found.drops), (("dufs",), ("libuv",), ()))
+        self.assertIn("-s", apt.calls[0])  # só simula
+        self.assertEqual(found.lines(), ["  entra: dufs", "  atualiza: libuv"])
+
+    def test_instalado_ignora_o_que_so_deixou_configuracao(self):
+        self.assertEqual(shop(FakeApt()).installed(), {"bash", "nano"})
+
+    def test_instalar_que_apagaria_outro_e_recusado(self):
+        apt = FakeApt((0, PLAN + "Remv nginx [1.0]\n"))
+        with self.assertRaisesRegex(UserError, "apagaria nginx"):
+            shop(apt).change("install", "dufs")
+
+    def test_o_que_o_servidor_precisa_nao_sai_nem_por_dependencia(self):
+        apt = FakeApt((0, "Remv openssl [3]\nRemv python [3.13]\n"))
+        with self.assertRaisesRegex(UserError, "não tiro python"):
+            shop(apt).change("remove", "openssl")
+
+    def test_pacote_que_nao_existe_e_apt_mudo(self):
+        with self.assertRaisesRegex(UserError, "confira o nome"):
+            shop(FakeApt((100, "E: Unable to locate"))).change("install", "naotem")
+        with self.assertRaisesRegex(UserError, "não respondeu"):
+            shop(lambda *_a, **_k: None).change("install", "dufs")
+        with self.assertRaisesRegex(UserError, "só funciona no Termux"):
+            shop(FakeApt(), {"pkg"}).change("install", "dufs")
+
+    def test_busca_poe_o_nome_exato_primeiro_e_ignora_linha_estranha(self):
+        apt = FakeApt()
+        apt.found = (0, "libgit - x\ngit-lfs - y\ngit - controle\n--mau - z\n")
+        found = shop(apt).search("git")
+        self.assertEqual([name for name, _ in found], ["git", "libgit", "git-lfs"])
+        self.assertEqual(apt.calls[-1][-2:], ["--", "git"])
+        shop(apt).search("c++")
+        self.assertEqual(apt.calls[-1][-1], re.escape("c++"))
+
+
+class CommandTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.ctx, self.lines = make_ctx(Path(tmp.name), termux=True)
+        self.apt, self.ran = FakeApt(), []
+        real = store.Store
+        done = mock.Mock(returncode=0)
+        for patch in (
+            mock.patch.object(cli.store, "Store", lambda: real(self.apt, lambda n: f"/bin/{n}")),
+            mock.patch.object(cli.subprocess, "run", lambda c, **_k: self.ran.append(c) or done),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def ryx(self, action, app, apply=False, yes=False):
+        self.lines.clear()
+        args = argparse.Namespace(action=action, app=app, apply=apply, yes=yes)
+        return cli.run(args, self.ctx), "\n".join(self.lines)
+
+    def test_so_instala_com_apply_e_yes(self):
+        for apply, yes in ((False, False), (True, False), (False, True)):
+            self.assertIn("[simulação]", self.ryx("install", "dufs", apply, yes)[1])
+        self.assertEqual(self.ran, [])
+        _, out = self.ryx("install", "dufs", True, True)
+        self.assertEqual(self.ran, [["pkg", "install", "-y", "dufs"]])
+        self.assertIn("ryx store serve dufs", out)
+
+    def test_instalado_nao_repete_e_ausente_nao_sai(self):
+        self.assertIn("já está instalado", self.ryx("install", "nano", True, True)[1])
+        self.assertIn("não está instalado", self.ryx("remove", "dufs", True, True)[1])
+        self.assertEqual(self.ran, [])
+
+
+@unittest.skipIf(IS_WINDOWS, "runit só existe no Termux")
+class ServeTest(RunitCase):
+    def setUp(self):
+        super().setUp()
+        self.ctx, self.lines = make_ctx(self.root, termux=True)
+        apt, real = FakeApt(packages="ii |dufs\n"), store.Store
+        self.answer = True
+        for patch in (
+            mock.patch.object(server, "runit", lambda _c, _s=None: self.unit),
+            mock.patch.object(cli.store, "Store", lambda: real(apt, lambda n: f"/bin/{n}")),
+            mock.patch.object(cli, "healthy", lambda _app: self.answer),
+            mock.patch.object(server, "port_open", lambda _port: self.busy),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.busy = False
+
+    def serve(self, app, apply=True, yes=True, action="serve"):
+        self.lines.clear()
+        args = argparse.Namespace(action=action, app=app, apply=apply, yes=yes)
+        return cli.run(args, self.ctx), "\n".join(self.lines)
+
+    def test_simula_depois_fica_no_ar_e_liga_sozinho(self):
+        self.assertIn("[simulação]", self.serve("dufs", yes=False)[1])
+        self.assertEqual(self.unit.names(), [])
+        self.assertFalse((self.ctx.paths.home / "ryx-apps").exists())
+        code, out = self.serve("dufs")
+        self.assertEqual((code, self.unit.info("dufs").state), (0, "RUNNING"))
+        self.assertTrue(self.unit.info("dufs").enabled)
+        self.assertIn("respondeu", out)
+        with self.assertRaisesRegex(UserError, "cadastrado como serviço"):
+            self.serve("dufs", action="remove")
+
+    def test_no_ar_sem_responder_nao_vira_sucesso(self):
+        self.answer = False
+        code, out = self.serve("dufs")
+        self.assertEqual(code, 1)
+        self.assertIn("ainda não respondeu", out)
+
+    def test_recusas(self):
+        with self.assertRaisesRegex(UserError, "instale antes"):
+            self.serve("syncthing")
+        with self.assertRaisesRegex(UserError, "não tem página"):
+            self.serve("micro")
+        self.busy = True
+        with self.assertRaisesRegex(UserError, "já está em uso"):
+            self.serve("dufs")
+        self.assertEqual(self.unit.names(), [])
+
+
+class ManifestTest(unittest.TestCase):
+    def test_app_da_pagina_e_do_celular_nao_leva_endereco_de_fora(self):
+        path = Path(cli.__file__).parents[1] / "static" / "app.webmanifest"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual((data["start_url"], data["display"]), ("/", "standalone"))
+        self.assertNotIn("http", json.dumps(data))
+
+
+if __name__ == "__main__":
+    unittest.main()

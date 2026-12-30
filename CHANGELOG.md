@@ -5,10 +5,15 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 ## [Unreleased]
 
 ### Mudado
-- Painel refeito do zero: um Kraken em que cada braço é um serviço, medidas com traço desde que a aba abriu, página própria para a
-  IA, filtro no registro e busca (`/`) por página, serviço e todos os comandos do ryx. As ações e a segurança são as mesmas.
+- Painel refeito do zero, com 15 seções, no navegador (`ryx panel`) e em tela cheia no Termux (`ryx panel --terminal`).
+  Ações, conversa, processos ao vivo e imagem de fundo própria. O que grava continua com simulação e confirmação.
+- O bot do Telegram pode responder com uma IA (`ryx bot brain`). Vem desligado; a resposta é só texto e nunca vira comando.
 
 ### Adicionado
+- Loja (`ryx store`): vitrine de 65 apps do Termux e busca nos demais pacotes, com o plano do apt antes de instalar.
+- Agentes (`ryx agents`): IAs que rodam no aparelho na hora marcada, com teto por dia, sem computador ligado.
+- Grok (`ryx ai grok-set`): chave própria da xAI, com teto diário. Testado só com servidor falso.
+- App no celular (`ryx app`): o painel sempre no ar, com ícone na tela inicial. Em aparelho, ainda NOT RUN.
 - As duas linhas do ryx viraram uma. Da antiga vieram o adaptador `colab`, `ryx ai chat`, a ligação com o OpenCode,
   `ryx node diag`, o validador de apps (ADR-0007, sem comando ainda) e `scripts/suite.py`, que roda os testes em paralelo.
   O que ficou de fora e como trocar o aparelho: [guia](docs/TROCA_DE_LINHA.md).

@@ -1,0 +1,178 @@
+"""Loja de apps do Termux: ver, buscar, instalar, tirar e pôr no ar em 127.0.0.1."""
+
+from __future__ import annotations
+
+import argparse
+import http.client
+import subprocess  # noqa: S404
+import time
+
+from ryx import services, store
+from ryx.modules import UserError, add_apply_flags, server
+from ryx.permissions import Risk, decide
+from ryx.registry import Context, ModuleSpec
+from ryx.text import printable
+
+SPEC = ModuleSpec("store", "Loja: apps do Termux para instalar e deixar no ar")
+PKG_TIMEOUT_S = 1800
+HEALTH_WAIT_S = 20
+
+
+def add_parser(subparsers: argparse._SubParsersAction) -> None:
+    parser = subparsers.add_parser("store", help=SPEC.summary)
+    actions = parser.add_subparsers(dest="action", required=True)
+    actions.add_parser("list", help="a vitrine, com o que já está instalado")
+    search = actions.add_parser("search", help="busca em todos os pacotes do Termux")
+    search.add_argument("text", nargs="+")
+    texts = {
+        "install": "baixa e instala um app da vitrine ou um pacote do Termux",
+        "remove": "desinstala; os dados do app ficam",
+        "serve": "deixa o app no ar neste aparelho, só em 127.0.0.1",
+    }
+    for name, text in texts.items():
+        item = actions.add_parser(name, help=text)
+        item.add_argument("app")
+        add_apply_flags(item)
+
+
+def _list(ctx: Context) -> int:
+    installed = store.Store().installed()
+    group = ""
+    for item in store.overview(installed, {}):
+        if item["group"] != group:
+            group = str(item["group"])
+            ctx.out(f"\n{group}")
+        have = {True: "instalado", False: f"{item['mb']} MB", None: "não sei se está instalado"}
+        ctx.out(f"  {item['id']}: {item['about']} ({have[item['installed']]})")
+    return 0
+
+
+def _search(ctx: Context, text: str) -> int:
+    found = store.Store().search(text)
+    if not found:
+        ctx.out("nada com esse nome no repositório do Termux")
+        return 1
+    for name, about in found:
+        ctx.out(f"{name}: {printable(about, 160)}")
+    ctx.out("para instalar: ryx store install NOME --apply --yes")
+    return 0
+
+
+def _pkg(ctx: Context, verb: str, package: str) -> None:
+    try:
+        done = subprocess.run(  # noqa: S603
+            ["pkg", verb, "-y", package],  # noqa: S607
+            stdin=subprocess.DEVNULL,
+            timeout=PKG_TIMEOUT_S,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise UserError(
+            f"o pkg passou de {PKG_TIMEOUT_S} s; confira com: dpkg --audit antes de repetir"
+        ) from exc
+    except OSError as exc:
+        raise UserError(f"não consegui rodar o pkg: {exc.strerror}") from exc
+    if done.returncode != 0:
+        raise UserError(f"o pkg terminou com erro {done.returncode}; veja as linhas acima")
+    ctx.logger.info("loja: pkg %s %s", verb, package)
+
+
+def _change(ctx: Context, args: argparse.Namespace) -> int:
+    package = store.package_name(args.app)
+    shop = store.Store()
+    shop.require()
+    installed = shop.installed() or set()
+    install = args.action == "install"
+    if install and package in installed:
+        ctx.out(f"{package} já está instalado")
+        return 0
+    if not install and package not in installed:
+        ctx.out(f"{package} não está instalado")
+        return 0
+    if not install and package in store.CATALOGUE:
+        _refuse_running(ctx, package)
+    change = shop.change(args.action, package)
+    decision = decide(Risk.SENSITIVE, args.apply, args.yes)
+    if not decision.execute:
+        verb = "instalar" if install else "desinstalar"
+        ctx.out(f"[simulação] {verb} {package} ({decision.reason}):")
+        for line in change.lines():
+            ctx.out(line)
+        if install:
+            ctx.out("  vem do repositório do Termux e roda com as mesmas permissões que ele")
+        else:
+            ctx.out("  os dados que o app gravou ficam onde estão")
+        return 0
+    _pkg(ctx, "install" if install else "uninstall", package)
+    ctx.out(f"{package}: {'instalado' if install else 'desinstalado'}")
+    app = store.CATALOGUE.get(args.app)
+    if install and app and app.web:
+        ctx.out(f"para deixar no ar: ryx store serve {app.id} --apply --yes")
+    elif install and app and app.start:
+        ctx.out(f"para abrir: {app.start}")
+    return 0
+
+
+def _refuse_running(ctx: Context, name: str) -> None:
+    unit = server.runit(ctx)
+    if name in unit.names():
+        raise UserError(
+            f"{name} está cadastrado como serviço; tire antes com: ryx server remove {name}"
+        )
+
+
+def healthy(app: store.App, wait_s: float = HEALTH_WAIT_S) -> bool:
+    """O app responde na porta dele? Tenta até o prazo: programa grande demora a abrir."""
+    if app.web is None:
+        return False
+    end = time.monotonic() + wait_s
+    while True:
+        connection = http.client.HTTPConnection("127.0.0.1", app.web.port, timeout=3)
+        try:
+            connection.request("GET", app.web.health)
+            if connection.getresponse().status < 500:
+                return True
+        except (OSError, http.client.HTTPException):
+            pass
+        finally:
+            connection.close()
+        if time.monotonic() >= end:
+            return False
+        time.sleep(1)
+
+
+def _serve(ctx: Context, args: argparse.Namespace) -> int:
+    app = store.find(args.app)
+    argv = store.command(app, ctx.paths.home)
+    web = app.web
+    if web is None:  # `command` já recusou; aqui é só para o tipo
+        return 1
+    if (store.Store().installed() or set()).isdisjoint({app.package}):
+        raise UserError(f"instale antes: ryx store install {app.id} --apply --yes")
+    unit = server.runit(ctx)
+    unit.require()
+    up = app.id in unit.names() and unit.info(app.id).state == services.RUNNING
+    if not up and server.port_open(web.port):
+        raise UserError(f"a porta {web.port} já está em uso; o {app.name} pode já estar aberto")
+    folder = store.data_dir(app, ctx.paths.home)
+    notes = [f"abre em http://127.0.0.1:{web.port}, só neste aparelho"]
+    notes += [web.note] if web.note else []
+    if args.apply and args.yes:
+        folder.mkdir(parents=True, exist_ok=True)
+        for part in ("musicas", "dados") if app.id == "navidrome" else ():
+            (folder / part).mkdir(exist_ok=True)
+    if not server.host(ctx, app.id, argv, folder, args.apply, args.yes, notes):
+        return 0
+    if healthy(app):
+        ctx.out(f"{app.name} respondeu em http://127.0.0.1:{web.port}")
+        return 0
+    ctx.out(f"{app.name} está de pé, mas ainda não respondeu; veja: ryx server logs {app.id}")
+    return 1
+
+
+def run(args: argparse.Namespace, ctx: Context) -> int:
+    if args.action == "list":
+        return _list(ctx)
+    if args.action == "search":
+        return _search(ctx, " ".join(args.text))
+    return _serve(ctx, args) if args.action == "serve" else _change(ctx, args)

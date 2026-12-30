@@ -1,9 +1,11 @@
 "use strict";
 // Todo texto entra por textContent: nome de par, erro de tarefa e linha de log são dados, nunca HTML.
 // Valor null quer dizer "não medido" e vira "desconhecido"; nunca zero, nunca vazio.
-// O bicho da abertura é um mostrador: cada braço segura um serviço (ou um par, na aba Mesh).
+// Ação é sempre uma da lista que o servidor manda: a página nunca monta um comando.
 
 const REFRESH_MS = 30000;
+const PULSE_MS = 4000;
+const JOB_MS = 600;
 const UNKNOWN = ["unknown", "?", "desconhecido"];
 const TASK = {
   CREATED: ["info", "·", "Criada"],
@@ -45,6 +47,12 @@ const CAPABILITY_NAME = {
   "battery.read": "Leitura da bateria",
 };
 const PRESENCE = { ONLINE: ["ok", "✓", "Respondeu"], OFFLINE: ["bad", "×", "Não respondeu"] };
+const JOB = {
+  RUNNING: ["info", "▸", "Rodando"],
+  DONE: ["ok", "✓", "Pronto"],
+  FAILED: ["warn", "!", "Terminou com problema"],
+  STOPPED: ["off", "–", "Parada"],
+};
 const ADAPTER = {
   HEALTHY: ["ok", "✓", "Pronto"],
   DISABLED: ["off", "–", "Desligado"],
@@ -54,21 +62,22 @@ const BRAIN = {
   rules: ["Regras fixas", "Responde aqui mesmo, sem modelo e sem rede. Só entende pedidos do tipo TAREFA ARQUIVO.", 'ryx ai propose "checksum config.toml"'],
   llama: ["Modelo neste aparelho", "Fala com o llama-server que você ligar. Nada sai daqui.", 'ryx ai ask "sua pergunta" --adapter llama'],
   colab: ["Seu Google Colab", "Usa o modelo que você ligou no notebook. O pedido sai do aparelho pelo seu túnel.", "ryx ai chat --adapter colab --share"],
+  grok: ["Grok", "Modelo da xAI, com a sua chave. O pedido sai do aparelho e é cobrado por uso.", "ryx ai chat --adapter grok --share"],
   claude: ["Claude Code", "Usa a sua conta. O pedido sai do aparelho e gasta crédito, até o teto por pergunta.", 'ryx ai ask "sua pergunta" --adapter claude --share'],
 };
 const FACT_PROFILE = { personal: "Pessoal", worker: "Trabalho (worker)", dedicated: "Dedicado" };
 
 const $ = (id) => document.getElementById(id);
-const VIEWS = ["servidor", "tarefas", "mesh", "ia", "sistema", "politicas", "compatibilidade", "registro"];
-const PAGES = [["servidor", "Servidor"], ["tarefas", "Tarefas"], ["mesh", "Mesh"], ["ia", "IA"], ["sistema", "Checagens"], ["politicas", "Políticas"], ["compatibilidade", "Compatibilidade"], ["registro", "Registro"]];
+const VIEWS = ["servidor", "servicos", "loja", "agentes", "bots", "tarefas", "mesh", "ia", "acoes", "processos", "backups", "sistema", "politicas", "compatibilidade", "registro"];
+const PAGES = [["servidor", "Servidor"], ["servicos", "Serviços"], ["loja", "Loja de apps"], ["agentes", "Agentes de IA"], ["bots", "Bots: Telegram e Grok"], ["tarefas", "Tarefas"], ["mesh", "Mesh"], ["ia", "Conversa com a IA"], ["acoes", "Ações"], ["processos", "Processos"], ["backups", "Backups"], ["sistema", "Checagens"], ["politicas", "Políticas"], ["compatibilidade", "Compatibilidade"], ["registro", "Registro"]];
 const PARTS = ["sistema", "politicas", "compatibilidade"]; // três páginas dentro da aba Sistema
 const FILTERS = [["", "Todas"], ["QUEUED", "Na fila"], ["RUNNING", "Rodando"], ["SUCCEEDED", "Concluídas"], ["FAILED", "Com falha"], ["CANCELLED", "Canceladas"]];
 const RECENT = 5;
-const ARMS = 8;
-const HISTORY = 240; // medidas guardadas só nesta aba: duas horas, de 30 em 30 s
+const TOP = 6;
+const PULSES = 720; // uma hora, no ritmo de uma aba aberta
 const FOUND = 40;
 const drawn = {};
-const samples = [];
+const pulses = [];
 let latest = null;
 let filter = "";
 let needle = "";
@@ -77,6 +86,20 @@ let loading = false;
 let lastSeen = null;
 let pending = null;
 let commands = null;
+let catalog = null;
+let jobs = [];
+let act = null; // a ação aberta no diálogo
+let talk = { busy: null, messages: [] };
+let chosen = ""; // quem responde na conversa
+let wanted = ""; // filtro da lista de ações
+let pulse = null;
+let shop = null; // a vitrine da loja
+let crew = null; // agentes, modelos prontos e programas de IA
+let bots = null;
+let picked = ""; // categoria aberta na loja
+let sought = ""; // busca da loja
+let packages = null; // achados fora da vitrine
+let installer = null; // convite do navegador para instalar o app
 let source = ""; // de quem é o registro na tela; vazio é o próprio ryx
 
 function el(tag, props, ...children) {
@@ -193,13 +216,6 @@ function serverTitle(server) {
   return running(server).length ? "Servidor no ar" : "Servidor parado";
 }
 
-/** O olho do bicho diz o mesmo que o título, com outra cor e outra abertura. */
-function serverMood(server) {
-  if (server.status !== "ok" || !server.supported || !server.installed) return "off";
-  if (server.services.some((item) => item.state === "FAILING")) return "bad";
-  return server.supervisor === false ? "warn" : running(server).length ? "ok" : "off";
-}
-
 function drawServer(server) {
   const up = known(server.uptime_s) ? `Aparelho ligado há ${span(server.uptime_s)}. ` : "";
   if (!server.supported) return [el("p", { class: "say", text: `${up}Os serviços funcionam no Termux, em qualquer celular Android. Aqui ficam as medidas, as tarefas e o mesh.` })];
@@ -214,191 +230,112 @@ function drawServer(server) {
   return [el("p", { class: "say", text: `${count}${up}${boot}` }), ...enter];
 }
 
-// ---- o bicho ------------------------------------------------------------------------------------
-
-// Ponta de cada braço (fração da cena), direção em que ele sai da cabeça e se passa por trás.
-const REACH = [
-  [0.13, 0.2, 172, 1], [0.1, 0.52, 150, 0], [0.2, 0.8, 128, 1], [0.39, 0.87, 104, 0],
-  [0.62, 0.88, 78, 1], [0.81, 0.78, 50, 0], [0.9, 0.5, 28, 1], [0.86, 0.18, 8, 0],
-];
-const PLACE = [7, 0, 6, 1, 5, 2, 4, 3]; // os primeiros da lista ficam nos braços mais altos
-const HALF = "M0-200C38-178 66-140 74-94C80-60 70-32 60-10C54 6 56 22 70 44L0 52Z";
-const FIN = "M44-168C92-186 134-146 128-92C112-108 92-106 72-84C74-116 64-144 44-168Z";
-const BROW = "M6-6C22-34 50-40 74-26L64-10C46-20 28-16 14 6Z";
-const EYE = "M16 8C28-8 46-14 62-6C56 12 36 20 16 8Z";
-const PLATES = ["M0-150L22-132L0-112", "M0-116L28-94L0-70", "M0-76L24-58L0-36"];
-
-/** Centro do braço: sai da cabeça numa curva e termina enrolado em volta da ponta. */
-function spine(x0, y0, tipX, tipY, aim, turn, wide, tight, rounds) {
-  const [dx, dy] = [tipX - x0, tipY - y0];
-  const long = Math.hypot(dx, dy) || 1;
-  const [ux, uy] = [dx / long, dy / long];
-  const start = turn > 0 ? Math.atan2(-ux, uy) : Math.atan2(ux, -uy);
-  const [ex, ey] = [tipX + wide * Math.cos(start), tipY + wide * Math.sin(start)];
-  const way = (aim * Math.PI) / 180;
-  const [ax, ay] = [x0 + Math.cos(way) * long * 0.52, y0 + Math.sin(way) * long * 0.52];
-  const [bx, by] = [ex - ux * long * 0.3, ey - uy * long * 0.3];
-  const points = [];
-  for (let step = 0; step < 44; step += 1) {
-    const t = step / 44;
-    const r = 1 - t;
-    points.push([r ** 3 * x0 + 3 * r * r * t * ax + 3 * r * t * t * bx + t ** 3 * ex, r ** 3 * y0 + 3 * r * r * t * ay + 3 * r * t * t * by + t ** 3 * ey]);
-  }
-  for (let step = 0; step <= 30; step += 1) {
-    const t = step / 30;
-    const angle = start + turn * t * rounds * Math.PI * 2;
-    const far = wide + (tight - wide) * t;
-    points.push([tipX + far * Math.cos(angle), tipY + far * Math.sin(angle)]);
-  }
-  return points;
-}
-
-/** Contorno, sombra, fio de luz e ventosas de um braço. */
-function limb(points, thick, turn, tone, back) {
-  const last = points.length - 1;
-  const [outer, middle, inner, cups] = [[], [], [], []];
-  let walked = 0;
-  points.forEach(([x, y], at) => {
-    const [px, py] = points[Math.max(0, at - 1)];
-    const [qx, qy] = points[Math.min(last, at + 1)];
-    const size = Math.hypot(qx - px, qy - py) || 1;
-    const [nx, ny] = [(-(qy - py) / size) * turn, ((qx - px) / size) * turn];
-    const half = thick * (1 - at / last) ** 0.72 + 1.2;
-    const put = (list, much) => list.push(`${(x + nx * much).toFixed(1)} ${(y + ny * much).toFixed(1)}`);
-    put(outer, -half);
-    put(middle, half * 0.15);
-    put(inner, half);
-    walked += Math.hypot(x - px, y - py);
-    if (at > 9 && at < last - 3 && walked > half * 1.35) {
-      walked = 0;
-      cups.push(svg("circle", { class: "cup", cx: (x + nx * half * 0.62).toFixed(1), cy: (y + ny * half * 0.62).toFixed(1), r: Math.max(0.9, half * 0.3).toFixed(1) }));
-    }
-  });
-  const ring = (one, two) => `M${one.join("L")}L${[...two].reverse().join("L")}Z`;
-  return svg("g", { class: `limb ${tone}${back ? " back" : ""}` }, undefined, [
-    svg("path", { class: "flesh", d: ring(outer, inner) }), svg("path", { class: "shade", d: ring(middle, inner) }),
-    svg("path", { class: "rim", d: `M${outer.slice(4).join("L")}` }), ...cups]);
-}
-
-function head(x, y, size, mood) {
-  const both = (make) => [make(""), make("scale(-1 1)")];
-  return svg("g", { class: `head ${mood}`, transform: `translate(${x} ${y}) scale(${size})` }, undefined, [
-    ...both((flip) => svg("path", { class: flip ? "fin dark" : "fin", d: FIN, transform: flip })),
-    svg("path", { class: "flesh", d: HALF }), svg("path", { class: "dark", d: HALF, transform: "scale(-1 1)" }),
-    svg("path", { class: "rim", d: "M10-194C40-174 64-138 71-94C77-60 68-32 58-10" }),
-    ...PLATES.flatMap((d) => both((flip) => svg("path", { class: "plate", d, transform: flip }))),
-    ...both((flip) => svg("path", { class: "eye", d: EYE, transform: flip })),
-    ...both((flip) => svg("path", { class: "pupil", d: "M38-8L43 1L38 12L34 1Z", transform: flip })),
-    ...both((flip) => svg("path", { class: "brow", d: BROW, transform: flip })),
-    ...both((flip) => svg("path", { class: "plate", d: "M12 30C24 24 38 24 52 32", transform: flip }))]);
-}
-
-function holding(kind, tone, x, y, size) {
-  if (kind === "device") {
-    return [svg("rect", { class: `held ${tone}`, x: x - size * 0.62, y: y - size, width: size * 1.24, height: size * 2, rx: size * 0.28 }),
-      tone === "bad" ? svg("path", { class: "cross", d: `M${x - 3} ${y - 3}l6 6m0-6l-6 6` }) : svg("path", { class: "cross", d: `M${x - 2.5} ${y + size * 0.62}h5` })];
-  }
-  return [svg("circle", { class: `held ${tone}`, cx: x, cy: y, r: size }),
-    tone === "bad" ? svg("path", { class: "cross", d: `M${x - 4} ${y - 4}l8 8m0-8l-8 8` }) : null];
-}
-
-/** `items`: até oito {name, note, tone, open}. Braço sem dono fica recolhido e apagado. */
-function creature(width, items, mood, kind, label) {
-  const narrow = width < 520;
-  const high = narrow ? Math.round(width * 1.08) : Math.min(620, Math.round(width * 0.86));
-  const size = Math.min(width / 640, high / 590) * (narrow ? 1.12 : 1.04);
-  const [cx, cy] = [width / 2, high * 0.44];
-  const [behind, front, signs] = [[], [], []];
-  let floor = high; // desce até caber o nome mais baixo
-  REACH.forEach(([fx, fy, aim, near], arm) => {
-    const item = items[PLACE.indexOf(arm)];
-    const left = arm < ARMS / 2;
-    const [x, y] = [fx * width, fy * high];
-    const orb = Math.max(9, 13 * size);
-    const wide = item ? orb * 2.5 : orb * 1.7;
-    const points = spine(cx + (arm - 3.5) * 16 * size, cy + 26 * size, x, y, aim, left ? 1 : -1, wide, item ? orb * 1.35 : 2, item ? 0.86 : 1.25);
-    (near ? front : behind).push(limb(points, (near ? 21 : 18) * size, left ? 1 : -1, item ? item.tone : "idle", !near));
-    if (!item) return;
-    const above = arm < 1 || arm > 6; // braço que sobe: o nome vai em cima, fora do caminho dele
-    const most = narrow ? 11 : 20;
-    const name = [...item.name];
-    const base = above ? y - wide - (item.note ? 24 : 10) : y + wide + 20;
-    floor = Math.max(floor, base + (item.note ? 24 : 8));
-    const anchor = Math.min(Math.max(x, 44), width - 44);
-    const sign = svg("g", { class: item.open ? "sign open" : "sign" }, undefined, [...holding(kind, item.tone, x, y, orb),
-      svg("text", { x: anchor, y: base }, name.length > most ? `${name.slice(0, most - 1).join("")}…` : item.name),
-      item.note ? svg("text", { class: "note", x: anchor, y: base + 16 }, item.note) : null]);
-    if (item.open) sign.addEventListener("click", item.open); // atalho de mouse; no teclado, a lista abaixo faz o mesmo
-    signs.push(sign);
-  });
-  const picture = svg("svg", { viewBox: `0 0 ${width} ${floor}`, height: floor, role: "img", "aria-label": label });
-  picture.append(...behind, ...front, head(cx, cy + 4 * size, size * 1.14, mood), ...signs);
-  return picture;
-}
-
-const SERVICE_NOTE = { RUNNING: null, STOPPED: "parado", FAILING: "caindo" };
 const byUrgency = (one, two) => (two.state === "FAILING") - (one.state === "FAILING") || (two.state === "RUNNING") - (one.state === "RUNNING");
-
-function drawCreature({ services, mood }, width) {
-  const items = [...services].sort(byUrgency);
-  const held = items.slice(0, ARMS).map((item) => ({
-    name: item.name, tone: (SERVICE[item.state] || UNKNOWN)[0], note: item.state in SERVICE_NOTE ? SERVICE_NOTE[item.state] : "sem medida",
-    open: () => { const row = $(`s-${item.name}-auto`); row?.scrollIntoView({ block: "center" }); row?.focus(); },
-  }));
-  const said = items.map((item) => `${item.name}, ${(SERVICE[item.state] || UNKNOWN)[2].toLowerCase()}`).join("; ");
-  const rest = items.length - held.length;
-  return [creature(width, held, mood, "service", said ? `Serviços: ${said}` : "Nenhum serviço para mostrar"),
-    rest > 0 ? el("p", { class: "meta", text: `E mais ${number(rest)} na lista de serviços.` }) : null];
-}
 
 // ---- medidas ------------------------------------------------------------------------------------
 
-function vitals(node, server) {
-  const part = (free, total) => (known(free) && total ? Math.round(100 - (100 * free) / total) : null);
-  return { memory: part(node.mem_available_mb, node.mem_total_mb), load: server.load_percent ?? null, disk: part(node.disk_free_mb, server.disk_total_mb),
-    battery: node.battery_percent ?? null, heat: node.temperature_c ?? null };
+const share = (free, total) => (known(free) && total ? Math.round(100 - (100 * free) / total) : null);
+const clock = (at, seconds) => new Date(at).toLocaleTimeString("pt-BR", { timeStyle: seconds ? "medium" : "short" });
+
+/** Curva de 0 a 100. Leitura que falhou vira buraco, não linha reta. */
+function chart(key, name, tone, limit) {
+  const [from, to] = [pulses[0].at, pulses[pulses.length - 1].at];
+  const place = (item) => (100 * (item.at - from)) / Math.max(1, to - from);
+  let [line, area, start, last] = ["", "", null, null];
+  const close = () => { if (start !== null) area += `L${last.toFixed(2)} 100L${start.toFixed(2)} 100Z`; start = null; };
+  for (const item of pulses) {
+    if (!known(item[key])) { close(); continue; }
+    const at = `${place(item).toFixed(2)} ${(100 - item[key]).toFixed(2)}`;
+    line += `${start === null ? "M" : "L"}${at}`;
+    area += `${start === null ? "M" : "L"}${at}`;
+    if (start === null) start = place(item);
+    last = place(item);
+  }
+  close();
+  const cursor = svg("path", { class: "cursor", d: "" });
+  const picture = svg("svg", { class: `chart ${tone}`, viewBox: "0 0 100 100", preserveAspectRatio: "none", role: "img", "aria-label": `${name} desde as ${clock(from)}` }, undefined, [
+    ...[25, 50, 75].map((y) => svg("path", { class: "grid", d: `M0 ${y}H100` })),
+    known(limit) ? svg("path", { class: "limit", d: `M0 ${100 - limit}H100` }) : null,
+    svg("path", { class: "area", d: area }), svg("path", { class: "line", d: line }), cursor]);
+  const said = el("span", { class: "meta", text: `até ${clock(to, true)}` });
+  picture.addEventListener("pointermove", (event) => {
+    const box = picture.getBoundingClientRect();
+    const where = from + ((event.clientX - box.left) / box.width) * (to - from);
+    const near = pulses.reduce((best, item) => (Math.abs(item.at - where) < Math.abs(best.at - where) ? item : best));
+    cursor.setAttribute("d", `M${place(near).toFixed(2)} 0V100`);
+    said.textContent = `${clock(near.at, true)}: ${known(near[key]) ? `${number(near[key], 1)}%` : "sem medida"}`;
+  });
+  picture.addEventListener("pointerleave", () => { cursor.setAttribute("d", ""); said.textContent = `até ${clock(to, true)}`; });
+  return [picture, el("div", { class: "axis" }, el("span", { class: "meta", text: `desde ${clock(from, true)}` }), said)];
 }
 
-/** Só o que esta aba mediu desde que abriu. Falha de leitura vira buraco no traço, não linha reta. */
-function trace(key, low, high) {
-  const seen = samples.filter((item) => known(item[key]));
-  if (seen.length < 2) return null;
-  const [from, to] = [samples[0].at, samples[samples.length - 1].at];
-  let [path, pen] = ["", "M"];
-  for (const item of samples) {
-    if (!known(item[key])) { pen = "M"; continue; }
-    const x = (100 * (item.at - from)) / Math.max(1, to - from);
-    const y = 30 - 28 * Math.min(1, Math.max(0, (item[key] - low) / (high - low)));
-    path += `${pen}${x.toFixed(2)} ${y.toFixed(2)}`;
-    pen = "L";
-  }
-  return svg("svg", { class: "trace", viewBox: "0 0 100 32", preserveAspectRatio: "none", "aria-hidden": "true" }, undefined, [svg("path", { d: path })]);
+function drawLive(now) {
+  const seen = (key) => pulses.map((item) => item[key]).filter(known);
+  const one = (key, name, tone, note, limit) => {
+    const values = seen(key);
+    const value = now[key];
+    return el("figure", {}, el("figcaption", {}, el("span", { class: "label", text: name }),
+      known(value) ? el("span", { class: `big ${known(limit) && value > limit ? "warn" : ""}`, text: `${number(value)}%` }) : el("span", { class: "unknown", text: values.length || pulses.length > 1 ? "desconhecido" : "medindo…" }),
+      el("span", { class: "meta", text: [note, values.length > 1 ? `de ${number(Math.min(...values))}% a ${number(Math.max(...values))}%` : null].filter(Boolean).join(" · ") })),
+    ...chart(key, name, tone, limit));
+  };
+  return [one("memory", "Memória", "main", known(now.free) ? `${size(now.free)} livres de ${size(now.total)}` : null, 85),
+    one("cpu", "Processador", "cold", now.only ? "só o Termux; o Android esconde o resto" : null, null)];
 }
 
 /** Medida com régua: o risco marca onde ela vira aviso. Sem medida não há régua, só a palavra. */
-function meter(name, percent, value, note, limit, below, line) {
-  if (!known(percent)) return el("li", {}, el("span", { class: "label", text: name }), el("span", { class: "value unknown", text: "desconhecido" }), note ? el("span", { class: "meta", text: note }) : null);
+function meter(name, percent, value, note, limit, below) {
+  if (!known(percent)) return el("li", {}, el("span", { class: "label", text: name }), el("span", { class: "unknown", text: "desconhecido" }), note ? el("span", { class: "meta", text: note }) : null);
   const alert = below ? percent < limit : percent > limit;
   const fill = el("i", { class: alert ? "warn" : null });
   fill.style.width = `${Math.min(100, Math.max(0, percent))}%`;
   const mark = el("b", {});
   mark.style.left = `${limit}%`;
   return el("li", { class: alert ? "alert" : null }, el("span", { class: "label", text: name }), el("span", { class: "value", text: value }),
-    line, el("div", { class: "scale", "aria-hidden": "true" }, fill, mark), el("span", { class: "meta", text: note || "" }));
+    el("div", { class: "scale", "aria-hidden": "true" }, fill, mark), el("span", { class: "meta", text: note || "" }));
 }
 
 function drawUse(node, server) {
-  const now = vitals(node, server);
+  const disk = share(node.disk_free_mb, server.disk_total_mb);
   const plugged = known(node.charging) ? (node.charging ? "na tomada" : "fora da tomada") : "tomada desconhecida";
   const phone = node.mobile !== false;
-  const since = samples.length > 1 ? new Date(samples[0].at).toLocaleTimeString("pt-BR", { timeStyle: "short" }) : null;
-  return [el("ul", { class: phone ? "meters" : "meters few" },
-    meter("Memória", now.memory, `${now.memory}%`, known(now.memory) ? `${size(node.mem_available_mb)} livres` : null, 85, false, trace("memory", 0, 100)),
-    meter("Processador", now.load, `${now.load}%`, known(now.load) ? plural(server.cores || 0, "núcleo", "núcleos") : server.load_note, 90, false, trace("load", 0, 100)),
-    meter("Disco", now.disk, `${now.disk}%`, known(now.disk) ? `${size(node.disk_free_mb)} livres` : null, 90, false, trace("disk", 0, 100)),
-    phone ? meter("Bateria", now.battery, `${now.battery}%`, plugged, 20, true, trace("battery", 0, 100)) : null,
-    phone ? meter("Temperatura", now.heat, known(now.heat) ? `${number(now.heat, 1)} °C` : null, "da bateria", 42, false, trace("heat", 15, 50)) : null),
-  since ? el("p", { class: "meta", text: `O traço mostra o que esta aba mediu desde as ${since}.` }) : null];
+  const heat = node.temperature_c;
+  return [el("ul", { class: "meters" },
+    phone ? meter("Bateria", node.battery_percent, `${node.battery_percent}%`, plugged, 20, true) : null,
+    phone ? meter("Temperatura", heat, known(heat) ? `${number(heat, 1)} °C` : null, "da bateria", 42, false) : null,
+    meter("Disco", disk, `${disk}%`, known(disk) ? `${size(node.disk_free_mb)} livres de ${size(server.disk_total_mb)}` : null, 90, false),
+    known(server.load_percent) ? meter("Carga total", server.load_percent, `${server.load_percent}%`, plural(server.cores || 0, "núcleo", "núcleos"), 90, false) : null),
+  known(server.uptime_s) ? el("p", { class: "meta", text: `Aparelho ligado há ${span(server.uptime_s)}.` }) : null];
+}
+
+// ---- processos ----------------------------------------------------------------------------------
+
+function drawProcesses(now, full) {
+  if (!now.processes) return [empty("Este sistema não deixa listar os processos.")];
+  const rows = full ? now.processes : now.processes.slice(0, TOP);
+  const top = Math.max(1, ...now.processes.map((item) => item.memory_mb));
+  const bar = (part, tone) => { const fill = el("i", { class: tone }); fill.style.width = `${Math.min(100, part)}%`; return el("span", { class: "bar", "aria-hidden": "true" }, fill); };
+  return [el("table", { class: full ? "procs" : "procs short" },
+    el("thead", {}, el("tr", {}, ["Programa", "CPU", "Memória", ...(full ? ["Ligado há", "PID"] : [])].map((text) => el("th", { scope: "col", text })))),
+    el("tbody", {}, rows.map((item) => el("tr", {}, el("th", { scope: "row", text: item.name }),
+      el("td", {}, el("span", { text: known(item.cpu_percent) ? `${number(item.cpu_percent, 1)}%` : "medindo" }), bar(item.cpu_percent || 0, "cold")),
+      el("td", {}, el("span", { text: size(item.memory_mb) }), bar((100 * item.memory_mb) / top, null)),
+      full ? [el("td", { text: known(item.seconds) ? span(item.seconds) : "desconhecido" }), el("td", { text: String(item.pid) })] : null)))),
+  full ? el("p", { class: "meta", text: `${plural(now.process_count, "processo", "processos")}${now.only_termux ? " do Termux. O Android esconde os dos outros apps" : ""}. O nome aparece sem os argumentos, que podem ter senha.` }) : null];
+}
+
+// ---- serviços -----------------------------------------------------------------------------------
+
+function drawAfloat(server) {
+  if (!server.supported) return [empty("Este sistema não tem o supervisor do Termux.")];
+  if (!server.installed) return [empty("Aparecem aqui depois de instalar o supervisor.")];
+  if (!server.services.length) return [empty("Nenhum serviço cadastrado.")];
+  return [el("ul", { class: "lamps" }, [...server.services].sort(byUrgency).map((item) => {
+    const [tone, mark, label] = SERVICE[item.state] || UNKNOWN;
+    return el("li", {}, el("button", { type: "button", class: tone, "aria-label": `${item.name}: ${label}. Abrir registro`, on: () => openLog(item.name) },
+      el("span", { class: "mark", "aria-hidden": "true", text: mark }), el("span", { class: "what", text: item.name }),
+      el("span", { class: "meta", text: known(item.seconds) && item.state === "RUNNING" ? span(item.seconds) : label.toLowerCase() })));
+  }))];
 }
 
 function drawServices(server) {
@@ -417,7 +354,7 @@ function drawServices(server) {
         item.state === "STOPPED" ? order("start", "main") : [order("restart"), order("stop")]));
   });
   return [rows.length ? el("ul", { class: "services" }, rows) : null,
-    empty("Para hospedar um programa seu, cadastre pelo terminal:", "ryx server create --help"),
+    empty("Para hospedar um programa seu, cadastre pelo terminal. Isto não tem botão de propósito: quem tomasse a página poderia rodar qualquer coisa.", "ryx server create --help"),
     server.tip ? el("p", { class: "meta", text: `Para o Android não encerrar o servidor: ${server.tip}.` }) : null];
 }
 
@@ -437,13 +374,13 @@ function taskRow(task, names, full) {
       full ? el("details", { "data-key": task.id },
         el("summary", { id: `h-${task.id}`, text: "Detalhes" }),
         el("ol", { class: "history" }, steps),
-        el("p", { class: "meta" }, task.has_result ? "Ver o resultado: " : "No terminal: ", command(`ryx tasks show ${task.id}`))) : null),
+        el("button", { type: "button", class: "plain", text: task.has_result ? "Ver resultado" : "Ver tudo", on: () => openAction("tasks.show", { task: task.id }) })) : null),
     full && task.can_cancel
       ? el("button", { type: "button", id: `c-${task.id}`, "aria-label": `Cancelar a tarefa ${task.id}`, text: "Cancelar", on: () => simulate(task) })
       : null));
 }
 
-const noTasks = () => empty("Nenhuma tarefa ainda. Para ver como criar uma:", "ryx tasks submit --help");
+const noTasks = () => el("div", { class: "empty" }, el("p", { class: "quiet", text: "Nenhuma tarefa ainda." }), doing("tasks.submit", "Criar a primeira"));
 
 const drawRecent = (tasks, names) => (tasks.total
   ? [el("ul", { class: "rows" }, tasks.items.slice(0, RECENT).map((task) => taskRow(task, names.names, false)))]
@@ -468,7 +405,7 @@ function drawOutbox(outbox, names) {
       item.error ? el("p", { class: "why", text: item.error }) : null,
       el("p", { class: "meta" }, "criado ", when(item.created_at), ` · envio ${item.attempts} de ${item.max_attempts}`,
         item.state === "PENDING" ? [" · vence ", when(item.expires_at)] : null)))));
-  return [outbox.counts.PENDING ? empty("O reenvio não é automático. Para tentar de novo:", "ryx node sync --apply") : null,
+  return [outbox.counts.PENDING ? el("div", { class: "empty" }, el("p", { class: "quiet", text: "O reenvio não é automático." }), doing("node.sync", "Tentar de novo")) : null,
     outbox.total > outbox.items.length ? el("p", { class: "quiet small", text: `Mostrando os ${outbox.items.length} mais novos de ${number(outbox.total)}.` }) : null,
     el("ul", { class: "rows" }, rows)];
 }
@@ -482,35 +419,22 @@ function drawWaiting(items) {
     return el("li", {}, status(["warn", "!", "Liberação sem valor"]),
       el("p", { class: "why", text: `${item.name} não pode mais rodar ${item.kind} aqui: a liberação gravada não corresponde mais a este par.` }),
       queued ? el("p", { class: "meta", text: queued }) : null,
-      item.can_renew ? el("p", { class: "meta" }, "Para liberar de novo: ", command(`ryx node grant ${item.peer} ${item.kind} --apply --yes`))
+      item.can_renew ? doing("node.grant", "Liberar de novo", { peer: item.peer, kind: item.kind })
         : el("p", { class: "meta", text: "Este tipo de tarefa não pode ser liberado nesta versão do ryx." }));
   });
   return el("div", {}, el("h2", { text: "Esperando sua decisão" }), el("ul", { class: "rows waiting" }, rows));
 }
 
-const PEER_LOOK = { ONLINE: ["ok", "respondeu"], OFFLINE: ["bad", "não respondeu"] };
-const peerLook = (peer) => (peer.state !== "AUTHORIZED" ? ["off", "revogado"] : PEER_LOOK[peer.presence] || ["unknown", "sem medida"]);
-
-function drawMap(mesh, width) {
-  const peers = [...mesh.peers].sort((a, b) => (a.state !== "AUTHORIZED") - (b.state !== "AUTHORIZED"));
-  const held = peers.slice(0, ARMS).map((peer) => ({ name: peer.name, tone: peerLook(peer)[0], note: peerLook(peer)[1] }));
-  const said = peers.map((peer) => `${peer.name}, ${peerLook(peer)[1]}`).join("; ");
-  const rest = peers.length - held.length;
-  const mood = !mesh.awake ? "off" : held.some((item) => item.tone === "bad") ? "warn" : "ok";
-  return [creature(width, held, mood, "device", said ? `Este nó e ${plural(peers.length, "par", "pares")}: ${said}` : "Este nó, sem pares"),
-    rest > 0 ? el("p", { class: "meta", text: `E mais ${number(rest)} na lista de aparelhos.` }) : null];
-}
-
 /** Abertura do mesh: quantos aparelhos há e o que este traz para o grupo. */
 function drawFleet(mesh, node) {
-  if (!mesh.node_id) return [el("p", { class: "say", text: "Junte outros celulares a este servidor. Primeiro ele precisa de uma identidade:" }), copyable("ryx node init --apply")];
+  if (!mesh.node_id) return [el("p", { class: "say", text: "Junte outros celulares a este servidor. Primeiro ele precisa de uma identidade." }), doing("node.init", "Criar identidade")];
   const active = mesh.peers.filter((peer) => peer.state === "AUTHORIZED");
   const heard = active.filter((peer) => peer.presence === "ONLINE").length;
-  const line = !active.length ? "Só este aparelho, por enquanto. Um braço acende para cada celular que você parear."
+  const line = !active.length ? "Só este aparelho, por enquanto. Pareie os outros celulares para dividir as tarefas entre eles."
     : `${plural(active.length, "aparelho pareado", "aparelhos pareados")} com este. ${heard ? `${plural(heard, "respondeu", "responderam")} na última conferência.` : "Nenhum respondeu na última conferência."}`;
   const own = [known(node.mem_total_mb) ? `${size(node.mem_total_mb)} de memória` : null, known(node.disk_free_mb) ? `${size(node.disk_free_mb)} livres no disco` : null].filter(Boolean);
   return [el("p", { class: "say", text: line }), own.length ? el("p", { class: "quiet", text: `Este traz ${own.join(" e ")}. O mesh reparte tarefas entre aparelhos; memória não soma.` }) : null,
-    active.length ? copyable("ryx node check") : copyable("ryx node pair --help")];
+    el("p", { class: "quiet", text: "Parear é no terminal, porque você precisa comparar a impressão digital na tela dos dois:" }), copyable("ryx node pair --help")];
 }
 
 function drawMesh(mesh) {
@@ -527,23 +451,467 @@ function drawMesh(mesh) {
         revoked ? null : line("Pode rodar", peer.grants.length ? peer.grants.join(", ") : "nada"),
         revoked ? null : line("Endereço", peer.address || "sem endereço"),
         revoked ? null : line("Respondeu", known(peer.seen_seconds_ago) ? `há ${span(peer.seen_seconds_ago)}` : "nunca"),
-        line("Id", el("code", { text: peer.id }))));
+        line("Id", el("code", { text: peer.id }))),
+      revoked ? null : el("div", { class: "orders" }, doing("node.diag", "Testar conexão", { peer: peer.id }), doing("node.grant", "Liberar tarefa", { peer: peer.id }), doing("node.revoke", "Revogar", { peer: peer.id })));
   });
-  const stale = mesh.peers.some((peer) => peer.state === "AUTHORIZED" && peer.address && !peer.presence);
-  return [drawWaiting(mesh.waiting), own, stale ? empty("O painel não chama os pares. Para medir a presença:", "ryx node check") : null, el("ul", { class: "peers" }, cards),
-    empty("Se um aparelho não responde, este comando diz em que ponto a conexão para:", "ryx node diag ID")];
+  return [drawWaiting(mesh.waiting), own, el("ul", { class: "peers" }, cards)];
 }
 
 const lines = (items) => el("ul", { class: "rows lines" }, items);
 
-const drawAi = (ai) => [el("p", { class: "quiet", text: "Nenhuma falha troca de um para outro sozinha. O painel não faz pergunta a nenhum deles." }),
-  el("ul", { class: "brains" }, ai.adapters.map((item) => {
-    const [title, about, example] = BRAIN[item.name] || [item.name, "", null];
-    return el("li", { class: item.chosen ? "chosen" : null }, el("div", {}, el("h2", { text: title }),
-      el("p", { class: "meta" }, el("code", { text: item.name }), item.chosen ? " · em uso por padrão" : "")),
-    el("div", {}, status(ADAPTER[item.state] || UNKNOWN), el("p", { text: about }), el("p", { class: "meta", text: item.detail })),
-    example ? copyable(item.state === "CONFIGURATION_REQUIRED" && item.name === "colab" ? "ryx ai colab-set --help" : example) : null);
-  })), empty("Para medir agora o estado de todos:", "ryx ai status")];
+// ---- conversa -----------------------------------------------------------------------------------
+
+const SETUP = { colab: "ryx ai colab-set --help", grok: "ryx ai grok-set --apply --yes" };
+
+const canTalk = (item) => known(item) && item.state !== "CONFIGURATION_REQUIRED" && item.state !== "DISABLED";
+
+function drawAi(ai, now) {
+  return [el("div", { class: "brains", role: "radiogroup", "aria-label": "Quem responde" }, ai.adapters.map((item) => {
+    const [title, about] = BRAIN[item.name] || [item.name, ""];
+    return el("button", { type: "button", role: "radio", id: `q-${item.name}`, "aria-checked": String(item.name === now.chosen), on: () => { chosen = item.name; paint(); } },
+      el("span", { class: "what", text: title }), item.state === null ? status(["info", "·", "Configurado"]) : status(ADAPTER[item.state] || UNKNOWN), el("span", { class: "meta", text: about }));
+  })),
+  el("p", { class: "meta", text: "Nenhuma falha troca de um para outro sozinha." }),
+  ...ai.adapters.filter((item) => item.name === now.chosen && !canTalk(item)).map((item) => el("div", { class: "empty" }, el("p", { class: "why", text: item.detail }),
+    SETUP[item.name] ? copyable(SETUP[item.name]) : null))];
+}
+
+/** Texto do modelo é dado: só separa bloco de código, nunca vira HTML. */
+function spoken(text) {
+  return text.split("```").map((part, at) => {
+    if (!part.trim()) return null;
+    if (at % 2 === 0) return el("p", { text: part.trim() });
+    const code = part.replace(/^[\w+-]*\n/, "").trimEnd();
+    const button = el("button", { type: "button", class: "plain", text: "Copiar", on: async () => {
+      try { await navigator.clipboard.writeText(code); button.textContent = "Copiado"; } catch { button.textContent = "Selecione e copie"; }
+    } });
+    return el("div", { class: "code" }, button, el("pre", {}, el("code", { text: code })));
+  });
+}
+
+function drawTalk(now) {
+  if (!now.messages.length) {
+    return [el("div", { class: "empty" }, el("p", { class: "say", text: "Pergunte alguma coisa." }),
+      el("p", { class: "quiet", text: "Escolha quem responde. A conversa fica só na memória e some quando o painel fecha." }))];
+  }
+  const rows = now.messages.map((item) => {
+    const mine = item.role === "user" || item.role === "unanswered";
+    const who = mine ? "Você" : (BRAIN[item.adapter] || [item.adapter])[0];
+    return el("li", { class: item.role }, el("p", { class: "meta", text: [who, item.note].filter(Boolean).join(" · ") }), ...(mine || item.role === "error" ? [el("p", { text: item.text })] : spoken(item.text)));
+  });
+  if (now.busy) rows.push(el("li", { class: "assistant" }, el("p", { class: "meta", text: (BRAIN[now.busy] || [now.busy])[0] }), el("p", { class: "quiet", text: "Escrevendo…" })));
+  return [el("ol", { class: "talking" }, rows)];
+}
+
+function paintTalk() {
+  const before = drawn.conversa;
+  draw("conversa", [talk], drawTalk);
+  if (before !== drawn.conversa) $("falas").scrollTop = $("falas").scrollHeight;
+  const item = (latest?.ai.adapters || []).find((one) => one.name === chosen);
+  $("enviar").disabled = Boolean(talk.busy) || !canTalk(item);
+  $("l-sair").hidden = !item?.external;
+  $("d-sair").textContent = ["claude", "grok"].includes(chosen) ? "O pedido pode sair do aparelho e gastar a minha conta" : "O pedido pode sair do aparelho";
+  $("l-pesado").hidden = chosen !== "llama";
+  $("limpar").hidden = !talk.messages.length;
+}
+
+async function watchTalk() {
+  try {
+    talk = await ask("/api/chat");
+  } catch (error) {
+    talk = { ...talk, busy: null };
+    notice(error.message, true);
+  }
+  paintTalk();
+  if (talk.busy) setTimeout(watchTalk, 1000);
+}
+
+async function send(event) {
+  event.preventDefault();
+  const text = $("texto").value.trim();
+  if (!text || $("enviar").disabled) return;
+  $("enviar").disabled = true;
+  try {
+    talk = await ask("/api/chat/send", { adapter: chosen, text, share: $("sair").checked && !$("l-sair").hidden ? "yes" : "no", heavy: $("pesado").checked && !$("l-pesado").hidden ? "yes" : "no" });
+    $("texto").value = "";
+  } catch (error) {
+    notice(error.message, true);
+  }
+  paintTalk();
+  if (talk.busy) setTimeout(watchTalk, 700);
+}
+
+// ---- backups ------------------------------------------------------------------------------------
+
+function drawBackups(backups) {
+  if (!backups.items.length) return [el("div", { class: "empty" }, el("p", { class: "quiet", text: "Nenhum backup ainda." }), doing("backup.create", "Fazer o primeiro"))];
+  return [el("ul", { class: "rows" }, backups.items.map((item, at) => el("li", {}, el("div", { class: "row two" },
+    el("div", { class: "body" }, el("p", { class: "what", text: item.name }), el("p", { class: "meta" }, when(item.at), ` · ${number(Math.max(1, item.bytes / 1024))} KB${at >= backups.keep ? " · sai na próxima limpeza" : ""}`)),
+    doing("backup.verify", "Conferir", { archive: item.name }))))),
+  el("p", { class: "meta", text: `A limpeza deixa os ${number(backups.keep)} mais novos. Restaurar é no terminal, porque pode escrever por cima de arquivos:` }), copyable("ryx backup restore --help")];
+}
+
+// ---- loja ---------------------------------------------------------------------------------------
+
+const TONES = ["ok", "info", "warn", "text", "bad"];
+const tile = (name, at) => el("span", { class: `tile ${TONES[at % TONES.length]}`, "aria-hidden": "true", text: name.replace(/[^\p{L}\p{N}]/gu, "").slice(0, 2) });
+
+function appCard(item, at, ready) {
+  const up = item.service === "RUNNING";
+  const said = item.installed === null ? `${number(item.mb)} MB` : item.installed ? (up ? "no ar" : "instalado") : `${number(item.mb)} MB`;
+  const buttons = !ready ? [] : !item.installed ? [doing("store.install", "Instalar", { app: item.id })]
+    : [up ? el("a", { class: "press main", href: item.url, target: "_blank", rel: "noreferrer", text: "Abrir" }) : null,
+      item.url && !up ? doing("store.serve", "Pôr no ar", { app: item.id }, "main") : null,
+      item.service ? el("button", { type: "button", class: "plain", text: "Registro", on: () => openLog(item.id) }) : null,
+      item.service ? null : doing("store.remove", "Desinstalar", { app: item.id }, "plain")];
+  return el("li", {}, tile(item.name, at),
+    el("div", { class: "body" }, el("p", { class: "what", text: item.name }), el("p", { class: "meta", text: item.about })),
+    el("p", { class: `size ${up ? "ok" : ""}`, text: said }),
+    item.note && item.installed ? el("p", { class: "note meta", text: item.note }) : null,
+    item.start && item.installed ? el("p", { class: "note" }, el("span", { class: "meta", text: "No terminal: " }), command(item.start)) : null,
+    buttons.length ? el("div", { class: "orders" }, buttons) : null);
+}
+
+function drawShop(list, now) {
+  const groups = [...new Set(list.items.map((item) => item.group))];
+  const words = plain(now.sought).split(/\s+/).filter(Boolean);
+  const mine = list.items.filter((item) => item.installed);
+  const pick = (name, count) => el("button", { type: "button", id: `g-${name || "tudo"}`, "aria-pressed": String(name === now.picked), on: () => { picked = name; paintHub(); } }, `${name || "Tudo"} `, el("b", { text: number(count) }));
+  const fits = (item) => words.every((word) => plain(`${item.name} ${item.id} ${item.about} ${item.group}`).includes(word)) && (!now.picked || (now.picked === "Instalados" ? item.installed : item.group === now.picked));
+  const found = list.items.filter(fits);
+  return [list.ready ? null : el("p", { class: "banner", text: "Aqui é só a vitrine: instalar funciona no Termux do celular." }),
+    el("div", { class: "filters", role: "group", "aria-label": "Categorias" }, pick("", list.items.length), mine.length ? pick("Instalados", mine.length) : null, groups.map((name) => pick(name, list.items.filter((item) => item.group === name).length))),
+    ...groups.map((name, at) => {
+      const items = found.filter((item) => item.group === name);
+      return items.length ? el("section", {}, el("h2", { text: name }), el("ul", { class: "apps" }, items.map((item) => appCard(item, at, list.ready)))) : null;
+    }),
+    found.length ? null : el("p", { class: "quiet", text: "Nada na vitrine com esse nome." })];
+}
+
+function drawPackages(now) {
+  if (now.error) return [el("p", { class: "quiet", text: now.error })];
+  if (!now.items) return [];
+  if (!now.items.length) return [el("p", { class: "quiet", text: "E nenhum pacote do Termux com esse nome." })];
+  return [el("section", {}, el("h2", { text: "Todos os pacotes do Termux" }), el("ul", { class: "rows lines" }, now.items.map((item) => el("li", {},
+    el("span", { class: "what", text: item.id }), el("p", { class: "meta", text: item.about }),
+    item.installed ? status(["ok", "✓", "Instalado"]) : doing("store.install", "Instalar", { app: item.id })))))];
+}
+
+let typing = 0;
+function searchShop() {
+  sought = $("achar-app").value.trim();
+  packages = null;
+  paintHub();
+  clearTimeout(typing);
+  if (sought.length < 2 || !shop?.ready) return;
+  typing = setTimeout(async () => {
+    const asked = sought;
+    let found;
+    try { found = await ask(`/api/store/search?text=${encodeURIComponent(asked)}`); } catch (error) { found = { error: error.message }; }
+    if (asked === sought) { packages = found; paintHub(); }
+  }, 450);
+}
+
+// ---- agentes ------------------------------------------------------------------------------------
+
+const brainName = (name) => (BRAIN[name] || [name])[0];
+const every = (minutes) => (minutes % 1440 === 0 ? (minutes === 1440 ? "todo dia" : `a cada ${plural(minutes / 1440, "dia", "dias")}`) : minutes % 60 === 0 ? (minutes === 60 ? "de hora em hora" : `a cada ${number(minutes / 60)} horas`) : `a cada ${number(minutes)} min`);
+
+const answer = (item) => el("div", { class: `answer ${item.ok ? "" : "error"}` }, el("p", { class: "meta" }, when(item.at), item.ok ? "" : " · falhou"), ...spoken(item.text || ""));
+
+function drawCrew(list) {
+  const up = list.service === "RUNNING";
+  if (!list.items.length) return [el("p", { class: "say", text: "Nenhum agente ainda. Escolha um pronto aqui embaixo: em um minuto ele está trabalhando." })];
+  return [up ? el("p", {}, status(["ok", "✓", "No ar neste celular"])) : el("div", { class: "banner" }, el("p", { text: "Os agentes estão criados, mas ninguém está de pé para rodar na hora marcada." }), doing("agents.serve", "Pôr no ar", {}, "main")),
+    el("ul", { class: "crew" }, list.items.map((item) => {
+      const [last, ...older] = item.history;
+      return el("li", {},
+        el("div", { class: "title" }, el("h3", { text: item.name }), status(item.enabled ? ["ok", "✓", "Ligado"] : ["off", "–", "Pausado"])),
+        el("p", { class: "meta" }, `${brainName(item.brain)} · ${every(item.every)} · ${number(item.today)} de ${number(item.daily)} hoje`, item.next_run && up ? [" · próxima ", when(item.next_run)] : null, item.telegram ? " · avisa no Telegram" : null),
+        last ? answer(last) : el("p", { class: "quiet", text: "Ainda não rodou." }),
+        el("div", { class: "orders" }, doing("agents.once", "Rodar agora", { name: item.name }), item.enabled ? doing("agents.pause", "Pausar", { name: item.name }, "plain") : doing("agents.resume", "Voltar a rodar", { name: item.name }, "plain"), doing("agents.remove", "Apagar", { name: item.name }, "plain")),
+        el("details", { "data-key": item.name }, el("summary", { id: `a-${item.name}`, text: older.length ? `Pedido e ${plural(older.length, "resposta antiga", "respostas antigas")}` : "Ver o pedido" }), el("p", { class: "why", text: item.task }), older.map(answer)));
+    }))];
+}
+
+const drawTemplates = (list) => [el("ul", { class: "acts" }, list.templates.map((item, at) => el("li", {}, el("button", { type: "button", on: () => openAction("agents.create", { template: item.id, name: item.id }) },
+  tile(item.name, at), el("span", { class: "what", text: item.name }), el("span", { class: "meta", text: item.about })))))];
+
+function drawTools(list) {
+  const rows = [...list.tools].sort((one, two) => two.found - one.found).map((item) => {
+    const [, app] = /^ryx store install (\S+)/.exec(item.install) || [];
+    return el("li", {}, el("span", { class: "what", text: item.name }),
+      el("div", { class: "meta" }, el("p", { text: `${item.about} Conta: ${item.account}.` }), el("p", {}, item.found ? "Abra no terminal com " : app ? "" : "Instalar: ", item.found ? command(item.command) : app ? null : command(item.install))),
+      item.found ? status(["ok", "✓", "Instalado"]) : app ? doing("store.install", "Instalar", { app }) : status(["off", "–", "Não instalado"]));
+  });
+  return [lines(rows), el("p", { class: "meta", text: "Instalado quer dizer que o programa existe aqui. Entrar na conta é com você, dentro de cada um." })];
+}
+
+// ---- bots ---------------------------------------------------------------------------------------
+
+function step(done, title, text, ...rest) {
+  return el("li", { class: done ? "done" : null }, el("span", { class: "mark", role: "img", "aria-label": done ? "feito" : "falta", text: done ? "✓" : "○" }), el("div", {}, el("p", { class: "what", text: title }), el("p", { class: "meta", text }), ...rest));
+}
+
+function drawTelegram(now) {
+  const up = now.service === "RUNNING";
+  return [el("ol", { class: "steps" },
+    step(now.configured, "Ligar ao seu Telegram", now.configured ? "Token guardado neste celular." : "Crie o bot com o @BotFather e rode no Termux. O token é digitado lá, nunca aqui.", now.configured ? null : copyable("ryx bot setup --apply --yes")),
+    step(up, "Pôr no ar", up ? "De pé neste celular. Volta sozinho se cair." : "Vira serviço e responde mesmo com o computador desligado.", up || !now.configured ? null : doing("bot.serve", "Pôr no ar", {}, "main")),
+    step(Boolean(now.brain), "Dar uma IA a ele", now.brain ? `${brainName(now.brain)} responde as mensagens sem barra, até ${number(now.daily)} por dia.` : "Sem IA, o bot só entende os comandos, como /estado e /servicos.",
+      el("div", { class: "orders" }, doing("bot.brain", now.brain ? "Trocar a IA" : "Escolher a IA"), now.brain ? doing("bot.off", "Tirar a IA", {}, "plain") : null)))];
+}
+
+function drawGrok(now) {
+  if (!now.grok) return [el("p", { class: "say", text: "Desligado, até você pôr a sua chave da xAI." }),
+    el("p", { class: "quiet", text: "Crie a chave em console.x.ai e rode no Termux. A xAI cobra por uso; o ryx para em 50 perguntas por dia, e você pode mudar." }), copyable("ryx ai grok-set --apply --yes")];
+  const { model, today, daily } = now.grok;
+  return [el("ul", { class: "meters" }, meter("Perguntas hoje", Math.round((100 * today) / daily), number(today), `de ${number(daily)}, que é o teto`, 90, false)),
+    el("p", { class: "meta" }, "Modelo ", el("code", { text: model })),
+    el("div", { class: "orders" }, el("button", { type: "button", class: "main", text: "Conversar com o Grok", on: () => { chosen = "grok"; location.hash = "ia"; paint(); } })),
+    el("p", { class: "meta" }, "Para tirar a chave: ", command("ryx ai grok-remove --apply --yes"))];
+}
+
+const drawBrains = (ai) => [lines(ai.adapters.filter((item) => item.name !== "rules").map((item) => el("li", {}, el("span", { class: "what", text: brainName(item.name) }),
+  el("p", { class: "meta", text: (BRAIN[item.name] || ["", ""])[1] }), item.state === null ? status(["info", "·", "Configurado"]) : status(ADAPTER[item.state] || UNKNOWN))))];
+
+// ---- abertura e app -----------------------------------------------------------------------------
+
+function drawDoors(hub, now) {
+  const door = (id, title, text) => {
+    const icon = document.querySelector(`.tabs a[href="#${id}"] svg`).cloneNode(true);
+    return el("a", { href: `#${id}` }, icon, el("span", { class: "what", text: title }), el("span", { class: "meta", text }));
+  };
+  return [door("loja", "Loja", `${number(hub.apps)} apps na vitrine`),
+    door("agentes", "Agentes", hub.agents ? `${number(hub.agents_on)} de ${number(hub.agents)} ligados` : "Crie o primeiro"),
+    door("bots", "Bots", hub.bot ? "Telegram configurado" : "Ligue ao Telegram"),
+    door("ia", "Conversa", now.busy ? "Continue de onde parou" : "Pergunte a uma IA")];
+}
+
+const drawApp = () => [el("p", { class: "quiet", text: "Deixe o painel sempre no ar, entre uma vez pelo Termux e ponha o ícone na tela inicial. Depois é só tocar nele." }),
+  el("ol", { class: "steps" },
+    step(false, "Deixar no ar", "O painel vira serviço deste celular.", doing("app.install", "Deixar no ar", {}, "main")),
+    step(false, "Entrar pela primeira vez", "Rode no Termux: ele abre o navegador já dentro.", copyable("ryx app open --browser")),
+    step(false, "Pôr na tela inicial", "No Chrome, toque em Instalar o app, ou no menu e em Adicionar à tela inicial."))];
+
+function paintHub() {
+  if (shop) draw("loja", [shop, { picked, sought }], drawShop);
+  draw("achados-loja", [packages || {}], drawPackages);
+  if (crew) { draw("agentes", [crew], drawCrew); draw("modelos", [crew], drawTemplates); draw("programas", [crew], drawTools); }
+  if (bots) { draw("telegram", [bots], drawTelegram); draw("grok", [bots], drawGrok); }
+}
+
+/** Só busca o que a seção aberta mostra. */
+async function loadHub() {
+  const [path, keep] = { "#loja": ["/api/store", (found) => { shop = found; }], "#agentes": ["/api/agents", (found) => { crew = found; }], "#bots": ["/api/bots", (found) => { bots = found; }] }[location.hash] || [];
+  if (!path) return;
+  try { keep({ status: "ok", ...(await ask(path)) }); } catch (error) { keep({ status: "error", detail: error.message }); }
+  paintHub();
+}
+
+// ---- ações --------------------------------------------------------------------------------------
+
+const HIDDEN = { "tasks.show": { id: "tasks.show", title: "Tarefa", about: "Histórico e resultado.", writes: false, fields: [{ name: "task" }] } };
+
+const doing = (id, text, preset, look) => el("button", { type: "button", class: look, text, on: () => openAction(id, preset) });
+
+function drawActions(list, now) {
+  const words = plain(now.wanted).split(/\s+/).filter(Boolean);
+  const found = list.items.filter((item) => words.every((word) => plain(`${item.title} ${item.about} ${item.group}`).includes(word)));
+  if (!found.length) return [empty("Nenhuma ação com esse nome.")];
+  return [...new Set(found.map((item) => item.group))].map((group) => el("div", { class: "group" }, el("h2", { text: group }),
+    el("ul", { class: "acts" }, found.filter((item) => item.group === group).map((item) => el("li", {},
+      el("button", { type: "button", class: item.danger ? "danger-text" : null, on: () => openAction(item.id) }, el("span", { class: "what", text: item.title }), el("span", { class: "meta", text: item.about })))))));
+}
+
+function drawJobs(list) {
+  if (!list.items.length) return [empty("Nenhuma ação rodou desde que o painel abriu.")];
+  return [el("ul", { class: "jobs" }, list.items.map((job) => el("li", {}, el("button", { type: "button", on: () => openJob(job) },
+    status(JOB[job.state] || UNKNOWN), el("span", { class: "what", text: job.title }), el("span", { class: "meta", text: job.mode === "simulate" ? "simulação" : span(job.seconds) })))))];
+}
+
+async function loadActions() {
+  try {
+    catalog = { status: "ok", ...(await ask("/api/actions")) };
+  } catch (error) {
+    catalog = { status: "error", detail: error.message };
+  }
+  paintActions();
+}
+
+async function loadJobs() {
+  try {
+    jobs = (await ask("/api/jobs")).items;
+  } catch {
+    return; // o aviso de painel fora do ar já aparece pela leitura principal
+  }
+  paintActions();
+}
+
+function paintActions() {
+  if (catalog) draw("acoes", [catalog, { wanted }], drawActions);
+  draw("execucoes", [{ items: jobs }], drawJobs);
+  draw("feitas", [{ items: jobs.slice(0, TOP) }], drawJobs);
+  const busy = jobs.filter((job) => job.state === "RUNNING");
+  $("rodando").hidden = !busy.length;
+  $("rodando").textContent = busy.length === 1 ? `Rodando: ${busy[0].title}` : `${busy.length} ações rodando`;
+  badge("n-acoes", busy.length, "", plural(busy.length, "rodando", "rodando"));
+}
+
+/** Sem campo para preencher, já roda (ou já simula). */
+async function openAction(id, preset = {}) {
+  if (!catalog || catalog.status !== "ok") await loadActions();
+  const item = HIDDEN[id] || (catalog.items || []).find((one) => one.id === id);
+  if (!item) { notice(catalog.detail || "Essa ação está com o módulo desligado neste aparelho.", true); return; }
+  act = { item, given: { ...preset }, job: null, error: "" };
+  showAction();
+  if (item.fields.every((one) => act.given[one.name])) launch();
+}
+
+function openJob(job) {
+  const item = HIDDEN[job.action] || (catalog?.items || []).find((one) => one.id === job.action) || { id: job.action, title: job.title, about: "", writes: job.mode !== "read", fields: [] };
+  act = { item, given: null, job, error: "" };
+  showAction();
+  watchJob(act);
+}
+
+function showAction() {
+  $("t-acao").textContent = act.item.title;
+  $("sobre-acao").textContent = act.item.about;
+  paintAction();
+  if (!$("acao").open) $("acao").showModal();
+}
+
+function fieldRow(field) {
+  const id = `campo-${field.name}`;
+  const box = field.options
+    ? el("select", { id, name: field.name, required: true }, field.options.map((one) => el("option", { value: one.value, text: one.text, selected: act.given[field.name] === one.value })))
+    : field.long ? el("textarea", { id, name: field.name, rows: 5, required: true, maxlength: 1000, text: act.given[field.name] || "" })
+    : el("input", { id, name: field.name, type: "text", required: true, maxlength: 200, value: act.given[field.name] || field.start || "", autocomplete: "off", autocapitalize: "none", spellcheck: "false" });
+  const none = field.options && !field.options.length;
+  return el("div", { class: "field" }, el("label", { for: id, text: field.label }), none ? el("p", { class: "why", text: "Nada para escolher ainda." }) : box);
+}
+
+function paintAction() {
+  const { item, job, error } = act;
+  const running = job?.state === "RUNNING";
+  const planned = job && job.mode === "simulate" && job.state === "DONE" && act.given;
+  $("parar").hidden = !running;
+  const again = job && job.mode === "simulate" && job.state === "FAILED" && act.given && item.fields.length;
+  $("fazer").hidden = Boolean(job) && !planned && !again;
+  $("fazer").disabled = !job && item.fields.some((field) => field.options && !field.options.length);
+  $("fazer").className = planned && item.danger ? "danger" : "main";
+  $("fazer").textContent = again ? "Mudar a resposta" : planned ? "Fazer agora" : item.writes ? "Simular" : "Rodar";
+  const body = $("corpo-acao");
+  if (!job) {
+    body.replaceChildren(...item.fields.map(fieldRow), ...(error ? [el("p", { class: "why bad", text: error })] : []));
+    return;
+  }
+  const said = planned ? el("p", { class: "why", text: "Nada foi feito ainda. É isto que vai acontecer:" })
+    : el("p", {}, status(JOB[job.state] || UNKNOWN), ` ${job.mode === "simulate" ? "simulação" : ""} ${span(job.seconds)}`);
+  const old = body.querySelector("pre");
+  const stick = !old || old.scrollTop + old.clientHeight >= old.scrollHeight - 8;
+  const output = el("pre", { tabindex: "0", "aria-label": "Saída" }, el("code", { text: (job.lines || []).join("\n") || (running ? "…" : "Sem saída.") }));
+  const kept = old?.scrollTop || 0;
+  body.replaceChildren(said, output, el("p", { class: "meta" }, "O mesmo que ", command(`${job.command}${job.mode === "read" ? "" : " --apply --yes"}`)));
+  output.scrollTop = stick ? output.scrollHeight : kept;
+}
+
+async function launch(plan) {
+  const mine = act;
+  try {
+    mine.job = await ask("/api/run", { action: mine.item.id, ...mine.given, ...(plan ? { plan } : {}) });
+    mine.error = "";
+  } catch (error) {
+    mine.error = error.message;
+    if (!mine.item.fields.length || plan) notice(`Não deu certo: ${error.message}`, true);
+    if (mine === act) { if (plan) $("acao").close(); else paintAction(); }
+    return;
+  }
+  if (mine === act) paintAction();
+  loadJobs();
+  watchJob(mine);
+}
+
+/** Acompanha até terminar, mesmo com o diálogo fechado. */
+async function watchJob(mine) {
+  try {
+    mine.job = await ask(`/api/jobs?id=${mine.job.id}`);
+  } catch (error) {
+    notice(error.message, true);
+    return;
+  }
+  if (mine === act && $("acao").open) paintAction();
+  if (mine.job.state === "RUNNING") { setTimeout(() => watchJob(mine), JOB_MS); return; }
+  loadJobs();
+  if (mine.job.mode === "apply" && mine.given) {
+    if (!$("acao").open) notice(`${mine.item.title}: ${JOB[mine.job.state][2].toLowerCase()}.`, mine.job.state === "FAILED");
+    refresh();
+    loadActions();
+    loadHub();
+  }
+}
+
+function submitAction(event) {
+  event.preventDefault();
+  if ($("fazer").hidden || $("fazer").disabled) return;
+  $("fazer").disabled = true;
+  if (act.job && act.job.state === "FAILED") { act.job = null; paintAction(); return; }
+  if (act.job) { launch(act.job.plan); return; }
+  for (const field of act.item.fields) act.given[field.name] = $(`campo-${field.name}`)?.value.trim().replace(/\s+/g, " ") || "";
+  launch();
+}
+
+async function stopJob() {
+  $("parar").disabled = true;
+  try {
+    act.job = await ask("/api/jobs/stop", { id: act.job.id });
+    paintAction();
+  } catch (error) {
+    notice(error.message, true);
+  }
+  $("parar").disabled = false;
+}
+
+// ---- imagem de fundo ----------------------------------------------------------------------------
+
+function paintBackground() {
+  const image = $("fundo");
+  image.onload = () => { image.hidden = false; };
+  image.onerror = () => { image.hidden = true; };
+  image.src = `/fundo?v=${Date.now()}`;
+}
+
+/** Reduz antes de mandar: foto grande gastaria memória do celular a cada abertura. */
+async function chooseBackground() {
+  const [file] = $("arquivo").files;
+  $("arquivo").value = "";
+  if (!file) return;
+  try {
+    const picture = await createImageBitmap(file);
+    const scale = Math.min(1, 2560 / Math.max(picture.width, picture.height));
+    const canvas = el("canvas", { width: Math.round(picture.width * scale), height: Math.round(picture.height * scale) });
+    canvas.getContext("2d").drawImage(picture, 0, 0, canvas.width, canvas.height);
+    const small = await new Promise((done) => { canvas.toBlob(done, "image/webp", 0.84); });
+    await ask("/api/background", small);
+    paintBackground();
+    notice("Imagem de fundo trocada.");
+  } catch (error) {
+    notice(error instanceof PanelError ? error.message : "Não consegui ler essa imagem.", true);
+  }
+}
+
+async function dropBackground() {
+  try {
+    await ask("/api/background/clear", {});
+    paintBackground();
+    notice("Imagem de fundo tirada.");
+  } catch (error) {
+    notice(error.message, true);
+  }
+}
+
+// ---- sistema ------------------------------------------------------------------------------------
 
 function drawChecks(health) {
   const weight = { fail: 0, warn: 1, ok: 3 };
@@ -693,8 +1061,9 @@ async function ask(path, body) {
   const options = { cache: "no-store", credentials: "same-origin" };
   if (body) {
     options.method = "POST";
-    options.headers = { "Content-Type": "application/json", "X-Ryx-CSRF": csrf };
-    options.body = JSON.stringify(body);
+    const image = body instanceof Blob;
+    options.headers = { "Content-Type": image ? body.type : "application/json", "X-Ryx-CSRF": csrf };
+    options.body = image ? body : JSON.stringify(body);
   }
   let reply;
   let data;
@@ -714,15 +1083,30 @@ function badge(id, count, tone, label) {
   if (count) $(id).setAttribute("aria-label", `, ${label}`);
 }
 
-/** Os desenhos dependem da largura: refeitos quando ela ou os dados mudam. */
-function paintScenes() {
-  if (!latest) return;
-  const room = (name) => Math.round(document.querySelector(`[data-body="${name}"]`).clientWidth);
-  const { server, mesh } = latest; // seção sem leitura: o bicho dorme, e o texto ao lado diz por quê
-  const services = (server.services || []).map(({ name, state }) => ({ name, state }));
-  const peers = (mesh.peers || []).map(({ name, state, presence }) => ({ name, state, presence }));
-  if (room("criatura")) draw("criatura", [{ services, mood: serverMood(server) }, room("criatura")], drawCreature);
-  if (room("mapa")) draw("mapa", [{ peers, awake: Boolean(mesh.node_id) }, room("mapa")], drawMap);
+function paintPulse() {
+  if (!pulse) return;
+  const last = pulses[pulses.length - 1];
+  draw("vivo", [{ ...last, free: pulse.memory_free_mb, total: pulse.memory_total_mb, only: pulse.only_termux }], drawLive);
+  const { processes, process_count, only_termux } = pulse;
+  draw("topo", [{ processes, process_count, only_termux }], (now) => drawProcesses(now, false));
+  if (!$("v-processos").hidden) draw("processos", [{ processes, process_count, only_termux }], (now) => drawProcesses(now, true));
+}
+
+const point = (item) => ({ at: Date.parse(item.at), memory: known(item.memory_free_mb) && item.memory_total_mb ? 100 - (100 * item.memory_free_mb) / item.memory_total_mb : null, cpu: item.cpu_percent });
+
+/** Medida curta, de poucos em poucos segundos. Ao abrir, traz o que o painel já tinha guardado. */
+async function beat() {
+  try {
+    pulse = await ask(pulses.length ? "/api/pulse" : "/api/pulse?history=1");
+  } catch {
+    return; // quem avisa que o painel caiu é a leitura principal
+  }
+  for (const item of pulse.history || [pulse]) {
+    const next = point(item);
+    if (!pulses.length || next.at > pulses[pulses.length - 1].at) pulses.push(next);
+  }
+  while (pulses.length > PULSES) pulses.shift();
+  paintPulse();
 }
 
 function paint() {
@@ -731,8 +1115,8 @@ function paint() {
   const machine = server.status === "ok" ? server : { disk_total_mb: null, load_percent: null };
   $("t-servidor").textContent = serverTitle(server);
   draw("servidor", [server], drawServer);
-  const denied = (health.capabilities || []).find((item) => item.id === "proc.loadavg" && item.state !== "SUPPORTED");
-  draw("consumo", [node, { ...machine, load_note: denied?.evidence }, { samples: samples.length }], drawUse);
+  draw("consumo", [node, machine], drawUse);
+  draw("noar", [server], drawAfloat);
   draw("servicos", [server], drawServices);
   draw("resumo", [health], drawSummary);
   draw("recentes", [tasks, named], drawRecent);
@@ -740,7 +1124,10 @@ function paint() {
   draw("saida", [latest.outbox, named], drawOutbox);
   draw("frota", [mesh, node.status === "ok" ? node : {}], drawFleet);
   draw("pares", [mesh], drawMesh);
-  draw("ia", [latest.ai], drawAi);
+  if (!chosen) chosen = ((latest.ai.adapters || []).find((item) => item.chosen) || {}).name || "";
+  draw("ia", [latest.ai, { chosen }], drawAi);
+  draw("backups", [latest.backups], drawBackups);
+  paintTalk();
   draw("checagens", [health], drawChecks);
   draw("capacidades", [health], drawCapabilities);
   draw("limites", [latest.policy], drawPolicy);
@@ -748,12 +1135,14 @@ function paint() {
   draw("modulos", [latest.modules], drawModules);
   draw("plataforma", [latest.platform], drawPlatform);
   draw("efeitos", [latest.gates], drawGates);
-  paintScenes();
   paintLog();
+  draw("portas", [latest.hub, { busy: talk.messages.length }], drawDoors);
+  draw("app", [], drawApp);
+  draw("cerebros", [latest.ai], drawBrains);
   const open = (tasks.counts && (tasks.counts.QUEUED || 0) + (tasks.counts.RUNNING || 0)) || 0;
   badge("n-tarefas", open, "", plural(open, "aberta", "abertas"));
   const falling = (server.services || []).filter((item) => item.state === "FAILING").length;
-  badge("n-servidor", falling, "bad", plural(falling, "serviço caindo", "serviços caindo"));
+  badge("n-servicos", falling, "bad", plural(falling, "serviço caindo", "serviços caindo"));
   const waiting = (mesh.waiting || []).length;
   badge("n-mesh", waiting, "warn", plural(waiting, "decisão esperando você", "decisões esperando você"));
   const wrong = (health.checks || []).filter((check) => check.status !== "ok");
@@ -763,11 +1152,6 @@ function paint() {
 function show(state) {
   csrf = state.csrf;
   latest = state;
-  const measured = Date.parse(state.health?.measured_at) || Date.now();
-  if (!samples.length || measured > samples[samples.length - 1].at) { // medida repetida não vira ponto novo
-    samples.push({ at: measured, ...vitals(state.node, state.server) });
-    if (samples.length > HISTORY) samples.shift();
-  }
   paint();
   for (const item of document.querySelectorAll("time[data-relative]")) item.textContent = relative(new Date(item.dateTime));
   $("versao").textContent = `ryx ${state.version}`;
@@ -780,25 +1164,31 @@ function route() {
   const name = location.hash.slice(1).replace("geral", "servidor") || "servidor";
   if (!VIEWS.includes(name)) return;
   for (const view of VIEWS) $(`v-${view}`).hidden = view !== name;
-  for (const link of document.querySelectorAll(".tabs a, .parts a")) {
-    const inside = PARTS.includes(name) && link.hash === "#sistema" && link.closest(".tabs");
+  for (const link of document.querySelectorAll(".tabs a, .parts a, #menu a")) {
+    const inside = PARTS.includes(name) && link.hash === "#sistema" && !link.closest(".parts");
     if (link.hash === `#${name}` || inside) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
+  const extra = document.querySelector(".tabs .extra[aria-current]");
+  if (extra) $("mais").setAttribute("aria-current", "page");
+  else $("mais").removeAttribute("aria-current");
   window.scrollTo(0, 0);
-  paintScenes();
+  if (name === "processos") paintPulse();
   if (latest && name === "registro") paintLog();
+  loadHub();
+  if ($("menu").open) $("menu").close();
 }
 
 // ---- busca --------------------------------------------------------------------------------------
 
 const plain = (text) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
 
-/** Páginas e serviços abrem; comando só é copiado. */
+/** Página, ação e serviço abrem; comando só é copiado. */
 function targets() {
   const pages = PAGES.map(([id, title]) => ({ title, about: "Página", go: () => { location.hash = id; } }));
   const items = (latest?.server.services || []).map((item) => ({ title: item.name, about: `Registro do serviço, ${(SERVICE[item.state] || UNKNOWN)[2].toLowerCase()}`, go: () => openLog(item.name) }));
-  return [...pages, ...items, ...(commands || []).map((item) => ({ title: item.command, about: item.help || "", copy: true }))];
+  const acts = (catalog?.items || []).map((item) => ({ title: item.title, about: item.about, go: () => openAction(item.id) }));
+  return [...acts, ...pages, ...items, ...(commands || []).map((item) => ({ title: item.command, about: item.help || "", copy: true }))];
 }
 
 function paintSearch() {
@@ -823,6 +1213,7 @@ async function openSearch() {
   $("termo").value = "";
   $("busca").showModal();
   paintSearch();
+  if (!catalog) loadActions().then(paintSearch);
   if (commands) return;
   try {
     commands = (await ask("/api/commands")).items;
@@ -853,6 +1244,7 @@ async function refresh(byHand) {
   $("conteudo").setAttribute("aria-busy", "true");
   try {
     show(await ask("/api/state"));
+    loadHub();
     if (byHand || $("aviso").dataset.offline) notice("");
   } catch (error) {
     if (!(error instanceof PanelError)) throw error;
@@ -934,15 +1326,38 @@ $("busca").addEventListener("keydown", searchKeys);
 $("busca").addEventListener("click", (event) => { if (event.target === $("busca")) $("busca").close(); });
 $("achar").addEventListener("input", () => { needle = $("achar").value.trim(); if (latest) paintLog(); });
 document.addEventListener("keydown", (event) => {
-  if (event.key !== "/" || event.ctrlKey || event.altKey || event.metaKey || document.querySelector("dialog[open]") || event.target.closest("input")) return;
+  if (event.key !== "/" || event.ctrlKey || event.altKey || event.metaKey || document.querySelector("dialog[open]") || event.target.closest("input, textarea, select")) return;
   event.preventDefault();
   openSearch();
 });
+$("achar-app").addEventListener("input", searchShop);
+window.addEventListener("beforeinstallprompt", (event) => { event.preventDefault(); installer = event; $("instalar").hidden = false; });
+window.addEventListener("appinstalled", () => { installer = null; $("instalar").hidden = true; });
+$("instalar").addEventListener("click", () => { installer?.prompt(); installer = null; $("instalar").hidden = true; });
+$("achar-acao").addEventListener("input", () => { wanted = $("achar-acao").value; paintActions(); });
+$("corpo-acao").addEventListener("submit", submitAction);
+$("parar").addEventListener("click", stopJob);
+$("fechar").addEventListener("click", () => $("acao").close());
+$("rodando").addEventListener("click", () => { const busy = jobs.find((job) => job.state === "RUNNING"); if (busy) openJob(busy); });
+$("mais").addEventListener("click", () => $("menu").showModal());
+$("menu").addEventListener("click", (event) => { if (event.target === $("menu") || event.target.closest("a")) $("menu").close(); });
+$("pergunta").addEventListener("submit", send);
+$("texto").addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) send(event);
+});
+$("limpar").addEventListener("click", async () => {
+  try { talk = await ask("/api/chat/clear", {}); } catch (error) { notice(error.message, true); }
+  paintTalk();
+});
+$("arquivo").addEventListener("change", chooseBackground);
+$("sem-fundo").addEventListener("click", dropBackground);
+for (const button of document.querySelectorAll("[data-do]")) button.addEventListener("click", () => openAction(button.dataset.do));
 window.addEventListener("hashchange", route);
-const scenes = new ResizeObserver(paintScenes);
-for (const scene of document.querySelectorAll(".scene")) scenes.observe(scene);
 const idle = () => { if (!document.hidden && !document.querySelector("dialog[open]")) refresh(); };
-document.addEventListener("visibilitychange", idle);
+document.addEventListener("visibilitychange", () => { idle(); if (!document.hidden) beat(); });
 setInterval(idle, REFRESH_MS);
+setInterval(() => { if (!document.hidden) beat(); }, PULSE_MS);
 route();
-refresh();
+paintBackground();
+beat();
+refresh().then(() => { loadActions(); loadJobs(); watchTalk(); });

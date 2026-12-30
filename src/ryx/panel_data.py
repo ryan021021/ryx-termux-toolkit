@@ -1,10 +1,12 @@
-"""O que o painel mostra e as duas coisas que ele faz (ADR-0012 e ADR-0014): cancelar tarefa na
-fila e mandar em serviço já cadastrado. Cadastrar programa novo só pela CLI.
+"""O que o painel mostra e o que ele faz (ADR-0012 e ADR-0014). Usado pela página e pela tela do
+terminal: cancelar tarefa, mandar em serviço já cadastrado, rodar uma ação da lista de
+`panel_actions` e conversar com a IA. Cadastrar programa novo só pela CLI.
 
 - Cada seção vem da mesma função que o comando da CLI usa. O que não foi medido sai como `None`, e a
   tela escreve "desconhecido".
-- Nada aqui chama par pela rede nem modelo de IA: presença é a última resposta já anotada, e o
-  adaptador que só dá para conferir abrindo conexão ou processo fica desconhecido.
+- Abrir o painel não chama par pela rede nem modelo de IA; só uma ação ou pergunta da pessoa chama.
+  Presença é a última resposta já anotada, e o adaptador que só dá para conferir abrindo conexão ou
+  processo fica desconhecido.
 - Config e módulos são relidos a cada pedido, como a CLI faz: módulo desligado ou config inválida
   fecham a seção e a ação, como fecham o comando.
 - Todo texto que sai passa por `clean`: sem segredo conhecido, sem caractere de controle.
@@ -16,27 +18,34 @@ import argparse
 import os
 import shutil
 import signal
+import tempfile
 import threading
 import time
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from ryx import (
     __version__,
+    agents,
     boot,
     capabilities,
     colab,
+    grok,
     locks,
     mesh,
     mesh_tasks,
+    panel_actions,
+    processes,
     providers,
     scheduler,
     services,
+    store,
 )
+from ryx.backup import list_backups
 
 # O painel precisa ler a config e os módulos exatamente como a CLI lê.
 from ryx.cli import _load as load_settings
@@ -45,6 +54,7 @@ from ryx.config import AI_ADAPTERS, ConfigError
 from ryx.facts import measure_facts
 from ryx.logger import redact
 from ryx.modules import UserError, automation, diagnostics, server, tasks, worst
+from ryx.panel_chat import Chat
 from ryx.permissions import Plan, Risk
 from ryx.providers import ProviderError
 from ryx.registry import Context, build_registry
@@ -57,6 +67,10 @@ LOG_LINES = 50
 LOG_LINE_CHARS = 2000
 SERVICE_LOG_LINES = 200
 MEASURE_TTL_S = 15  # as sondas abrem processos: abas e recargas seguidas usam a mesma medida
+PULSE_MIN_S = 1.5  # abas juntas dividem a mesma leitura rápida
+PULSES = 720  # uma hora, de 5 em 5 s
+TOP_PROCESSES = 40
+MAX_BACKGROUND_BYTES = 4 * 1024 * 1024
 KNOWN_ERRORS = (UserError, ConfigError, StateError, TaskError, mesh.MeshError, ProviderError)
 
 Section = dict[str, Any]
@@ -204,11 +218,16 @@ def _adapter(ctx: Context, name: str, env: Mapping[str, str]) -> Section:
         saved = colab.load(ctx.paths) if name == "colab" else None
     except UserError:  # arquivo estragado: aparece como não configurado, sem derrubar a seção
         saved = None
-    provider = providers.build(name, settings, env, saved)
+    try:
+        account = grok.load(ctx.paths) if name == "grok" else None
+    except UserError:
+        account = None
+    provider = providers.build(name, settings, env, saved, account)
     # Só estes casos respondem sem abrir conexão nem processo.
     offline = (
         name == "rules"
         or (name == "colab" and saved is None)
+        or (name == "grok" and account is None)
         or (name == "llama" and not settings["llama_url"])
         or (name == "claude" and settings["claude_max_usd"] <= 0)
     )
@@ -388,6 +407,27 @@ def read_log(path: Path) -> Section:
     return {"exists": True, "lines": [line[:LOG_LINE_CHARS] for line in lines[-LOG_LINES:]]}
 
 
+def read_backups(ctx: Context) -> Section:
+    """O mesmo que `ryx backup list`, com tamanho e data de cada arquivo."""
+    items = []
+    for archive in reversed(list_backups(ctx.paths)):
+        info = archive.stat()
+        at = datetime.fromtimestamp(info.st_mtime, UTC).isoformat(timespec="seconds")
+        items.append({"name": archive.name, "bytes": info.st_size, "at": at})
+    return {"items": items, "keep": ctx.config.get("backup", "keep")}
+
+
+def image_kind(data: bytes) -> tuple[str, str] | None:
+    """(extensão, tipo) pelos primeiros bytes; o nome do arquivo não prova nada. SVG não entra."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png", "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "jpg", "image/jpeg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp", "image/webp"
+    return None
+
+
 def measure(ctx: Context) -> Section:
     """O mesmo que `ryx doctor --json`."""
     checks = diagnostics.run_checks(ctx)
@@ -418,6 +458,11 @@ def read_node(ctx: Context, measured: Section) -> Section:
     return {**measured, "open_tasks": open_tasks}
 
 
+def clean_text(text: str) -> str:
+    """Como `clean`, mas o texto de várias linhas continua com elas."""
+    return "\n".join(clean(line) for line in redact(text).split("\n"))
+
+
 class Service:
     """Junta as leituras e guarda a permissão da CLI. Usado por várias threads."""
 
@@ -433,6 +478,12 @@ class Service:
         self._measuring = threading.Lock()
         self._acting = threading.Lock()
         self._measured: dict[str, tuple[float, Section]] = {}
+        self._pulsing = threading.Lock()
+        self._pulse: Section | None = None
+        self._last: tuple[float, list[Section]] | None = None
+        self._history: deque[Section] = deque(maxlen=PULSES)
+        self.jobs = panel_actions.Jobs(self._env, ctx.paths.home)
+        self.chat = Chat()
 
     def _settings(self) -> tuple[Context, dict[str, bool], str | None]:
         try:
@@ -483,8 +534,242 @@ class Service:
             "platform": section("diagnostics", lambda: read_platform(ctx)),
             "gates": always(error, lambda: read_gates(ctx, flags)),
             "log": self._read(lambda: read_log(ctx.paths.log_file)),
+            "backups": always(error, lambda: read_backups(ctx)),
+            "hub": always(error, lambda: self._hub(ctx)),
         }
         return clean(found)
+
+    def close(self) -> None:
+        self.jobs.close()
+        self.chat.clear()
+
+    # ---- leitura rápida ------------------------------------------------------------------------
+
+    def pulse(self) -> Section:
+        """Memória, processador e processos, só de /proc: barato o bastante para poucos segundos.
+
+        O processador é o dos processos que dá para ver; no Android, só os do Termux.
+        """
+        with self._pulsing:
+            now = self._clock()
+            if self._pulse is not None and self._last and now - self._last[0] < PULSE_MIN_S:
+                return self._pulse
+            found = processes.read()
+            each: dict[int, float] = {}
+            cpu = None
+            if found is not None and self._last is not None:
+                elapsed = max(0.001, now - self._last[0])
+                each, cpu = processes.usage(self._last[1], found, elapsed, os.cpu_count() or 1)
+            meminfo = capabilities.READABLE["proc.meminfo"]
+            point = {
+                "at": capabilities.utcnow().isoformat(timespec="milliseconds"),
+                "memory_free_mb": capabilities.read_mem_available_mb(meminfo),
+                "memory_total_mb": capabilities.read_mem_total_mb(meminfo),
+                "cpu_percent": None if cpu is None else round(cpu, 1),
+            }
+            self._history.append(point)
+            items = [
+                {
+                    **item,
+                    "cpu_percent": round(each[item["pid"]], 1) if item["pid"] in each else None,
+                }
+                for item in found or []
+            ]
+            items.sort(key=lambda item: (-(item["cpu_percent"] or 0), -item["memory_mb"]))
+            self._last = (now, found or [])
+            self._pulse = clean(
+                {
+                    **point,
+                    "only_termux": self.ctx.platform.is_termux,
+                    "processes": None if found is None else items[:TOP_PROCESSES],
+                    "process_count": None if found is None else len(items),
+                }
+            )
+            return self._pulse
+
+    def history(self) -> list[Section]:
+        with self._pulsing:
+            return list(self._history)
+
+    # ---- ações da lista ------------------------------------------------------------------------
+
+    def settings(self) -> tuple[Context, dict[str, bool]]:
+        ctx, flags, error = self._settings()
+        if error:
+            raise UserError(error)
+        return ctx, flags
+
+    def actions(self) -> Section:
+        ctx, flags = self.settings()
+        return clean({"items": panel_actions.catalogue(ctx, flags)})
+
+    def run_action(self, name: str, fields: Mapping[str, str], plan: str | None) -> Section:
+        """Leitura roda na hora; ação que grava simula, e só grava com o plano dessa simulação."""
+        ctx, flags = self.settings()
+        argv = panel_actions.build(ctx, flags, name, fields)
+        action = panel_actions.ACTIONS[name]
+        if plan is not None and not action.writes:
+            raise UserError("essa ação não precisa de confirmação")
+        job = self.jobs.start(action, argv, plan)
+        if plan is not None:
+            ctx.logger.info("painel: ação %s confirmada", name)
+        return self.job(job.id)
+
+    def job(self, job_id: str) -> Section:
+        return clean(self.jobs.get(job_id))
+
+    def job_list(self) -> Section:
+        return clean({"items": self.jobs.list()})
+
+    # ---- conversa ------------------------------------------------------------------------------
+
+    def ask(self, adapter: str, text: str, share: bool, heavy: bool) -> Section:
+        ctx, flags = self.settings()
+        if not flags.get("ai", False):
+            raise UserError("módulo ai desligado em modules.toml")
+        providers.check_prompt(text)
+        self.chat.send(ctx, self._env, adapter, text, share, heavy)
+        return self.conversation()
+
+    def conversation(self) -> Section:
+        found = self.chat.state()
+        for item in found["messages"]:  # a resposta tem várias linhas; `clean` as juntaria
+            item["text"] = clean_text(item["text"])
+        return found
+
+    # ---- loja, agentes e bots ------------------------------------------------------------------
+
+    def _module(self, name: str) -> tuple[Context, dict[str, bool]]:
+        ctx, flags = self.settings()
+        if not flags.get(name, False):
+            raise UserError(f"módulo {name} desligado em modules.toml")
+        return ctx, flags
+
+    def _states(self, ctx: Context, flags: Mapping[str, bool]) -> dict[str, str]:
+        """Estado de cada serviço; vazio onde não há supervisor ou o módulo está desligado."""
+        if not flags.get("server", False):
+            return {}
+        try:
+            unit = server.runit(ctx)
+            return {item.name: item.state for item in unit.list()} if unit.installed else {}
+        except KNOWN_ERRORS:
+            return {}
+
+    def store_state(self) -> Section:
+        ctx, flags = self._module("store")
+        shop = store.Store()
+        items = store.overview(shop.installed(), self._states(ctx, flags))
+        return clean({"items": items, "ready": shutil.which("pkg") is not None})
+
+    def store_search(self, text: str) -> Section:
+        """Procura na lista que o aparelho já baixou: não abre conexão."""
+        self._module("store")
+        shop = store.Store()
+        found = shop.search(text.strip())
+        have = shop.installed()
+        items = [
+            {"id": name, "about": about, "installed": None if have is None else name in have}
+            for name, about in found
+        ]
+        return clean({"items": items})
+
+    def agents_state(self) -> Section:
+        ctx, flags = self._module("agents")
+        items = agents.overview(ctx.paths)
+        texts = [[entry.pop("text", "") for entry in item["history"]] for item in items]
+        found = clean(
+            {
+                "items": items,
+                "service": self._states(ctx, flags).get(agents.SERVICE),
+                "templates": [
+                    {"id": key, "name": name, "about": about}
+                    for key, (name, about, _task, _measures) in agents.TEMPLATES.items()
+                ],
+                "tools": agents.tools(shutil.which),
+            }
+        )
+        for item, said in zip(found["items"], texts, strict=True):
+            for entry, text in zip(item["history"], said, strict=True):
+                entry["text"] = clean_text(str(text))
+        return found
+
+    def bots_state(self) -> Section:
+        from ryx import bot  # `bot` já importa este módulo
+
+        ctx, flags = self._module("bot")
+        brain, account = bot.load_ai(ctx.paths), grok.load(ctx.paths)
+        return clean(
+            {
+                "configured": bot.load(ctx.paths) is not None,
+                "service": self._states(ctx, flags).get("bot"),
+                "brain": brain["adapter"] if brain else None,
+                "daily": brain["daily"] if brain else None,
+                "grok": {
+                    "model": account.model,
+                    "daily": account.daily,
+                    "today": grok.used_today(ctx.paths),
+                }
+                if account
+                else None,
+            }
+        )
+
+    def _hub(self, ctx: Context) -> Section:
+        """Só contagens de arquivos daqui, para a abertura."""
+        from ryx import bot
+
+        found = agents.load(ctx.paths)
+        return {
+            "apps": len(store.APPS),
+            "agents": len(found),
+            "agents_on": sum(item["enabled"] for item in found.values()),
+            "bot": bot.load(ctx.paths) is not None,
+        }
+
+    # ---- imagem de fundo -----------------------------------------------------------------------
+
+    def _backgrounds(self) -> list[Path]:
+        folder = self.ctx.paths.config_dir
+        return [folder / f"painel-fundo.{kind}" for kind in ("webp", "jpg", "png")]
+
+    def background(self) -> tuple[bytes, str] | None:
+        """A imagem que a pessoa escolheu, se houver e se for mesmo uma imagem."""
+        for path in self._backgrounds():
+            try:
+                if not path.is_file() or path.stat().st_size > MAX_BACKGROUND_BYTES:
+                    continue
+                data = path.read_bytes()
+            except OSError:
+                continue
+            kind = image_kind(data)
+            if kind:
+                return data, kind[1]
+        return None
+
+    def set_background(self, data: bytes) -> None:
+        kind = image_kind(data)
+        if kind is None:
+            raise UserError("mande uma imagem PNG, JPEG ou WebP")
+        folder = self.ctx.paths.config_dir
+        with self._acting:
+            folder.mkdir(parents=True, exist_ok=True)
+            handle, name = tempfile.mkstemp(prefix=".painel-fundo", dir=folder)
+            try:
+                with os.fdopen(handle, "wb") as file:
+                    file.write(data)
+                target = folder / f"painel-fundo.{kind[0]}"
+                os.replace(name, target)
+            except BaseException:
+                Path(name).unlink(missing_ok=True)
+                raise
+            for path in self._backgrounds():
+                if path != target:
+                    path.unlink(missing_ok=True)
+
+    def clear_background(self) -> None:
+        with self._acting:
+            for path in self._backgrounds():
+                path.unlink(missing_ok=True)
 
     def commands(self) -> Section:
         """Catálogo para a busca. Só leitura: o painel copia o comando, não roda."""

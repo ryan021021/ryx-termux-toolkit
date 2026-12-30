@@ -12,10 +12,12 @@ import shlex
 import shutil
 import socket
 import stat
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
 
+import ryx
 from ryx import boot, services
 from ryx.logger import redact
 from ryx.modules import FAIL, OK, WARN, Check, UserError, add_apply_flags, report
@@ -432,6 +434,57 @@ def _create(ctx: Context, args: argparse.Namespace) -> int:
     ctx.out(f"para ligar agora: ryx server start {args.name} --apply --yes")
     ctx.out(f"para ligar sempre: ryx server enable {args.name} --apply --yes")
     return 0
+
+
+def host(
+    ctx: Context,
+    name: str,
+    command: list[str],
+    folder: Path,
+    apply: bool,
+    yes: bool,
+    notes: list[str],
+) -> bool:
+    """Cadastra se faltar, liga e deixa ligando sozinho. Para os comandos escritos no ryx.
+
+    True se ficou no ar. Serviço com esse nome que o ryx não criou não é tocado.
+    """
+    unit = runit(ctx)
+    unit.require()
+    exists = name in unit.names()
+    if exists and not unit.managed(name):
+        raise UserError(f"já existe um serviço {name} que não é do ryx; não mexo nele")
+    if exists:
+        state = unit.info(name)
+        if state.state == services.RUNNING and state.enabled:
+            ctx.out(f"{name}: já está no ar e liga sozinho")
+            return True
+    else:
+        command = unit.prepare(name, command, folder if folder.is_dir() else ctx.paths.home)
+    decision = decide(Risk.SENSITIVE, apply, yes)
+    if not decision.execute:
+        ctx.out(f"[simulação] pôr {name} no ar ({decision.reason}):")
+        if not exists:
+            ctx.out(f"  programa: {shlex.join(command)}")
+            ctx.out(f"  pasta: {folder}")
+        ctx.out("  sobe agora, volta sozinho se cair e liga junto com o supervisor")
+        for note in notes:
+            ctx.out(f"  {note}")
+        return False
+    if not exists:
+        unit.create(name, command, folder)
+    unit.act(name, "start")
+    unit.act(name, "enable")
+    ctx.logger.info("serviço %s no ar", name)
+    ctx.out(f"{name}: no ar, e volta sozinho se cair")
+    return True
+
+
+def own_command(*args: str) -> list[str]:
+    """Este mesmo ryx, para rodar como serviço: o do PATH pode ser de outra versão."""
+    source = str(Path(ryx.__file__).resolve().parents[1])
+    kept = [f"{key}={os.environ[key]}" for key in ("RYX_HOME",) if os.environ.get(key)]
+    return ["env", f"PYTHONPATH={source}", *kept, sys.executable, "-P", "-m", "ryx", *args]
 
 
 def _remove(ctx: Context, args: argparse.Namespace) -> int:

@@ -30,7 +30,7 @@ BUILTIN_DEFAULTS: dict[str, dict[str, Any]] = {
     },
     "worker": {"profile": "personal"},
 }
-AI_ADAPTERS = ("rules", "llama", "colab", "claude")
+AI_ADAPTERS = ("rules", "llama", "colab", "claude", "grok")
 LOCAL_URL_RE = re.compile(r"^http://(127\.0\.0\.1|\[::1\]):([1-9][0-9]{0,4})/?")
 LOG_LEVELS = ("debug", "info", "warning", "error")
 LOG_LEVELS_TEXT = ", ".join(LOG_LEVELS)

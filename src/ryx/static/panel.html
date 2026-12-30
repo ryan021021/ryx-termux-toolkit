@@ -4,13 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#080d0b">
 <title>Painel do nó · KRAKEN MESH</title>
+<link rel="manifest" href="/app.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="/icone-192.png">
+<link rel="apple-touch-icon" href="/icone-192.png">
 <link rel="stylesheet" href="/panel.css">
 <script src="/panel.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#conteudo">Ir para o conteúdo</a>
-<header class="top">
+<div class="back" aria-hidden="true"><img id="fundo" alt="" hidden></div>
+<header class="side">
   <a class="name" href="#servidor" aria-label="KRAKEN MESH, início">
     <svg viewBox="32 30 252 100" aria-hidden="true" focusable="false">
       <path d="M32 30L41 30L41 76L32 76ZM58.75 30L69.37 30L49.82 53L39.2 53ZM39.2 53L49.82 53L69.37 76L58.75 76Z"/>
@@ -23,145 +28,296 @@
     </svg>
   </a>
   <nav class="tabs" aria-label="Seções do painel">
-    <a href="#servidor" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v5H4zM4 14h16v5H4zM7.5 7.5h.01M7.5 16.5h.01"/></svg><span>Servidor</span><b class="badge" id="n-servidor"></b></a>
-    <a href="#tarefas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6l1.5 1.5L8 5M4 12.5L5.5 14 8 11.5M4 19l1.5 1.5L8 18M12 6.5h8M12 13h8M12 19.5h8"/></svg><span>Tarefas</span><b class="badge" id="n-tarefas"></b></a>
-    <a href="#mesh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6v8H9zM3 14h5v7H3zM16 14h5v7h-5zM12 11v3M12 14H8M12 14h4"/></svg><span>Mesh</span><b class="badge" id="n-mesh"></b></a>
-    <a href="#ia"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H11l-4 4v-4H4zM9 10.5h.01M15 10.5h.01"/></svg><span>IA</span></a>
-    <a href="#sistema"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span>Sistema</span><b class="badge" id="n-sistema"></b></a>
-    <a href="#registro"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM7.5 9.5L10 12l-2.5 2.5M12.5 15H16"/></svg><span>Registro</span></a>
+    <a href="#servidor" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v5H4zM4 14h16v5H4zM7.5 7.5h.01M7.5 16.5h.01"/></svg><span>Servidor</span></a>
+    <a href="#servicos" class="extra"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8M7 6.5a7.5 7.5 0 1 0 10 0"/></svg><span>Serviços</span><b class="badge" id="n-servicos"></b></a>
+    <a href="#loja"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9h14l-1 11H6zM8.5 9V7a3.5 3.5 0 0 1 7 0v2M9.5 13v.01M14.5 13v.01"/></svg><span>Loja</span></a>
+    <a href="#agentes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3M6 8h12v10H6zM3 12v3M21 12v3M9.5 12v1.5M14.5 12v1.5M9 21h6"/></svg><span>Agentes</span></a>
+    <a href="#bots" class="extra"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 4L3 11l6 2.5M21 4l-3 15-9-5.5M21 4L9 13.500v6l3.200-3.700"/></svg><span>Bots</span></a>
+    <a href="#tarefas" class="extra"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6l1.5 1.5L8 5M4 12.5L5.5 14 8 11.5M4 19l1.5 1.5L8 18M12 6.5h8M12 13h8M12 19.5h8"/></svg><span>Tarefas</span><b class="badge" id="n-tarefas"></b></a>
+    <a href="#mesh" class="extra"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6v8H9zM3 14h5v7H3zM16 14h5v7h-5zM12 11v3M12 14H8M12 14h4"/></svg><span>Mesh</span><b class="badge" id="n-mesh"></b></a>
+    <a href="#ia"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H11l-4 4v-4H4zM9 10.5h.01M15 10.5h.01"/></svg><span>Conversa</span></a>
+    <a href="#acoes" class="extra"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3L5 14h6l-1 7 9-12h-6z"/></svg><span>Ações</span><b class="badge" id="n-acoes"></b></a>
+    <a href="#processos" class="extra"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg><span>Processos</span></a>
+    <a href="#backups" class="extra"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v4H4zM5.5 9v10h13V9M10 13h4"/></svg><span>Backups</span></a>
+    <a href="#sistema" class="extra"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span>Sistema</span><b class="badge" id="n-sistema"></b></a>
+    <a href="#registro" class="extra"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM7.5 9.5L10 12l-2.5 2.5M12.5 15H16"/></svg><span>Registro</span></a>
+    <button type="button" id="mais"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg><span>Mais</span></button>
   </nav>
-  <div class="fresh">
-    <p id="medido">Medindo…</p>
-    <button type="button" class="icon" id="buscar" aria-label="Buscar comando, serviço ou página" aria-keyshortcuts="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 1 0 13a6.5 6.5 0 0 1 0-13zM15.5 15.5L20 20"/></svg></button>
-    <button type="button" class="icon" id="atualizar" aria-label="Medir de novo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12a7 7 0 1 1-2.2-5.1M19 4v4.5h-4.5"/></svg></button>
-  </div>
+  <p class="motto" lang="en">MANY DEVICES. ONE SWARM. YOUR RULES.</p>
 </header>
-<p id="aviso" class="notice" role="status"></p>
-<noscript><p class="notice bad">O painel precisa de JavaScript. Na linha de comando, use ryx doctor e ryx tasks list.</p></noscript>
+<div class="top">
+  <button type="button" class="search" id="buscar" aria-keyshortcuts="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 1 0 13a6.5 6.5 0 0 1 0-13zM15.5 15.5L20 20"/></svg><span>Buscar ação, serviço ou comando</span><kbd>/</kbd></button>
+  <button type="button" class="busy" id="rodando" hidden></button>
+  <button type="button" class="main" id="instalar" hidden>Instalar o app</button>
+  <p id="medido">Medindo…</p>
+  <button type="button" class="icon" id="atualizar" aria-label="Medir de novo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12a7 7 0 1 1-2.2-5.1M19 4v4.5h-4.5"/></svg></button>
+</div>
 <main id="conteudo" tabindex="-1" aria-busy="true">
+  <p id="aviso" class="notice" role="status"></p>
+  <noscript><p class="notice bad">O painel precisa de JavaScript. No terminal, use ryx panel --terminal.</p></noscript>
   <div class="view" id="v-servidor">
     <section class="hero" aria-labelledby="t-servidor">
-      <div class="lead">
-        <h1 id="t-servidor">Medindo este aparelho…</h1>
-        <div data-body="servidor"></div>
-      </div>
-      <div class="scene" data-body="criatura"></div>
+      <h1 id="t-servidor">Medindo este aparelho…</h1>
+      <div data-body="servidor"></div>
+      <div class="orders"><button type="button" data-do="doctor" class="main">Diagnóstico</button><button type="button" data-do="backup.create">Fazer backup</button><button type="button" data-do="tasks.run">Rodar a fila</button><button type="button" data-do="node.check">Medir o mesh</button></div>
     </section>
-    <section class="vitals" aria-labelledby="t-consumo">
-      <h2 id="t-consumo" class="unseen">Aparelho agora</h2>
-      <div data-body="consumo"><p class="quiet">Carregando…</p></div>
-    </section>
-    <div class="band split">
-      <section aria-labelledby="t-servicos">
-        <h2 id="t-servicos">Serviços</h2>
+    <nav class="doors" aria-label="Atalhos" data-body="portas"></nav>
+    <div class="deck">
+      <section class="panel wide" aria-labelledby="t-vivo">
+        <div class="title"><h2 id="t-vivo">Agora</h2></div>
+        <div data-body="vivo"><p class="quiet">Carregando…</p></div>
+      </section>
+      <section class="panel" aria-labelledby="t-consumo">
+        <div class="title"><h2 id="t-consumo">Aparelho</h2></div>
+        <div data-body="consumo"><p class="quiet">Carregando…</p></div>
+      </section>
+      <section class="panel" aria-labelledby="t-noar">
+        <div class="title"><h2 id="t-noar">Serviços</h2><a class="more" href="#servicos">Abrir</a></div>
+        <div data-body="noar"><p class="quiet">Carregando…</p></div>
+      </section>
+      <section class="panel" aria-labelledby="t-topo">
+        <div class="title"><h2 id="t-topo">O que mais pesa</h2><a class="more" href="#processos">Ver todos</a></div>
+        <div data-body="topo"><p class="quiet">Carregando…</p></div>
+      </section>
+      <section class="panel" aria-labelledby="t-resumo">
+        <div class="title"><h2 id="t-resumo">Para resolver</h2><a class="more" href="#sistema">Ver checagens</a></div>
+        <div data-body="resumo"><p class="quiet">Carregando…</p></div>
+      </section>
+      <section class="panel wide" aria-labelledby="t-recentes">
+        <div class="title"><h2 id="t-recentes">Últimas tarefas</h2><a class="more" href="#tarefas">Ver todas</a></div>
+        <div data-body="recentes"><p class="quiet">Carregando…</p></div>
+      </section>
+      <section class="panel" aria-labelledby="t-feitas">
+        <div class="title"><h2 id="t-feitas">Últimas ações</h2><a class="more" href="#acoes">Todas as ações</a></div>
+        <div data-body="feitas"><p class="quiet">Carregando…</p></div>
+      </section>
+    </div>
+  </div>
+  <div class="view" id="v-servicos" hidden>
+    <header class="head">
+      <div><h1>Serviços</h1><p>Programas que ficam de pé e voltam sozinhos se caírem.</p></div>
+      <div class="orders"><button type="button" data-do="server.status" class="main">Conferir tudo</button><button type="button" data-do="server.boot.install">Ligar com o celular</button><button type="button" data-do="server.setup">Preparar SSH</button></div>
+    </header>
+    <div class="deck one">
+      <section class="panel all" aria-labelledby="t-servicos">
+        <div class="title"><h2 id="t-servicos">Cadastrados</h2></div>
         <div data-body="servicos"><p class="quiet">Carregando…</p></div>
       </section>
-      <div>
-        <section aria-labelledby="t-resolver">
-          <div class="title"><h2 id="t-resolver">Para resolver</h2><a class="more" href="#sistema">Ver checagens</a></div>
-          <div data-body="resumo"><p class="quiet">Carregando…</p></div>
-        </section>
-        <section aria-labelledby="t-recentes">
-          <div class="title"><h2 id="t-recentes">Últimas tarefas</h2><a class="more" href="#tarefas">Ver todas</a></div>
-          <div data-body="recentes"><p class="quiet">Carregando…</p></div>
-        </section>
-      </div>
+    </div>
+  </div>
+  <div class="view" id="v-loja" hidden>
+    <header class="head">
+      <div><h1>Loja</h1><p>Programas do Termux que rodam neste celular. Tudo vem do repositório oficial.</p></div>
+      <input type="search" id="achar-app" aria-label="Buscar app" placeholder="Buscar em todos os pacotes do Termux" autocomplete="off">
+    </header>
+    <div class="shop" data-body="loja"><p class="quiet">Carregando…</p></div>
+    <div class="shop" data-body="achados-loja"></div>
+  </div>
+  <div class="view" id="v-agentes" hidden>
+    <header class="head">
+      <div><h1>Agentes</h1><p>IAs que trabalham sozinhas neste celular, na hora marcada, com o computador desligado.</p></div>
+      <div class="orders"><button type="button" data-do="agents.custom" class="main">Criar do meu jeito</button><button type="button" data-do="agents.serve">Pôr no ar</button></div>
+    </header>
+    <div class="deck one">
+      <section class="panel all" aria-labelledby="t-agentes">
+        <div class="title"><h2 id="t-agentes">Seus agentes</h2></div>
+        <div data-body="agentes"><p class="quiet">Carregando…</p></div>
+      </section>
+      <section class="panel all" aria-labelledby="t-modelos">
+        <div class="title"><h2 id="t-modelos">Comece por um pronto</h2></div>
+        <div data-body="modelos"><p class="quiet">Carregando…</p></div>
+      </section>
+      <section class="panel all" aria-labelledby="t-programas">
+        <div class="title"><h2 id="t-programas">Programas de IA para o terminal</h2></div>
+        <div data-body="programas"><p class="quiet">Carregando…</p></div>
+      </section>
+    </div>
+  </div>
+  <div class="view" id="v-bots" hidden>
+    <header class="head">
+      <div><h1>Bots</h1><p>Fale com o servidor de qualquer lugar. O bot só responde a você.</p></div>
+    </header>
+    <div class="deck two">
+      <section class="panel" aria-labelledby="t-telegram">
+        <div class="title"><h2 id="t-telegram">Telegram</h2></div>
+        <div data-body="telegram"><p class="quiet">Carregando…</p></div>
+      </section>
+      <section class="panel" aria-labelledby="t-grok">
+        <div class="title"><h2 id="t-grok">Grok</h2></div>
+        <div data-body="grok"><p class="quiet">Carregando…</p></div>
+      </section>
+      <section class="panel all" aria-labelledby="t-cerebros">
+        <div class="title"><h2 id="t-cerebros">Quem pode responder</h2><button type="button" data-do="ai.status">Testar agora</button></div>
+        <div data-body="cerebros"><p class="quiet">Carregando…</p></div>
+      </section>
     </div>
   </div>
   <div class="view" id="v-tarefas" hidden>
-    <div class="band">
-      <section aria-labelledby="t-tarefas">
-        <h1 id="t-tarefas">Tarefas neste nó</h1>
+    <header class="head">
+      <div><h1>Tarefas</h1><p>Trabalho que entra na fila e fica registrado.</p></div>
+      <div class="orders"><button type="button" data-do="tasks.submit" class="main">Criar tarefa</button><button type="button" data-do="tasks.run">Rodar a fila</button><button type="button" data-do="scheduler.run">Rodar no melhor aparelho</button><button type="button" data-do="scheduler.explain">Onde rodaria?</button></div>
+    </header>
+    <div class="deck one">
+      <section class="panel all" aria-labelledby="t-tarefas">
+        <div class="title"><h2 id="t-tarefas">Neste aparelho</h2></div>
         <div data-body="tarefas"><p class="quiet">Carregando…</p></div>
       </section>
-      <section aria-labelledby="t-saida">
-        <h2 id="t-saida">Pedidos a outros nós</h2>
+      <section class="panel all" aria-labelledby="t-saida">
+        <div class="title"><h2 id="t-saida">Pedidos a outros aparelhos</h2></div>
         <div data-body="saida"><p class="quiet">Carregando…</p></div>
       </section>
     </div>
   </div>
   <div class="view" id="v-mesh" hidden>
     <section class="hero" aria-labelledby="t-mesh">
-      <div class="lead">
-        <h1 id="t-mesh">Mesh</h1>
-        <div data-body="frota"><p class="quiet">Carregando…</p></div>
-      </div>
-      <div class="scene" data-body="mapa"></div>
+      <h1 id="t-mesh">Mesh</h1>
+      <div data-body="frota"><p class="quiet">Carregando…</p></div>
+      <div class="orders"><button type="button" data-do="node.check" class="main">Medir quem está no ar</button><button type="button" data-do="node.submit">Mandar tarefa</button><button type="button" data-do="node.identity">Ver identidade</button><button type="button" data-do="node.sync">Reenviar pedidos</button></div>
     </section>
-    <div class="band">
-      <section aria-labelledby="t-pares">
-        <h2 id="t-pares">Aparelhos</h2>
+    <div class="deck one">
+      <section class="panel all" aria-labelledby="t-pares">
+        <div class="title"><h2 id="t-pares">Aparelhos</h2></div>
         <div data-body="pares"><p class="quiet">Carregando…</p></div>
       </section>
     </div>
   </div>
   <div class="view" id="v-ia" hidden>
-    <div class="band">
-      <section aria-labelledby="t-ia">
-        <h1 id="t-ia">Quem responde pela IA</h1>
+    <div class="talk">
+      <section class="panel chat" aria-labelledby="t-conversa">
+        <div class="title"><h1 id="t-conversa">Conversa</h1><button type="button" class="plain" id="limpar">Apagar conversa</button></div>
+        <div data-body="conversa" id="falas" role="log" aria-live="polite"><p class="quiet">Carregando…</p></div>
+        <form id="pergunta" autocomplete="off">
+          <textarea id="texto" rows="2" aria-label="Sua pergunta" placeholder="Escreva aqui. Enter envia, Shift+Enter quebra a linha."></textarea>
+          <button type="submit" class="main" id="enviar">Enviar</button>
+          <label class="tick" id="l-sair"><input type="checkbox" id="sair"> <span id="d-sair"></span></label>
+          <label class="tick" id="l-pesado"><input type="checkbox" id="pesado"> <span>Pode rodar modelo pesado neste celular</span></label>
+        </form>
+      </section>
+      <section class="panel" aria-labelledby="t-ia">
+        <div class="title"><h2 id="t-ia">Quem responde</h2><button type="button" data-do="ai.status">Testar agora</button></div>
         <div data-body="ia"><p class="quiet">Carregando…</p></div>
       </section>
     </div>
   </div>
+  <div class="view" id="v-acoes" hidden>
+    <header class="head">
+      <div><h1>Ações</h1><p>Tudo o que o ryx faz, com botão. O que muda algo mostra antes o que vai acontecer.</p></div>
+    </header>
+    <div class="deck one">
+      <section class="panel all" aria-label="Lista de ações">
+        <input type="search" id="achar-acao" aria-label="Filtrar ações" placeholder="Filtrar ações" autocomplete="off">
+        <div data-body="acoes"><p class="quiet">Carregando…</p></div>
+      </section>
+      <section class="panel all" aria-labelledby="t-execucoes">
+        <div class="title"><h2 id="t-execucoes">Últimas execuções</h2></div>
+        <div data-body="execucoes"><p class="quiet">Carregando…</p></div>
+      </section>
+    </div>
+  </div>
+  <div class="view" id="v-processos" hidden>
+    <header class="head">
+      <div><h1>Processos</h1><p>O que está rodando agora, do que mais usa o processador para o que menos usa.</p></div>
+    </header>
+    <div class="deck one">
+      <section class="panel all" aria-labelledby="t-processos">
+        <div class="title"><h2 id="t-processos">Rodando agora</h2></div>
+        <div data-body="processos"><p class="quiet">Carregando…</p></div>
+      </section>
+    </div>
+  </div>
+  <div class="view" id="v-backups" hidden>
+    <header class="head">
+      <div><h1>Backups</h1><p>Cópias da config e do estado do ryx, com soma de verificação.</p></div>
+      <div class="orders"><button type="button" data-do="backup.create" class="main">Fazer backup</button><button type="button" data-do="backup.prune">Apagar antigos</button></div>
+    </header>
+    <div class="deck one">
+      <section class="panel all" aria-labelledby="t-backups">
+        <div class="title"><h2 id="t-backups">Guardados neste aparelho</h2></div>
+        <div data-body="backups"><p class="quiet">Carregando…</p></div>
+      </section>
+    </div>
+  </div>
   <div class="view" id="v-sistema" hidden>
+    <header class="head">
+      <div><h1>Sistema</h1><p>Saúde do aparelho e do que o ryx precisa.</p></div>
+      <div class="orders"><button type="button" data-do="doctor" class="main">Diagnóstico completo</button><button type="button" data-do="packages.check">Conferir pacotes</button><button type="button" data-do="packages.install">Instalar o que falta</button></div>
+    </header>
     <nav class="parts" aria-label="Partes de Sistema">
       <a href="#sistema">Checagens</a>
       <a href="#politicas">Políticas</a>
       <a href="#compatibilidade">Compatibilidade</a>
     </nav>
-    <div class="band split">
-      <section aria-labelledby="t-checagens">
-        <h1 id="t-checagens">Checagens</h1>
+    <div class="deck">
+      <section class="panel wide" aria-labelledby="t-checagens">
+        <div class="title"><h2 id="t-checagens">Checagens</h2></div>
         <div data-body="checagens"><p class="quiet">Carregando…</p></div>
       </section>
-      <section aria-labelledby="t-capacidades">
-        <h2 id="t-capacidades">Capacidades</h2>
+      <section class="panel" aria-labelledby="t-capacidades">
+        <div class="title"><h2 id="t-capacidades">Capacidades</h2></div>
         <div data-body="capacidades"><p class="quiet">Carregando…</p></div>
+      </section>
+      <section class="panel all" aria-labelledby="t-app">
+        <div class="title"><h2 id="t-app">App no celular</h2></div>
+        <div data-body="app"></div>
+      </section>
+      <section class="panel all" aria-labelledby="t-fundo">
+        <div class="title"><h2 id="t-fundo">Imagem de fundo</h2></div>
+        <p class="quiet">Escolha uma imagem sua. Ela fica guardada só neste aparelho.</p>
+        <div class="orders"><label class="file"><input type="file" id="arquivo" accept="image/png,image/jpeg,image/webp"><span>Escolher imagem</span></label><button type="button" id="sem-fundo">Tirar imagem</button></div>
       </section>
     </div>
   </div>
   <div class="view" id="v-politicas" hidden>
+    <header class="head">
+      <div><h1>Políticas</h1><p>Os limites que protegem este aparelho.</p></div>
+      <div class="orders"><button type="button" data-do="automation.run" class="main">Rodar uma rotina</button><button type="button" data-do="automation.boot.install">Rodar a fila ao ligar</button></div>
+    </header>
     <nav class="parts" aria-label="Partes de Sistema">
       <a href="#sistema">Checagens</a>
       <a href="#politicas">Políticas</a>
       <a href="#compatibilidade">Compatibilidade</a>
     </nav>
-    <div class="band">
-      <section aria-labelledby="t-politicas">
-        <h1 id="t-politicas">Políticas</h1>
+    <div class="deck one">
+      <section class="panel all" aria-labelledby="t-limites">
+        <div class="title"><h2 id="t-limites">Limites</h2></div>
         <div data-body="limites"><p class="quiet">Carregando…</p></div>
       </section>
-      <section aria-labelledby="t-rotinas">
-        <h2 id="t-rotinas">Rotinas de automação</h2>
+      <section class="panel all" aria-labelledby="t-rotinas">
+        <div class="title"><h2 id="t-rotinas">Rotinas de automação</h2></div>
         <div data-body="rotinas"><p class="quiet">Carregando…</p></div>
       </section>
-      <section aria-labelledby="t-modulos">
-        <h2 id="t-modulos">Módulos</h2>
+      <section class="panel all" aria-labelledby="t-modulos">
+        <div class="title"><h2 id="t-modulos">Módulos</h2></div>
         <div data-body="modulos"><p class="quiet">Carregando…</p></div>
       </section>
     </div>
   </div>
   <div class="view" id="v-compatibilidade" hidden>
+    <header class="head">
+      <div><h1>Compatibilidade</h1><p>O que este aparelho tem e o que isso libera.</p></div>
+    </header>
     <nav class="parts" aria-label="Partes de Sistema">
       <a href="#sistema">Checagens</a>
       <a href="#politicas">Políticas</a>
       <a href="#compatibilidade">Compatibilidade</a>
     </nav>
-    <div class="band">
-      <section aria-labelledby="t-compatibilidade">
-        <h1 id="t-compatibilidade">Compatibilidade</h1>
+    <div class="deck one">
+      <section class="panel all" aria-labelledby="t-plataforma">
+        <div class="title"><h2 id="t-plataforma">Detectado</h2></div>
         <div data-body="plataforma"><p class="quiet">Carregando…</p></div>
       </section>
-      <section aria-labelledby="t-efeitos">
-        <h2 id="t-efeitos">O que isso libera ou bloqueia</h2>
+      <section class="panel all" aria-labelledby="t-efeitos">
+        <div class="title"><h2 id="t-efeitos">O que isso libera ou bloqueia</h2></div>
         <div data-body="efeitos"><p class="quiet">Carregando…</p></div>
       </section>
     </div>
   </div>
   <div class="view" id="v-registro" hidden>
-    <div class="band">
-      <section aria-labelledby="t-registro">
-        <h1 id="t-registro">Registro</h1>
+    <header class="head">
+      <div><h1>Registro</h1><p>Do ryx e de cada serviço.</p></div>
+    </header>
+    <div class="deck one">
+      <section class="panel all" aria-label="Linhas do registro">
         <div class="tools">
           <div class="filters" id="fontes" role="group" aria-label="De quem é o registro"></div>
           <input type="search" id="achar" aria-label="Filtrar as linhas" placeholder="Filtrar as linhas" autocomplete="off">
@@ -170,8 +326,8 @@
       </section>
     </div>
   </div>
+  <footer id="versao"></footer>
 </main>
-<footer><p lang="en">MANY DEVICES. ONE SWARM. YOUR RULES.</p><p id="versao"></p></footer>
 <svg id="svg" hidden aria-hidden="true"></svg>
 <dialog id="confirma" aria-labelledby="t-confirma">
   <h2 id="t-confirma"></h2>
@@ -181,10 +337,37 @@
     <button type="button" id="confirmar" disabled></button>
   </div>
 </dialog>
+<dialog id="acao" aria-labelledby="t-acao">
+  <h2 id="t-acao"></h2>
+  <p class="quiet" id="sobre-acao"></p>
+  <form id="corpo-acao"></form>
+  <div class="actions">
+    <button type="button" id="fechar">Fechar</button>
+    <button type="button" id="parar" hidden>Parar</button>
+    <button type="submit" form="corpo-acao" id="fazer"></button>
+  </div>
+</dialog>
 <dialog id="busca" aria-label="Buscar">
-  <input type="text" id="termo" aria-label="Comando, serviço ou página" placeholder="Comando, serviço ou página" autocomplete="off" aria-controls="achados">
+  <input type="text" id="termo" aria-label="Ação, serviço, página ou comando" placeholder="Ação, serviço, página ou comando" autocomplete="off" aria-controls="achados">
   <ul id="achados"></ul>
-  <p class="meta" id="dica">Comando é copiado, não rodado: o painel só mostra o que existe.</p>
+  <p class="meta" id="dica">Ação abre aqui. Comando é só copiado, para colar no terminal.</p>
+</dialog>
+<dialog id="menu" aria-label="Todas as seções">
+  <ul>
+    <li><a href="#servidor"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v5H4zM4 14h16v5H4zM7.5 7.5h.01M7.5 16.5h.01"/></svg><span>Servidor</span></a></li>
+    <li><a href="#servicos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8M7 6.5a7.5 7.5 0 1 0 10 0"/></svg><span>Serviços</span></a></li>
+    <li><a href="#loja"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9h14l-1 11H6zM8.5 9V7a3.5 3.5 0 0 1 7 0v2M9.5 13v.01M14.5 13v.01"/></svg><span>Loja</span></a></li>
+    <li><a href="#agentes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3M6 8h12v10H6zM3 12v3M21 12v3M9.5 12v1.5M14.5 12v1.5M9 21h6"/></svg><span>Agentes</span></a></li>
+    <li><a href="#bots"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 4L3 11l6 2.5M21 4l-3 15-9-5.5M21 4L9 13.500v6l3.200-3.700"/></svg><span>Bots</span></a></li>
+    <li><a href="#tarefas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6l1.5 1.5L8 5M4 12.5L5.5 14 8 11.5M4 19l1.5 1.5L8 18M12 6.5h8M12 13h8M12 19.5h8"/></svg><span>Tarefas</span></a></li>
+    <li><a href="#mesh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6v8H9zM3 14h5v7H3zM16 14h5v7h-5zM12 11v3M12 14H8M12 14h4"/></svg><span>Mesh</span></a></li>
+    <li><a href="#ia"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H11l-4 4v-4H4zM9 10.5h.01M15 10.5h.01"/></svg><span>Conversa</span></a></li>
+    <li><a href="#acoes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3L5 14h6l-1 7 9-12h-6z"/></svg><span>Ações</span></a></li>
+    <li><a href="#processos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg><span>Processos</span></a></li>
+    <li><a href="#backups"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v4H4zM5.5 9v10h13V9M10 13h4"/></svg><span>Backups</span></a></li>
+    <li><a href="#sistema"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span>Sistema</span></a></li>
+    <li><a href="#registro"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM7.5 9.5L10 12l-2.5 2.5M12.5 15H16"/></svg><span>Registro</span></a></li>
+  </ul>
 </dialog>
 </body>
 </html>

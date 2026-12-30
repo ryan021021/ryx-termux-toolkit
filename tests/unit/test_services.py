@@ -197,6 +197,22 @@ class ServerCommandTest(RunitCase):
         self.ryx("remove", "site", "--apply", "--yes")
         self.assertEqual(self.unit.names(), [])
 
+    def test_por_no_ar_cadastra_liga_e_nao_toca_no_que_nao_e_do_ryx(self):
+        command = server.own_command("agents", "run")
+        self.assertIn("-P", command)
+        notes = ["so aqui"]
+        self.assertFalse(server.host(self.ctx, "agentes", command, self.home, True, False, notes))
+        self.assertIn("  so aqui", self.lines)
+        self.assertEqual(self.unit.names(), [])
+        for _again in range(2):
+            self.assertTrue(server.host(self.ctx, "agentes", command, self.home, True, True, []))
+        info = self.unit.info("agentes")
+        self.assertEqual((info.state, info.enabled), ("RUNNING", True))
+        (self.unit.root / "alheio").mkdir()
+        write(self.unit.root / "alheio" / "run", "#!/bin/sh\n")
+        with self.assertRaisesRegex(UserError, "não é do ryx"):
+            server.host(self.ctx, "alheio", command, self.home, True, True, [])
+
     def test_parar_o_sshd_avisa(self):
         (self.unit.root / "sshd").mkdir()
         self.assertIn("ninguém entra por SSH", self.ryx("stop", "sshd")[1])

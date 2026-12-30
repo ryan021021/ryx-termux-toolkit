@@ -4,6 +4,7 @@ Regras deste arquivo:
 - `rules` e `llama` não saem do aparelho: o único endereço aceito é o loopback, por IP, sem proxy.
 - `claude` sai do aparelho e gasta: nasce desligado, tem teto por pergunta e `external` avisa a CLI.
 - `colab` sai do aparelho, para o servidor que a pessoa ligou: só HTTPS, com `external` ligado.
+- `grok` sai do aparelho e gasta: só existe com a chave guardada, e tem teto diário de perguntas.
 - Falha é falha. Não existe troca automática para outro adaptador, pago ou não.
 - Texto de modelo é entrada não confiável: passa por `clean` antes da tela e por `parse_action`
   antes de virar proposta. Nada aqui executa o que o modelo escreveu.
@@ -28,6 +29,7 @@ from decimal import ROUND_DOWN, Decimal
 from typing import Any, Protocol
 from urllib.parse import urlsplit
 
+from ryx import grok as xai
 from ryx.colab import MAX_REPLY_TOKENS, Settings
 from ryx.config import is_local_url
 from ryx.taskqueue import KINDS, TaskError
@@ -366,7 +368,7 @@ class LlamaServer:
 # ---------------------------------------------------------------- modelo no Colab
 
 
-_COLAB_SYSTEM = "Responda em português, direto e sem inventar. Se não souber, diga que não sabe."
+SYSTEM = "Responda em português, direto e sem inventar. Se não souber, diga que não sabe."
 
 
 class Colab(LlamaServer):
@@ -413,12 +415,14 @@ class Colab(LlamaServer):
             return Status(UNAVAILABLE if exc.retry else FAILED, str(exc))
         return Status(HEALTHY, "responde; o token e a geração só são provados ao usar", name)
 
-    def chat(self, messages: Sequence[Mapping[str, str]], max_tokens: int) -> Reply:
+    def chat(
+        self, messages: Sequence[Mapping[str, str]], max_tokens: int, system: str = SYSTEM
+    ) -> Reply:
         if not self._url:
             raise ProviderError("invalid", "colab não configurado: rode ryx ai colab-set")
         body = {
             "model": self._model,
-            "messages": [{"role": "system", "content": _COLAB_SYSTEM}, *messages],
+            "messages": [{"role": "system", "content": system}, *messages],
             "max_tokens": max_tokens,
             "temperature": 0.6,
             "stream": False,
@@ -449,6 +453,100 @@ class Colab(LlamaServer):
 
     def propose(self, request: str) -> Reply:
         raise ProviderError("unsupported", "o adaptador colab não propõe tarefa")
+
+
+# ---------------------------------------------------------------- Grok
+
+
+TICKS_PER_USD = 10_000_000_000
+
+
+class Grok(LlamaServer):
+    """API da xAI, com a chave que a pessoa guardou. `spend` conta e barra antes de cada pedido."""
+
+    name = "grok"
+    supports = frozenset({GENERATE, CHAT})
+    external = True
+    top_tokens = xai.MAX_REPLY_TOKENS
+    who = "Grok"
+    auth_hint = "a xAI recusou a chave: rode ryx ai grok-set"
+
+    def __init__(
+        self,
+        saved: xai.Settings | None,
+        timeout_s: float,
+        spend: Callable[[], None] = lambda: None,
+        url: str = xai.URL,
+    ) -> None:
+        super().__init__(url if saved else "", timeout_s, saved.key if saved else "")
+        self._model = saved.model if saved else ""
+        self._spend = spend
+        self.default_tokens = saved.max_tokens if saved else DEFAULT_TOKENS
+
+    def _connection(self, timeout: float) -> http.client.HTTPConnection:
+        where = urlsplit(self._url)
+        if where.scheme == "https" and where.hostname:
+            return http.client.HTTPSConnection(where.hostname, where.port or 443, timeout=timeout)
+        return super()._connection(timeout)
+
+    def probe(self) -> Status:
+        """Lista os modelos da chave: prova a chave sem gerar nada."""
+        if not self._url:
+            hint = "gasta a sua conta da xAI; ligue com: ryx ai grok-set --apply --yes"
+            return Status(CONFIGURATION_REQUIRED, hint)
+        try:
+            items = self._call("GET", "/v1/models", None, PROBE_TIMEOUT_S * 3).get("data")
+        except ProviderError as exc:
+            if exc.code == "auth":
+                return Status(AUTHENTICATION_REQUIRED, str(exc))
+            return Status(UNAVAILABLE if exc.retry else FAILED, str(exc))
+        names = [x.get("id") for x in items if isinstance(x, dict)] if type(items) is list else []
+        if names and self._model not in names:
+            return Status(DEGRADED, f"a chave vale, mas a xAI não lista o modelo {self._model}")
+        return Status(HEALTHY, "a chave vale; a geração só é provada ao usar", self._model)
+
+    def chat(
+        self, messages: Sequence[Mapping[str, str]], max_tokens: int, system: str = SYSTEM
+    ) -> Reply:
+        if not self._url:
+            raise ProviderError("invalid", "grok não configurado: rode ryx ai grok-set")
+        self._spend()
+        body = {
+            "model": self._model,
+            "instructions": system,
+            "input": [{"role": item["role"], "content": item["content"]} for item in messages],
+            "max_output_tokens": max_tokens,
+            "store": False,  # a xAI não guarda a conversa para depois
+        }
+        data = self._call("POST", "/v1/responses", body, self._timeout)
+        output = data.get("output")
+        parts = []
+        for item in output if isinstance(output, list) else []:
+            content = item.get("content") if isinstance(item, dict) else None
+            if not isinstance(content, list) or item.get("type") != "message":
+                continue
+            parts += [x.get("text") for x in content if isinstance(x, dict)]
+        text = "\n".join(part for part in parts if isinstance(part, str)).strip()
+        stop = {"completed": "end", "incomplete": "limit"}.get(str(data.get("status")), "unknown")
+        if not text:
+            why = "o modelo gastou o teto pensando: aumente --max-tokens"
+            raise ProviderError("bad_response", why if stop == "limit" else "resposta sem texto")
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        ticks = _count(usage.get("cost_in_usd_ticks"))
+        return Reply(
+            clean(text),
+            stop,
+            _count(usage.get("input_tokens", usage.get("prompt_tokens"))),
+            _count(usage.get("output_tokens", usage.get("completion_tokens"))),
+            None if ticks is None else ticks / TICKS_PER_USD,
+        )
+
+    def generate(self, prompt: str, max_tokens: int) -> Reply:
+        check_prompt(prompt, max_tokens, self.top_tokens)
+        return self.chat([{"role": "user", "content": prompt}], max_tokens)
+
+    def propose(self, request: str) -> Reply:
+        raise ProviderError("unsupported", "o adaptador grok não propõe tarefa")
 
 
 # ---------------------------------------------------------------- Claude Code
@@ -576,9 +674,10 @@ class ClaudeCode:
             float(cost) if valid else None,
         )
 
-    def generate(self, prompt: str, max_tokens: int) -> Reply:
+    def generate(self, prompt: str, max_tokens: int, system: str = "") -> Reply:
         """`max_tokens` não se aplica: quem limita é o teto de gasto."""
-        system = "Responda ao pedido em texto simples. Você não tem ferramentas nem arquivos."
+        plain = "Responda ao pedido em texto simples. Você não tem ferramentas nem arquivos."
+        system = f"{plain}\n{system}" if system else plain
         data = self._ask(system, prompt, [])
         text = data.get("result")
         if not isinstance(text, str) or not text.strip():
@@ -594,7 +693,12 @@ class ClaudeCode:
 
 
 def build(
-    name: str, settings: Mapping[str, Any], env: Mapping[str, str], colab: Settings | None = None
+    name: str,
+    settings: Mapping[str, Any],
+    env: Mapping[str, str],
+    colab: Settings | None = None,
+    grok: xai.Settings | None = None,
+    spend: Callable[[], None] = lambda: None,
 ) -> Provider:
     if name == "rules":
         return Rules()
@@ -604,4 +708,6 @@ def build(
         return Colab(colab, settings["timeout_seconds"])
     if name == "claude":
         return ClaudeCode(settings["claude_max_usd"], settings["timeout_seconds"], env)
+    if name == "grok":
+        return Grok(grok, settings["timeout_seconds"], spend)
     raise ProviderError("invalid", f"adaptador desconhecido: {name!r}")

@@ -7,13 +7,15 @@ import getpass
 import secrets
 import sys
 
+from ryx.config import AI_ADAPTERS
 from ryx.locks import LockBusy, exclusive
-from ryx.modules import UserError, add_apply_flags
+from ryx.modules import UserError, add_apply_flags, server
 from ryx.permissions import Risk, decide
 from ryx.registry import Context, ModuleSpec
 
 SPEC = ModuleSpec("bot", "bot do Telegram: ver o aparelho e mandar nos serviços, só para você")
-SERVICE_HINT = "ryx server create bot --apply --yes --exec ryx bot run"
+SERVICE_HINT = "ryx bot serve --apply --yes"
+BRAINS = tuple(name for name in AI_ADAPTERS if name != "rules")  # rules não escreve texto
 
 
 def add_parser(subparsers: argparse._SubParsersAction) -> None:
@@ -23,6 +25,17 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     add_apply_flags(actions.add_parser("setup", help="guarda o token e reconhece você como dono"))
     actions.add_parser("run", help="atende até ser encerrado; feito para rodar como serviço")
     add_apply_flags(actions.add_parser("remove", help="apaga o token e o dono deste aparelho"))
+    add_apply_flags(actions.add_parser("serve", help="deixa o bot no ar, como serviço"))
+    brain = actions.add_parser("brain", help="escolhe a IA que responde no Telegram")
+    brain.add_argument("adapter", choices=("off", *BRAINS), help="off desliga")
+    brain.add_argument(
+        "--allow",
+        choices=("sim", "nao"),
+        default="nao",
+        help="libera sair do aparelho (colab, claude, grok) ou rodar modelo aqui (llama)",
+    )
+    brain.add_argument("--daily", type=int, default=100, help="teto de perguntas por dia")
+    add_apply_flags(brain)
 
 
 def _setup(ctx: Context, args: argparse.Namespace) -> int:
@@ -58,7 +71,36 @@ def _setup(ctx: Context, args: argparse.Namespace) -> int:
     ctx.logger.info("bot configurado")
     ctx.out(f"@{username} configurado; ainda não está no ar")
     ctx.out(f"para deixar como serviço: {SERVICE_HINT}")
-    ctx.out("depois: ryx server start bot --apply --yes && ryx server enable bot --apply --yes")
+    return 0
+
+
+def _brain(ctx: Context, args: argparse.Namespace) -> int:
+    from ryx import bot
+
+    path = bot.ai_path(ctx.paths)
+    decision = decide(Risk.SENSITIVE, args.apply, args.yes)
+    if args.adapter == "off":
+        if not decision.execute:
+            ctx.out(f"[simulação] desligar a IA do bot ({decision.reason})")
+            return 0
+        path.unlink(missing_ok=True)
+        ctx.out("bot: IA desligada; os comandos continuam")
+        return 0
+    here = args.adapter == "llama"
+    if args.allow != "sim":
+        why = "roda modelo neste celular" if here else "manda a conversa para fora do aparelho"
+        raise UserError(f"{args.adapter} {why}; libere com --allow sim")
+    if not 1 <= args.daily <= bot.MAX_AI_DAILY:
+        raise UserError(f"--daily: use de 1 a {bot.MAX_AI_DAILY}")
+    if not decision.execute:
+        ctx.out(f"[simulação] a IA {args.adapter} passa a responder no bot ({decision.reason}):")
+        ctx.out("  só para você, só com texto; ela não vê o aparelho nem executa nada")
+        ctx.out(f"  até {args.daily} perguntas por dia")
+        if not here:
+            ctx.out("  a conversa vai para esse serviço e pode custar na sua conta")
+        return 0
+    bot.save_ai(ctx.paths, args.adapter, not here, here, args.daily)
+    ctx.out(f"bot: {args.adapter} responde as mensagens sem barra, a partir de agora")
     return 0
 
 
@@ -87,6 +129,14 @@ def run(args: argparse.Namespace, ctx: Context) -> int:
         return _setup(ctx, args)
     if args.action == "run":
         return _run(ctx)
+    if args.action == "brain":
+        return _brain(ctx, args)
+    if args.action == "serve":
+        if bot.load(ctx.paths) is None:
+            raise UserError("configure antes, num terminal: ryx bot setup --apply --yes")
+        command, home = server.own_command("bot", "run"), ctx.paths.home
+        server.host(ctx, "bot", command, home, args.apply, args.yes, ["só responde a você"])
+        return 0
     path = bot.secret_path(ctx.paths)
     if args.action == "status":
         saved = bot.load(ctx.paths)
@@ -95,6 +145,8 @@ def run(args: argparse.Namespace, ctx: Context) -> int:
         else:
             ctx.out(f"bot: @{saved['username']}, com dono; não conferi com o Telegram")
             ctx.out("se está no ar: ryx server list")
+        brain = bot.load_ai(ctx.paths)
+        ctx.out(f"IA do bot: {brain['adapter'] if brain else 'desligada'}")
         return 0
     if not path.exists():
         ctx.out("bot: nada a apagar")

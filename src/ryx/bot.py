@@ -1,6 +1,7 @@
 """O bot do Telegram: uma pessoa só, lista fechada de pedidos (ADR-0015).
 
-- Não há texto livre que vire comando, nem no shell nem num modelo de IA.
+- Texto livre nunca vira comando. Se a pessoa ligar a IA do bot, ele vai para o modelo escolhido, e
+  a resposta volta como texto: o que o modelo escreve não aperta botão nem chama serviço.
 - Quem lê e quem manda nos serviços é `panel_data.Service`, a mesma classe do painel, com simulação,
   hash do plano e `permissions.decide`.
 - Mudança pede um segundo toque. A confirmação vale uma vez, por dois minutos, e só na memória: se o
@@ -13,14 +14,19 @@ import json
 import logging
 import os
 import secrets
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from ryx.modules import UserError
+from ryx.capabilities import utcnow
+from ryx.config import AI_ADAPTERS
+from ryx.logger import redact
+from ryx.modules import UserError, ai
 from ryx.panel_data import KNOWN_ERRORS, Service
 from ryx.paths import Paths
+from ryx.providers import ProviderError
 from ryx.services import FAILING, NAME_RE, RUNNING, STOPPED, UNKNOWN, ServiceInfo
 from ryx.state import save_state
 from ryx.telegram import MAX_TEXT, TOKEN_RE, Telegram, TelegramError
@@ -48,6 +54,9 @@ HELP = """Comandos:
 /registro NOME: fim do registro de um serviço
 /tarefas: últimas tarefas da fila
 /ligar NOME, /parar NOME, /religar NOME: pedem confirmação
+/limpar: esquece a conversa com a IA
+
+Mensagem sem barra vai para a IA, se você ligou uma no Termux ou no painel.
 
 Aviso sozinho quando um serviço cai ou volta.
 Cadastrar programa novo é só no Termux, com ryx server create."""
@@ -86,6 +95,48 @@ def save(paths: Paths, token: str, owner: int, username: str) -> None:
         secret_path(paths),
         {"version": VERSION, "token": token, "owner": owner, "username": username},
     )
+
+
+# ---- a IA do bot --------------------------------------------------------------------------------
+
+AI_SYSTEM = (
+    "Você conversa pelo Telegram com o dono de um servidor que roda num celular Android com "
+    "Termux. Responda em português do Brasil, em texto simples e curto, sem inventar. Você não vê "
+    "o aparelho nem executa nada: para estado e serviços, lembre os comandos /estado e /servicos."
+)
+MAX_TURNS = 12
+AI_DAILY, MAX_AI_DAILY = 100, 1000
+
+
+def ai_path(paths: Paths) -> Path:
+    return paths.state_dir / "bot-ia.json"
+
+
+def load_ai(paths: Paths) -> dict[str, Any] | None:
+    """Quem responde no Telegram; None se a IA do bot está desligada."""
+    path = ai_path(paths)
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        ok = (
+            data["version"] == VERSION
+            and data["adapter"] in AI_ADAPTERS
+            and isinstance(data["share"], bool)
+            and isinstance(data["heavy"], bool)
+            and type(data["daily"]) is int
+            and 1 <= data["daily"] <= MAX_AI_DAILY
+        )
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        ok = False
+    if not ok:
+        raise UserError(f"{path} ilegível; rode de novo: ryx bot brain")
+    return data
+
+
+def save_ai(paths: Paths, adapter: str, share: bool, heavy: bool, daily: int) -> None:
+    body = {"version": VERSION, "adapter": adapter, "share": share, "heavy": heavy, "daily": daily}
+    save_state(ai_path(paths), body)
 
 
 # ---- de quem é a mensagem -----------------------------------------------------------------------
@@ -151,7 +202,12 @@ class Bot:
         logger: logging.Logger,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
+        spawn: Callable[[Callable[[], None]], None] | None = None,
     ) -> None:
+        self._spawn = spawn or (lambda work: threading.Thread(target=work, daemon=True).start())
+        self._talk: list[dict[str, str]] = []
+        self._thinking = threading.Lock()  # uma resposta por vez; os comandos seguem atendendo
+        self._asked = ("", 0)  # dia e quantas perguntas
         self.api, self.owner, self.service, self.logger = api, owner, service, logger
         self._clock, self._sleep = clock, sleep
         self._pending: dict[str, tuple[str, str, str, float]] = {}
@@ -257,6 +313,8 @@ class Bot:
         text = message.get("text")
         words = text.split() if isinstance(text, str) else []
         command = words[0].partition("@")[0].lower() if words else ""
+        if words and not command.startswith("/") and self._ask_model(text.strip()):
+            return
         self._answer(command.removeprefix("/") if command.startswith("/") else "", words[1:])
 
     def _press(self, query: dict[str, Any]) -> None:
@@ -292,6 +350,9 @@ class Bot:
                 reads[command]()
             elif command == "registro":
                 self._log(self._name(args))
+            elif command == "limpar":
+                self._talk = []
+                self._say("Conversa esquecida.")
             elif command in VERBS:
                 self._ask(VERBS[command][0], self._name(args))
             else:
@@ -307,6 +368,57 @@ class Bot:
 
     def _say(self, text: str, buttons: Buttons | None = None) -> None:
         self.api.send(self.owner, text, buttons)
+
+    # ---- conversa com a IA ----------------------------------------------------------------------
+
+    def _ask_model(self, text: str) -> bool:
+        """False se a IA do bot está desligada: aí vale a ajuda de sempre."""
+        try:
+            brain = load_ai(self.service.ctx.paths)
+        except UserError as exc:
+            self._say(f"Não deu: {exc}")
+            return True
+        if brain is None:
+            return False
+        today = utcnow().date().isoformat()
+        count = self._asked[1] if self._asked[0] == today else 0
+        if count >= brain["daily"]:
+            self._say(f"Cheguei ao teto de {brain['daily']} perguntas de hoje.")
+            return True
+        if not self._thinking.acquire(blocking=False):
+            self._say("Ainda estou respondendo a anterior.")
+            return True
+        self._asked = (today, count + 1)
+        try:
+            self._spawn(lambda: self._think(brain, text))
+        except BaseException:
+            self._thinking.release()
+            raise
+        return True
+
+    def _think(self, brain: dict[str, Any], text: str) -> None:
+        try:
+            talk = self._talk  # /limpar troca a lista; resposta de conversa apagada não entra
+            sent = [*talk, {"role": "user", "content": text}]
+            try:
+                ctx, flags = self.service.settings()
+                if not flags.get("ai", False):
+                    raise UserError("módulo ai desligado em modules.toml")
+                env, share, heavy = os.environ, brain["share"], brain["heavy"]
+                found = ai.converse(ctx, brain["adapter"], sent, env, share, heavy, AI_SYSTEM)
+            except (*KNOWN_ERRORS, ProviderError, OSError) as exc:
+                self._say(f"Não deu: {exc}")
+                return
+            answer = found.text.strip()
+            talk += [sent[-1], {"role": "assistant", "content": answer}]
+            del talk[: -2 * MAX_TURNS]
+            self._say(redact(answer))
+        except TelegramError as exc:
+            self.logger.warning("bot: não consegui responder: %s", exc)
+        except Exception as exc:
+            self.logger.error("bot: a IA falhou (%s)", type(exc).__name__)
+        finally:
+            self._thinking.release()
 
     # ---- leituras -------------------------------------------------------------------------------
 

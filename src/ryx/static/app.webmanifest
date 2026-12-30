@@ -1,0 +1,22 @@
+{
+  "id": "/",
+  "name": "KRAKEN MESH",
+  "short_name": "Kraken",
+  "description": "O servidor deste celular",
+  "lang": "pt-BR",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#080d0b",
+  "theme_color": "#080d0b",
+  "icons": [
+    { "src": "/icone-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icone-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icone-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Loja", "url": "/#loja" },
+    { "name": "Agentes", "url": "/#agentes" },
+    { "name": "Conversa", "url": "/#ia" }
+  ]
+}

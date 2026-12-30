@@ -11,3 +11,6 @@ node = true
 scheduler = true
 panel = true
 bot = true
+store = true
+agents = true
+app = true

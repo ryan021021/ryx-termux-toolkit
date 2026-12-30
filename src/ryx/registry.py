@@ -24,6 +24,9 @@ MODULE_NAMES = [
     "scheduler",
     "panel",
     "bot",
+    "store",
+    "agents",
+    "app",
 ]
 
 

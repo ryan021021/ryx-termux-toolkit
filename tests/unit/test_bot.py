@@ -145,6 +145,75 @@ class OwnerTest(BotCase):
         self.assertIn("diga o nome", self.say("/registro ../../etc/passwd")[1])
 
 
+class BrainTest(BotCase):
+    """A IA do bot recebe texto e devolve texto: nada do que ela escreve vira ordem."""
+
+    def setUp(self):
+        super().setUp()
+        write(self.ctx.paths.config_dir / "config.toml", "")
+        self.bot._spawn = lambda work: work()
+        self.replies, self.talks = ["/parar site"], []
+
+        def converse(_ctx, _name, sent, *_rest):
+            self.talks.append([item["content"] for item in sent])
+            found = self.replies.pop(0) if self.replies else "ok"
+            if isinstance(found, Exception):
+                raise found
+            return mock.Mock(text=found)
+
+        patch = mock.patch.object(bot.ai, "converse", converse)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def on(self, daily=10):
+        bot.save_ai(self.ctx.paths, "grok", True, False, daily)
+
+    def test_desligada_nao_pergunta_a_ninguem(self):
+        self.say("oi")
+        self.assertEqual(self.talks, [])
+
+    def test_resposta_com_comando_e_so_texto(self):
+        self.on()
+        self.unit.act("site", "start")
+        _chat, text, buttons = self.say("o que eu faço?")
+        self.assertEqual((text, buttons), ("/parar site", None))
+        self.assertEqual(list(self.sv.up), ["site"])
+
+    def test_lembra_da_conversa_e_esquece_quando_mandam(self):
+        self.on()
+        self.say("um")
+        self.say("dois")
+        self.assertEqual(self.talks[-1], ["um", "/parar site", "dois"])
+        self.say("/limpar")
+        self.say("tres")
+        self.assertEqual(self.talks[-1], ["tres"])
+
+    def test_teto_do_dia_e_uma_por_vez(self):
+        self.on(daily=2)
+        waiting = []
+        self.bot._spawn = waiting.append
+        self.bot.handle(message("um"))
+        self.assertIn("respondendo a anterior", self.say("dois")[1])
+        waiting.pop()()
+        self.bot.handle(message("tres"))
+        waiting.pop()()
+        self.assertIn("teto de 2", self.say("quatro")[1])
+        self.assertEqual(len(self.talks), 2)
+
+    def test_falha_avisa_e_solta_a_vez(self):
+        self.on()
+        self.replies = [UserError("sem chave"), RuntimeError("detalhe interno")]
+        self.assertIn("sem chave", self.say("um")[1])
+        self.bot.handle(message("dois"))
+        self.assertNotIn("detalhe", self.api.sent[-1][1])
+        self.assertEqual(self.say("tres")[1], "ok")
+
+    def test_estranho_nao_gasta_a_ia(self):
+        self.on()
+        self.bot.handle(message("oi", STRANGER))
+        self.assertEqual((self.talks, self.api.sent), ([], []))
+
+
 class ReadTest(BotCase):
     def test_estado_servicos_registro_e_tarefas(self):
         self.assertIn("Serviços no ar: 0 de 1", self.say("/estado")[1])
@@ -372,6 +441,29 @@ class SecretTest(unittest.TestCase):
         self.assertTrue(self.path.exists())
         self.run_cli("remove", apply=True, yes=True)
         self.assertFalse(self.path.exists())
+
+    def test_ia_do_bot_so_liga_com_a_marca_e_a_confirmacao(self):
+        def brain(adapter, allow="sim", daily=100, apply=True, yes=True):
+            args = mock.Mock(
+                action="brain", adapter=adapter, allow=allow, daily=daily, apply=apply, yes=yes
+            )
+            return cli.run(args, self.ctx)
+
+        for bad in ({"allow": "nao"}, {"daily": 0}, {"daily": bot.MAX_AI_DAILY + 1}):
+            with self.subTest(bad), self.assertRaises(UserError):
+                brain("grok", **bad)
+        brain("grok", yes=False)
+        self.assertIsNone(bot.load_ai(self.ctx.paths))
+        brain("grok")
+        found = bot.load_ai(self.ctx.paths)
+        self.assertEqual((found["adapter"], found["share"], found["heavy"]), ("grok", True, False))
+        brain("llama")
+        self.assertFalse(bot.load_ai(self.ctx.paths)["share"])
+        brain("off")
+        self.assertIsNone(bot.load_ai(self.ctx.paths))
+        write(bot.ai_path(self.ctx.paths), '{"adapter": "outro"}')
+        with self.assertRaisesRegex(UserError, "ilegível"):
+            bot.load_ai(self.ctx.paths)
 
     def test_setup_exige_terminal_e_run_exige_setup(self):
         with mock.patch("sys.stdin.isatty", return_value=False):

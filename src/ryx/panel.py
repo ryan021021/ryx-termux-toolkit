@@ -16,35 +16,74 @@ import socket
 import socketserver
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from typing import Any
 from urllib.parse import parse_qs
 
-from ryx.panel_data import KNOWN_ERRORS, Service, clean
+from ryx.panel_data import KNOWN_ERRORS, MAX_BACKGROUND_BYTES, Service, clean
 from ryx.services import ACTIONS, NAME_RE
 
 HOST = "127.0.0.1"
 REQUEST_TIMEOUT_S = 10  # para o pedido inteiro chegar, não por leitura
 WRITE_TIMEOUT_S = 10
 MAX_BODY_BYTES = 1024
+MAX_BODIES = {  # o resto fica em MAX_BODY_BYTES
+    "/api/run": 4 * 1024,
+    "/api/chat/send": 32 * 1024,
+    "/api/background": MAX_BACKGROUND_BYTES,
+}
+MAX_FIELDS = 6  # os de uma ação
 MAX_CONNECTIONS = 16
 TASK_ID_RE = re.compile(r"[0-9a-f]{12}")
 PLAN_RE = re.compile(r"[0-9a-f]{64}")
-ACTION_PATHS = ("/api/tasks/cancel", "/api/server/action")
-READ_PATHS = ("/api/state", "/api/commands", "/api/server/log")
+JOB_RE = re.compile(r"[0-9a-f]{16}")
+FIELD_RE = re.compile(r"[a-z]{1,20}")
+ACTION_PATHS = (
+    "/api/tasks/cancel",
+    "/api/server/action",
+    "/api/run",
+    "/api/jobs/stop",
+    "/api/chat/send",
+    "/api/chat/clear",
+    "/api/background",
+    "/api/background/clear",
+)
+READ_PATHS = (
+    "/api/state",
+    "/api/pulse",
+    "/api/actions",
+    "/api/jobs",
+    "/api/chat",
+    "/api/commands",
+    "/api/server/log",
+    "/api/store",
+    "/api/store/search",
+    "/api/agents",
+    "/api/bots",
+    "/fundo",
+)
 CSRF_HEADER = "X-Ryx-CSRF"
+IMAGE_KINDS = ("image/webp", "image/png", "image/jpeg")
 ASSETS = {
     "/": ("panel.html", "text/html; charset=utf-8"),
     "/panel.css": ("panel.css", "text/css; charset=utf-8"),
     "/panel.js": ("panel.js", "text/javascript; charset=utf-8"),
 }
+# Só a marca, sem dado nenhum: o Android busca estes sem o cookie ao instalar o app.
+PUBLIC = {
+    "/app.webmanifest": ("app.webmanifest", "application/manifest+json"),
+    "/icone-192.png": ("icone-192.png", "image/png"),
+    "/icone-512.png": ("icone-512.png", "image/png"),
+}
+YEAR_S = 365 * 24 * 3600
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
         "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
-        "img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
+        "img-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; "
+        "frame-ancestors 'none'; "
         "require-trusted-types-for 'script'"
     ),
     "X-Content-Type-Options": "nosniff",
@@ -66,7 +105,8 @@ def load_assets() -> dict[str, tuple[bytes, str]]:
     """Lê os arquivos do próprio pacote, na partida: cópia mexida em outra pasta não entra."""
     folder = resources.files("ryx").joinpath("static")
     return {
-        path: (folder.joinpath(name).read_bytes(), kind) for path, (name, kind) in ASSETS.items()
+        path: (folder.joinpath(name).read_bytes(), kind)
+        for path, (name, kind) in {**ASSETS, **PUBLIC}.items()
     }
 
 
@@ -102,12 +142,22 @@ class PanelServer(ThreadingHTTPServer):
     allow_reuse_address = os.name != "nt"
     request_queue_size = MAX_CONNECTIONS
 
-    def __init__(self, service: Service, port: int = 0, host: str = HOST) -> None:
+    def __init__(
+        self,
+        service: Service,
+        port: int = 0,
+        host: str = HOST,
+        session: str | None = None,
+        invited: Callable[[str], bool] | None = None,
+    ) -> None:
+        """`session` é a do app: vale entre uma partida e outra, e `invited` confere o convite."""
         if host != HOST:
             raise ValueError(f"o painel só escuta em {HOST}")
         self.service = service
         self.assets = load_assets()
-        self.session = secrets.token_urlsafe(32)
+        self.lasting = session is not None
+        self.session = session or secrets.token_urlsafe(32)
+        self._invited = invited
         self.csrf = secrets.token_urlsafe(32)
         self._entry: str | None = secrets.token_urlsafe(32)
         self._entry_lock = threading.Lock()
@@ -122,12 +172,16 @@ class PanelServer(ThreadingHTTPServer):
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[:2]
 
+    def server_close(self) -> None:
+        super().server_close()
+        self.service.close()
+
     def use_entry(self, token: str) -> bool:
         with self._entry_lock:
-            if self._entry is None or not same(token, self._entry):
-                return False
-            self._entry = None
-            return True
+            if self._entry is not None and same(token, self._entry):
+                self._entry = None
+                return True
+            return self._invited is not None and self._invited(token)
 
     def process_request(self, request: Any, client_address: Any) -> None:
         if not self._slots.acquire(blocking=False):
@@ -211,7 +265,7 @@ class PanelHandler(BaseHTTPRequestHandler):
         sizes = self.headers.get_all("Content-Length", [])
         if len(sizes) != 1 or not re.fullmatch(r"[0-9]{1,18}", sizes[0]):
             raise Refused(HTTPStatus.LENGTH_REQUIRED, "informe o tamanho do corpo")
-        if int(sizes[0]) > MAX_BODY_BYTES:
+        if int(sizes[0]) > MAX_BODIES.get(self.path, MAX_BODY_BYTES):
             raise Refused(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "corpo grande demais")
         return self.rfile.read(int(sizes[0]))
 
@@ -241,7 +295,8 @@ class PanelHandler(BaseHTTPRequestHandler):
 
     def _check_session(self) -> None:
         if not self._has_session():
-            text = "Sessão inválida ou encerrada. Rode ryx panel e abra o endereço que ele mostrar."
+            how = "ryx app open" if self.server.lasting else "ryx panel"
+            text = f"Sessão inválida ou encerrada. Rode {how} no Termux e abra o endereço novo."
             raise Refused(HTTPStatus.UNAUTHORIZED, text)
 
     # ---- rotas ---------------------------------------------------------------------------------
@@ -269,23 +324,50 @@ class PanelHandler(BaseHTTPRequestHandler):
         if path == "/" and query:
             self._enter(query)
             return
+        if path in PUBLIC:
+            self._send(HTTPStatus.OK, *self.server.assets[path])
+            return
         self._check_session()
         if path in self.server.assets:
             self._send(HTTPStatus.OK, *self.server.assets[path])
         elif path == "/api/state":
             self._json(HTTPStatus.OK, {**self.server.service.snapshot(), "csrf": self.server.csrf})
-        elif path == "/api/commands":
-            self._json(HTTPStatus.OK, self.server.service.commands())
-        elif path == "/api/server/log":
-            name = self._param(query, "name")
+        elif path == "/fundo":
+            image = self.server.service.background()
+            if image is None:
+                raise Refused(HTTPStatus.NOT_FOUND, "sem imagem de fundo")
+            self._send(HTTPStatus.OK, *image)
+        elif path in READ_PATHS:
             try:
-                self._json(HTTPStatus.OK, self.server.service.service_log(name))
+                self._json(HTTPStatus.OK, self._lookup(path, query))
             except KNOWN_ERRORS as exc:
                 raise Refused(HTTPStatus.CONFLICT, clean(str(exc))) from exc
         elif path in ACTION_PATHS:
             raise Refused(HTTPStatus.METHOD_NOT_ALLOWED, "método não aceito")
         else:
             raise Refused(HTTPStatus.NOT_FOUND, "não existe")
+
+    def _lookup(self, path: str, query: str) -> Mapping[str, Any]:
+        service = self.server.service
+        if path == "/api/server/log":
+            return service.service_log(self._param(query, "name"))
+        if path == "/api/jobs":
+            job = self._param(query, "id")
+            return service.job(job) if job else service.job_list()
+        if path == "/api/store/search":
+            return service.store_search(self._param(query, "text"))
+        if path == "/api/pulse":
+            found = service.pulse()
+            return {**found, "history": service.history()} if query == "history=1" else found
+        reads = {
+            "/api/commands": service.commands,
+            "/api/actions": service.actions,
+            "/api/chat": service.conversation,
+            "/api/store": service.store_state,
+            "/api/agents": service.agents_state,
+            "/api/bots": service.bots_state,
+        }
+        return reads[path]()
 
     @staticmethod
     def _param(query: str, name: str) -> str:
@@ -300,7 +382,8 @@ class PanelHandler(BaseHTTPRequestHandler):
         extra = {"Location": "/"}
         if self.server.use_entry(token):
             value = f"{self._cookie_name}={self.server.session}"
-            extra["Set-Cookie"] = f"{value}; Path=/; HttpOnly; SameSite=Strict"
+            age = f"; Max-Age={YEAR_S}" if self.server.lasting else ""
+            extra["Set-Cookie"] = f"{value}; Path=/; HttpOnly; SameSite=Strict{age}"
         else:
             self._check_session()
         self._send(HTTPStatus.SEE_OTHER, b"", "text/plain; charset=utf-8", extra)
@@ -315,32 +398,65 @@ class PanelHandler(BaseHTTPRequestHandler):
             known = self.path in (*self.server.assets, *READ_PATHS)
             status = HTTPStatus.METHOD_NOT_ALLOWED if known else HTTPStatus.NOT_FOUND
             raise Refused(status, "método não aceito" if known else "não existe")
-        if self.headers.get("Content-Type", "") != "application/json":
-            raise Refused(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "envie JSON")
-        service = self.server.service
+        kinds = ("application/json",) if self.path != "/api/background" else IMAGE_KINDS
+        if self.headers.get("Content-Type", "") not in kinds:
+            wanted = "envie JSON" if len(kinds) == 1 else "envie uma imagem"
+            raise Refused(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, wanted)
         try:
-            if self.path == "/api/tasks/cancel":
-                data = self._read(body, "id")
-                if not TASK_ID_RE.fullmatch(data["id"]):
-                    raise Refused(HTTPStatus.BAD_REQUEST, "id de tarefa inválido")
-                self._json(HTTPStatus.OK, service.cancel(data["id"], data.get("plan")))
-            else:
-                data = self._read(body, "name", "action")
-                if not NAME_RE.fullmatch(data["name"]) or data["action"] not in ACTIONS:
-                    raise Refused(HTTPStatus.BAD_REQUEST, "serviço ou ação inválidos")
-                found = service.service_action(data["name"], data["action"], data.get("plan"))
-                self._json(HTTPStatus.OK, found)
+            self._json(HTTPStatus.OK, self._act(body))
         except KNOWN_ERRORS as exc:
             raise Refused(HTTPStatus.CONFLICT, clean(str(exc))) from exc
 
+    def _act(self, body: bytes) -> Mapping[str, Any]:
+        service, path = self.server.service, self.path
+        if path == "/api/tasks/cancel":
+            data = self._read(body, "id")
+            if not TASK_ID_RE.fullmatch(data["id"]):
+                raise Refused(HTTPStatus.BAD_REQUEST, "id de tarefa inválido")
+            return service.cancel(data["id"], data.get("plan"))
+        if path == "/api/server/action":
+            data = self._read(body, "name", "action")
+            if not NAME_RE.fullmatch(data["name"]) or data["action"] not in ACTIONS:
+                raise Refused(HTTPStatus.BAD_REQUEST, "serviço ou ação inválidos")
+            return service.service_action(data["name"], data["action"], data.get("plan"))
+        if path == "/api/run":
+            data = self._read(body, "action", more=True)
+            fields = {k: v for k, v in data.items() if k not in ("action", "plan")}
+            return service.run_action(data["action"], fields, data.get("plan"))
+        if path == "/api/jobs/stop":
+            data = self._read(body, "id")
+            if not JOB_RE.fullmatch(data["id"]):
+                raise Refused(HTTPStatus.BAD_REQUEST, "ação inválida")
+            service.jobs.stop(data["id"])
+            return service.job(data["id"])
+        if path == "/api/chat/send":
+            data = self._read(body, "adapter", "text", "share", "heavy")
+            return service.ask(
+                data["adapter"], data["text"], data["share"] == "yes", data["heavy"] == "yes"
+            )
+        if path == "/api/background":
+            service.set_background(body)
+            return {"done": True}
+        self._read(body)
+        if path == "/api/chat/clear":
+            service.chat.clear()
+            return service.conversation()
+        service.clear_background()
+        return {"done": True}
+
     @staticmethod
-    def _read(body: bytes, *names: str) -> dict[str, str]:
-        """Objeto só com estes campos, todos texto, e `plan` se vier."""
+    def _read(body: bytes, *names: str, more: bool = False) -> dict[str, str]:
+        """Objeto só com estes campos, todos texto, e `plan` se vier. `more` aceita os da ação."""
         try:
             data = json.loads(body)
         except (ValueError, RecursionError) as exc:
             raise Refused(HTTPStatus.BAD_REQUEST, "JSON inválido") from exc
-        if not isinstance(data, dict) or not set(names) <= set(data) <= {*names, "plan"}:
+        if not isinstance(data, dict) or not set(names) <= set(data):
+            raise Refused(HTTPStatus.BAD_REQUEST, "campos inválidos")
+        extra = set(data) - {*names, "plan"}
+        if extra and not (
+            more and len(extra) <= MAX_FIELDS and all(map(FIELD_RE.fullmatch, extra))
+        ):
             raise Refused(HTTPStatus.BAD_REQUEST, "campos inválidos")
         if not all(isinstance(value, str) for value in data.values()):
             raise Refused(HTTPStatus.BAD_REQUEST, "campos inválidos")
