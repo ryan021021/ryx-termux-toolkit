@@ -10,93 +10,127 @@
 </head>
 <body>
 <a class="skip" href="#conteudo">Ir para o conteúdo</a>
-<header class="side">
-  <p class="name">KRAKEN MESH</p>
+<header class="top">
+  <a class="name" href="#servidor" aria-label="KRAKEN MESH, início">
+    <svg viewBox="32 30 252 100" aria-hidden="true" focusable="false">
+      <path d="M32 30L41 30L41 76L32 76ZM58.75 30L69.37 30L49.82 53L39.2 53ZM39.2 53L49.82 53L69.37 76L58.75 76Z"/>
+      <path d="M75.37 30L84.37 30L84.37 76L75.37 76ZM75.37 30L102.64 30L112.75 40.11L112.75 50.15L102.64 60.26L75.37 60.26L75.37 51.26L98.91 51.26L103.75 46.42L103.75 43.84L98.91 39L75.37 39ZM91.07 55.76L101.69 55.76L112.75 76L102.13 76Z"/>
+      <path d="M118.75 76L118.75 40.26L129.01 30L146.61 30L156.87 40.26L156.87 76L147.87 76L147.87 43.99L142.88 39L132.74 39L127.75 43.99L127.75 76ZM123.25 53.1L152.37 53.1L152.37 62.1L123.25 62.1Z"/>
+      <path d="M162.87 30L171.87 30L171.87 76L162.87 76ZM189.62 30L200.24 30L180.69 53L170.07 53ZM170.07 53L180.69 53L200.24 76L189.62 76Z"/>
+      <path d="M206.24 30L215.24 30L215.24 76L206.24 76ZM206.24 30L238.38 30L238.38 39L206.24 39ZM206.24 48.5L233.88 48.5L233.88 57.5L206.24 57.5ZM206.24 67L238.38 67L238.38 76L206.24 76Z"/>
+      <path d="M244.38 30L253.38 30L253.38 76L244.38 76ZM275 30L284 30L284 76L275 76ZM244.38 30L255 30L284 76L273.38 76Z"/>
+      <path d="M32 84L41 84L41 130L32 130ZM92.97 84L101.97 84L101.97 130L92.97 130ZM32 84L42.62 84L72.3 112.52L61.68 112.52ZM91.35 84L101.97 84L72.3 112.52L61.68 112.52Z M107.97 84L116.97 84L116.97 130L107.97 130ZM107.97 84L157.29 84L157.29 93L107.97 93ZM107.97 102.5L150.39 102.5L150.39 111.5L107.97 111.5ZM107.97 121L157.29 121L157.29 130L107.97 130Z M220.65 93L178.86 93L172.29 99.56L172.29 95.94L178.86 102.5L208.81 102.5L220.65 114.34L220.65 118.16L208.81 130L163.29 130L163.29 121L205.08 121L211.65 114.44L211.65 118.06L205.08 111.5L175.13 111.5L163.29 99.66L163.29 95.84L175.13 84L220.65 84Z M226.65 84L235.65 84L235.65 130L226.65 130ZM275 84L284 84L284 130L275 130ZM226.65 102.5L284 102.5L284 111.5L226.65 111.5Z"/>
+    </svg>
+  </a>
   <nav class="tabs" aria-label="Seções do painel">
-    <a href="#servidor" aria-current="page">Servidor<span class="badge" id="n-servidor"></span></a>
-    <a href="#tarefas">Tarefas<span class="badge" id="n-tarefas"></span></a>
-    <a href="#registro">Registro</a>
-    <a href="#mesh">Mesh<span class="badge" id="n-mesh"></span></a>
-    <a href="#sistema">Sistema<span class="badge" id="n-sistema"></span></a>
+    <a href="#servidor" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v5H4zM4 14h16v5H4zM7.5 7.5h.01M7.5 16.5h.01"/></svg><span>Servidor</span><b class="badge" id="n-servidor"></b></a>
+    <a href="#tarefas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6l1.5 1.5L8 5M4 12.5L5.5 14 8 11.5M4 19l1.5 1.5L8 18M12 6.5h8M12 13h8M12 19.5h8"/></svg><span>Tarefas</span><b class="badge" id="n-tarefas"></b></a>
+    <a href="#mesh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6v8H9zM3 14h5v7H3zM16 14h5v7h-5zM12 11v3M12 14H8M12 14h4"/></svg><span>Mesh</span><b class="badge" id="n-mesh"></b></a>
+    <a href="#ia"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H11l-4 4v-4H4zM9 10.5h.01M15 10.5h.01"/></svg><span>IA</span></a>
+    <a href="#sistema"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span>Sistema</span><b class="badge" id="n-sistema"></b></a>
+    <a href="#registro"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM7.5 9.5L10 12l-2.5 2.5M12.5 15H16"/></svg><span>Registro</span></a>
   </nav>
   <div class="fresh">
     <p id="medido">Medindo…</p>
-    <button type="button" id="atualizar">Atualizar</button>
+    <button type="button" class="icon" id="buscar" aria-label="Buscar comando, serviço ou página" aria-keyshortcuts="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 1 0 13a6.5 6.5 0 0 1 0-13zM15.5 15.5L20 20"/></svg></button>
+    <button type="button" class="icon" id="atualizar" aria-label="Medir de novo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12a7 7 0 1 1-2.2-5.1M19 4v4.5h-4.5"/></svg></button>
   </div>
 </header>
-<div class="page">
 <p id="aviso" class="notice" role="status"></p>
 <noscript><p class="notice bad">O painel precisa de JavaScript. Na linha de comando, use ryx doctor e ryx tasks list.</p></noscript>
 <main id="conteudo" tabindex="-1" aria-busy="true">
   <div class="view" id="v-servidor">
-    <section class="lead" aria-labelledby="t-servidor">
-      <h1 id="t-servidor">Medindo este aparelho…</h1>
-      <div data-body="servidor"></div>
+    <section class="hero" aria-labelledby="t-servidor">
+      <div class="lead">
+        <h1 id="t-servidor">Medindo este aparelho…</h1>
+        <div data-body="servidor"></div>
+      </div>
+      <div class="scene" data-body="criatura"></div>
     </section>
-    <section aria-labelledby="t-consumo">
-      <h2 id="t-consumo">Aparelho agora</h2>
+    <section class="vitals" aria-labelledby="t-consumo">
+      <h2 id="t-consumo" class="unseen">Aparelho agora</h2>
       <div data-body="consumo"><p class="quiet">Carregando…</p></div>
     </section>
-    <section aria-labelledby="t-servicos">
-      <h2 id="t-servicos">Serviços</h2>
-      <div data-body="servicos"><p class="quiet">Carregando…</p></div>
-    </section>
-    <div class="pair">
-      <section aria-labelledby="t-resolver">
-        <div class="title"><h2 id="t-resolver">Para resolver</h2><a class="more" href="#sistema">Ver checagens</a></div>
-        <div data-body="resumo"><p class="quiet">Carregando…</p></div>
+    <div class="band split">
+      <section aria-labelledby="t-servicos">
+        <h2 id="t-servicos">Serviços</h2>
+        <div data-body="servicos"><p class="quiet">Carregando…</p></div>
       </section>
-      <section aria-labelledby="t-recentes">
-        <div class="title"><h2 id="t-recentes">Últimas tarefas</h2><a class="more" href="#tarefas">Ver todas</a></div>
-        <div data-body="recentes"><p class="quiet">Carregando…</p></div>
-      </section>
+      <div>
+        <section aria-labelledby="t-resolver">
+          <div class="title"><h2 id="t-resolver">Para resolver</h2><a class="more" href="#sistema">Ver checagens</a></div>
+          <div data-body="resumo"><p class="quiet">Carregando…</p></div>
+        </section>
+        <section aria-labelledby="t-recentes">
+          <div class="title"><h2 id="t-recentes">Últimas tarefas</h2><a class="more" href="#tarefas">Ver todas</a></div>
+          <div data-body="recentes"><p class="quiet">Carregando…</p></div>
+        </section>
+      </div>
     </div>
   </div>
   <div class="view" id="v-tarefas" hidden>
-    <section aria-labelledby="t-tarefas">
-      <h1 id="t-tarefas">Tarefas neste nó</h1>
-      <div data-body="tarefas"><p class="quiet">Carregando…</p></div>
-    </section>
-    <section aria-labelledby="t-saida">
-      <h2 id="t-saida">Pedidos a outros nós</h2>
-      <div data-body="saida"><p class="quiet">Carregando…</p></div>
-    </section>
+    <div class="band">
+      <section aria-labelledby="t-tarefas">
+        <h1 id="t-tarefas">Tarefas neste nó</h1>
+        <div data-body="tarefas"><p class="quiet">Carregando…</p></div>
+      </section>
+      <section aria-labelledby="t-saida">
+        <h2 id="t-saida">Pedidos a outros nós</h2>
+        <div data-body="saida"><p class="quiet">Carregando…</p></div>
+      </section>
+    </div>
   </div>
   <div class="view" id="v-mesh" hidden>
-    <section aria-labelledby="t-pares">
-      <h1 id="t-pares">Mesh</h1>
-      <p class="quiet">Opcional: junta outros aparelhos a este servidor.</p>
-      <div class="map" data-body="mapa"></div>
-      <div data-body="pares"><p class="quiet">Carregando…</p></div>
+    <section class="hero" aria-labelledby="t-mesh">
+      <div class="lead">
+        <h1 id="t-mesh">Mesh</h1>
+        <div data-body="frota"><p class="quiet">Carregando…</p></div>
+      </div>
+      <div class="scene" data-body="mapa"></div>
     </section>
-  </div>
-  <nav class="parts" id="partes" aria-label="Partes de Sistema" hidden>
-    <a href="#sistema">Checagens</a>
-    <a href="#politicas">Políticas</a>
-    <a href="#compatibilidade">Compatibilidade</a>
-  </nav>
-  <div class="view" id="v-sistema" hidden>
-    <section aria-labelledby="t-checagens">
-      <h1 id="t-checagens">Checagens</h1>
-      <div data-body="checagens"><p class="quiet">Carregando…</p></div>
-    </section>
-    <div class="pair">
-      <section aria-labelledby="t-capacidades">
-        <h2 id="t-capacidades">Capacidades</h2>
-        <div data-body="capacidades"><p class="quiet">Carregando…</p></div>
+    <div class="band">
+      <section aria-labelledby="t-pares">
+        <h2 id="t-pares">Aparelhos</h2>
+        <div data-body="pares"><p class="quiet">Carregando…</p></div>
       </section>
+    </div>
+  </div>
+  <div class="view" id="v-ia" hidden>
+    <div class="band">
       <section aria-labelledby="t-ia">
-        <h2 id="t-ia">Adaptadores de IA</h2>
+        <h1 id="t-ia">Quem responde pela IA</h1>
         <div data-body="ia"><p class="quiet">Carregando…</p></div>
       </section>
     </div>
   </div>
+  <div class="view" id="v-sistema" hidden>
+    <nav class="parts" aria-label="Partes de Sistema">
+      <a href="#sistema">Checagens</a>
+      <a href="#politicas">Políticas</a>
+      <a href="#compatibilidade">Compatibilidade</a>
+    </nav>
+    <div class="band split">
+      <section aria-labelledby="t-checagens">
+        <h1 id="t-checagens">Checagens</h1>
+        <div data-body="checagens"><p class="quiet">Carregando…</p></div>
+      </section>
+      <section aria-labelledby="t-capacidades">
+        <h2 id="t-capacidades">Capacidades</h2>
+        <div data-body="capacidades"><p class="quiet">Carregando…</p></div>
+      </section>
+    </div>
+  </div>
   <div class="view" id="v-politicas" hidden>
-    <section aria-labelledby="t-politicas">
-      <h1 id="t-politicas">Políticas</h1>
-      <div data-body="limites"><p class="quiet">Carregando…</p></div>
-    </section>
-    <div class="pair">
+    <nav class="parts" aria-label="Partes de Sistema">
+      <a href="#sistema">Checagens</a>
+      <a href="#politicas">Políticas</a>
+      <a href="#compatibilidade">Compatibilidade</a>
+    </nav>
+    <div class="band">
+      <section aria-labelledby="t-politicas">
+        <h1 id="t-politicas">Políticas</h1>
+        <div data-body="limites"><p class="quiet">Carregando…</p></div>
+      </section>
       <section aria-labelledby="t-rotinas">
         <h2 id="t-rotinas">Rotinas de automação</h2>
         <div data-body="rotinas"><p class="quiet">Carregando…</p></div>
@@ -108,25 +142,36 @@
     </div>
   </div>
   <div class="view" id="v-compatibilidade" hidden>
-    <section aria-labelledby="t-compatibilidade">
-      <h1 id="t-compatibilidade">Compatibilidade</h1>
-      <div data-body="plataforma"><p class="quiet">Carregando…</p></div>
-    </section>
-    <section aria-labelledby="t-efeitos">
-      <h2 id="t-efeitos">O que isso libera ou bloqueia</h2>
-      <div data-body="efeitos"><p class="quiet">Carregando…</p></div>
-    </section>
+    <nav class="parts" aria-label="Partes de Sistema">
+      <a href="#sistema">Checagens</a>
+      <a href="#politicas">Políticas</a>
+      <a href="#compatibilidade">Compatibilidade</a>
+    </nav>
+    <div class="band">
+      <section aria-labelledby="t-compatibilidade">
+        <h1 id="t-compatibilidade">Compatibilidade</h1>
+        <div data-body="plataforma"><p class="quiet">Carregando…</p></div>
+      </section>
+      <section aria-labelledby="t-efeitos">
+        <h2 id="t-efeitos">O que isso libera ou bloqueia</h2>
+        <div data-body="efeitos"><p class="quiet">Carregando…</p></div>
+      </section>
+    </div>
   </div>
   <div class="view" id="v-registro" hidden>
-    <section aria-labelledby="t-registro">
-      <h1 id="t-registro">Registro</h1>
-      <div class="filters" id="fontes" role="group" aria-label="De quem é o registro"></div>
-      <div data-body="registro"><p class="quiet">Carregando…</p></div>
-    </section>
+    <div class="band">
+      <section aria-labelledby="t-registro">
+        <h1 id="t-registro">Registro</h1>
+        <div class="tools">
+          <div class="filters" id="fontes" role="group" aria-label="De quem é o registro"></div>
+          <input type="search" id="achar" aria-label="Filtrar as linhas" placeholder="Filtrar as linhas" autocomplete="off">
+        </div>
+        <div data-body="registro"><p class="quiet">Carregando…</p></div>
+      </section>
+    </div>
   </div>
 </main>
 <footer><p lang="en">MANY DEVICES. ONE SWARM. YOUR RULES.</p><p id="versao"></p></footer>
-</div>
 <svg id="svg" hidden aria-hidden="true"></svg>
 <dialog id="confirma" aria-labelledby="t-confirma">
   <h2 id="t-confirma"></h2>
@@ -135,6 +180,11 @@
     <button type="button" id="voltar">Voltar</button>
     <button type="button" id="confirmar" disabled></button>
   </div>
+</dialog>
+<dialog id="busca" aria-label="Buscar">
+  <input type="text" id="termo" aria-label="Comando, serviço ou página" placeholder="Comando, serviço ou página" autocomplete="off" aria-controls="achados">
+  <ul id="achados"></ul>
+  <p class="meta" id="dica">Comando é copiado, não rodado: o painel só mostra o que existe.</p>
 </dialog>
 </body>
 </html>

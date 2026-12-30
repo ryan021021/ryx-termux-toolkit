@@ -1,6 +1,7 @@
 "use strict";
 // Todo texto entra por textContent: nome de par, erro de tarefa e linha de log são dados, nunca HTML.
 // Valor null quer dizer "não medido" e vira "desconhecido"; nunca zero, nunca vazio.
+// O bicho da abertura é um mostrador: cada braço segura um serviço (ou um par, na aba Mesh).
 
 const REFRESH_MS = 30000;
 const UNKNOWN = ["unknown", "?", "desconhecido"];
@@ -49,22 +50,33 @@ const ADAPTER = {
   DISABLED: ["off", "–", "Desligado"],
   CONFIGURATION_REQUIRED: ["warn", "!", "Falta configurar"],
 };
+const BRAIN = {
+  rules: ["Regras fixas", "Responde aqui mesmo, sem modelo e sem rede. Só entende pedidos do tipo TAREFA ARQUIVO.", 'ryx ai propose "checksum config.toml"'],
+  llama: ["Modelo neste aparelho", "Fala com o llama-server que você ligar. Nada sai daqui.", 'ryx ai ask "sua pergunta" --adapter llama'],
+  colab: ["Seu Google Colab", "Usa o modelo que você ligou no notebook. O pedido sai do aparelho pelo seu túnel.", "ryx ai chat --adapter colab --share"],
+  claude: ["Claude Code", "Usa a sua conta. O pedido sai do aparelho e gasta crédito, até o teto por pergunta.", 'ryx ai ask "sua pergunta" --adapter claude --share'],
+};
 const FACT_PROFILE = { personal: "Pessoal", worker: "Trabalho (worker)", dedicated: "Dedicado" };
 
 const $ = (id) => document.getElementById(id);
-const VIEWS = ["servidor", "tarefas", "mesh", "sistema", "politicas", "compatibilidade", "registro"];
+const VIEWS = ["servidor", "tarefas", "mesh", "ia", "sistema", "politicas", "compatibilidade", "registro"];
+const PAGES = [["servidor", "Servidor"], ["tarefas", "Tarefas"], ["mesh", "Mesh"], ["ia", "IA"], ["sistema", "Checagens"], ["politicas", "Políticas"], ["compatibilidade", "Compatibilidade"], ["registro", "Registro"]];
 const PARTS = ["sistema", "politicas", "compatibilidade"]; // três páginas dentro da aba Sistema
 const FILTERS = [["", "Todas"], ["QUEUED", "Na fila"], ["RUNNING", "Rodando"], ["SUCCEEDED", "Concluídas"], ["FAILED", "Com falha"], ["CANCELLED", "Canceladas"]];
 const RECENT = 5;
-const MAP_PEERS = 8;
-const MAP_PEERS_NARROW = 5; // na largura do celular, mais que isso encavala os nomes
+const ARMS = 8;
+const HISTORY = 240; // medidas guardadas só nesta aba: duas horas, de 30 em 30 s
+const FOUND = 40;
 const drawn = {};
+const samples = [];
 let latest = null;
 let filter = "";
+let needle = "";
 let csrf = "";
 let loading = false;
 let lastSeen = null;
 let pending = null;
+let commands = null;
 let source = ""; // de quem é o registro na tela; vazio é o próprio ryx
 
 function el(tag, props, ...children) {
@@ -79,10 +91,11 @@ function el(tag, props, ...children) {
   return node;
 }
 
-function svg(tag, props, text) {
+function svg(tag, props, text, children) {
   const node = document.createElementNS($("svg").namespaceURI, tag);
-  for (const [name, value] of Object.entries(props)) node.setAttribute(name, value);
+  for (const [name, value] of Object.entries(props)) if (value !== "") node.setAttribute(name, value);
   if (text !== undefined) node.textContent = text;
+  if (children) node.append(...children.filter(Boolean));
   return node;
 }
 
@@ -180,112 +193,235 @@ function serverTitle(server) {
   return running(server).length ? "Servidor no ar" : "Servidor parado";
 }
 
+/** O olho do bicho diz o mesmo que o título, com outra cor e outra abertura. */
+function serverMood(server) {
+  if (server.status !== "ok" || !server.supported || !server.installed) return "off";
+  if (server.services.some((item) => item.state === "FAILING")) return "bad";
+  return server.supervisor === false ? "warn" : running(server).length ? "ok" : "off";
+}
+
 function drawServer(server) {
   const up = known(server.uptime_s) ? `Aparelho ligado há ${span(server.uptime_s)}. ` : "";
-  if (!server.supported) return [el("p", { class: "quiet", text: `${up}Os serviços funcionam no Termux, em qualquer celular Android. Aqui ficam as medidas, as tarefas e o mesh.` })];
-  if (!server.installed) return [el("p", { class: "quiet", text: "Instale o supervisor, que religa o que cair, e depois prepare o acesso por SSH:" }),
-    el("div", { class: "enter" }, copyable("pkg install termux-services openssh"), copyable("ryx server setup"))];
-  const boot = server.boot ? "O servidor liga junto com o celular." : "O servidor não liga junto com o celular.";
+  if (!server.supported) return [el("p", { class: "say", text: `${up}Os serviços funcionam no Termux, em qualquer celular Android. Aqui ficam as medidas, as tarefas e o mesh.` })];
+  if (!server.installed) return [el("p", { class: "say", text: "Instale o supervisor, que religa o que cair, e depois prepare o acesso por SSH:" }),
+    copyable("pkg install termux-services openssh"), copyable("ryx server setup")];
+  const total = server.services.length;
+  const count = total ? `${number(running(server).length)} de ${plural(total, "serviço", "serviços")} no ar. ` : "Nenhum serviço cadastrado. ";
+  const boot = server.boot ? "Liga junto com o celular." : "Não liga junto com o celular.";
   const enter = !sshUp(server) ? [el("p", { class: "quiet", text: "Ninguém entra por SSH: o sshd não está no ar pelo supervisor." }), copyable("ryx server setup")]
     : server.address && server.user ? [el("p", { class: "quiet", text: "Para entrar, na mesma rede:" }), copyable(`ssh -p ${server.ssh_port} ${server.user}@${server.address}`)]
       : [el("p", { class: "quiet", text: "Endereço na rede desconhecido." })];
-  return [el("p", { class: "quiet", text: `${up}${boot}` }), el("div", { class: "enter" }, enter)];
+  return [el("p", { class: "say", text: `${count}${up}${boot}` }), ...enter];
 }
 
-/** Régua de 0 a 100. Sem medida não há régua: só a palavra "desconhecido". */
-function meter(name, percent, value, note, limit, below) {
-  if (!known(percent)) return el("li", {}, el("span", { text: name }), el("span", { class: "value unknown", text: "desconhecido" }));
-  const fill = el("i", { class: (below ? percent < limit : percent > limit) ? "warn" : null });
+// ---- o bicho ------------------------------------------------------------------------------------
+
+// Ponta de cada braço (fração da cena), direção em que ele sai da cabeça e se passa por trás.
+const REACH = [
+  [0.13, 0.2, 172, 1], [0.1, 0.52, 150, 0], [0.2, 0.8, 128, 1], [0.39, 0.87, 104, 0],
+  [0.62, 0.88, 78, 1], [0.81, 0.78, 50, 0], [0.9, 0.5, 28, 1], [0.86, 0.18, 8, 0],
+];
+const PLACE = [7, 0, 6, 1, 5, 2, 4, 3]; // os primeiros da lista ficam nos braços mais altos
+const HALF = "M0-200C38-178 66-140 74-94C80-60 70-32 60-10C54 6 56 22 70 44L0 52Z";
+const FIN = "M44-168C92-186 134-146 128-92C112-108 92-106 72-84C74-116 64-144 44-168Z";
+const BROW = "M6-6C22-34 50-40 74-26L64-10C46-20 28-16 14 6Z";
+const EYE = "M16 8C28-8 46-14 62-6C56 12 36 20 16 8Z";
+const PLATES = ["M0-150L22-132L0-112", "M0-116L28-94L0-70", "M0-76L24-58L0-36"];
+
+/** Centro do braço: sai da cabeça numa curva e termina enrolado em volta da ponta. */
+function spine(x0, y0, tipX, tipY, aim, turn, wide, tight, rounds) {
+  const [dx, dy] = [tipX - x0, tipY - y0];
+  const long = Math.hypot(dx, dy) || 1;
+  const [ux, uy] = [dx / long, dy / long];
+  const start = turn > 0 ? Math.atan2(-ux, uy) : Math.atan2(ux, -uy);
+  const [ex, ey] = [tipX + wide * Math.cos(start), tipY + wide * Math.sin(start)];
+  const way = (aim * Math.PI) / 180;
+  const [ax, ay] = [x0 + Math.cos(way) * long * 0.52, y0 + Math.sin(way) * long * 0.52];
+  const [bx, by] = [ex - ux * long * 0.3, ey - uy * long * 0.3];
+  const points = [];
+  for (let step = 0; step < 44; step += 1) {
+    const t = step / 44;
+    const r = 1 - t;
+    points.push([r ** 3 * x0 + 3 * r * r * t * ax + 3 * r * t * t * bx + t ** 3 * ex, r ** 3 * y0 + 3 * r * r * t * ay + 3 * r * t * t * by + t ** 3 * ey]);
+  }
+  for (let step = 0; step <= 30; step += 1) {
+    const t = step / 30;
+    const angle = start + turn * t * rounds * Math.PI * 2;
+    const far = wide + (tight - wide) * t;
+    points.push([tipX + far * Math.cos(angle), tipY + far * Math.sin(angle)]);
+  }
+  return points;
+}
+
+/** Contorno, sombra, fio de luz e ventosas de um braço. */
+function limb(points, thick, turn, tone, back) {
+  const last = points.length - 1;
+  const [outer, middle, inner, cups] = [[], [], [], []];
+  let walked = 0;
+  points.forEach(([x, y], at) => {
+    const [px, py] = points[Math.max(0, at - 1)];
+    const [qx, qy] = points[Math.min(last, at + 1)];
+    const size = Math.hypot(qx - px, qy - py) || 1;
+    const [nx, ny] = [(-(qy - py) / size) * turn, ((qx - px) / size) * turn];
+    const half = thick * (1 - at / last) ** 0.72 + 1.2;
+    const put = (list, much) => list.push(`${(x + nx * much).toFixed(1)} ${(y + ny * much).toFixed(1)}`);
+    put(outer, -half);
+    put(middle, half * 0.15);
+    put(inner, half);
+    walked += Math.hypot(x - px, y - py);
+    if (at > 9 && at < last - 3 && walked > half * 1.35) {
+      walked = 0;
+      cups.push(svg("circle", { class: "cup", cx: (x + nx * half * 0.62).toFixed(1), cy: (y + ny * half * 0.62).toFixed(1), r: Math.max(0.9, half * 0.3).toFixed(1) }));
+    }
+  });
+  const ring = (one, two) => `M${one.join("L")}L${[...two].reverse().join("L")}Z`;
+  return svg("g", { class: `limb ${tone}${back ? " back" : ""}` }, undefined, [
+    svg("path", { class: "flesh", d: ring(outer, inner) }), svg("path", { class: "shade", d: ring(middle, inner) }),
+    svg("path", { class: "rim", d: `M${outer.slice(4).join("L")}` }), ...cups]);
+}
+
+function head(x, y, size, mood) {
+  const both = (make) => [make(""), make("scale(-1 1)")];
+  return svg("g", { class: `head ${mood}`, transform: `translate(${x} ${y}) scale(${size})` }, undefined, [
+    ...both((flip) => svg("path", { class: flip ? "fin dark" : "fin", d: FIN, transform: flip })),
+    svg("path", { class: "flesh", d: HALF }), svg("path", { class: "dark", d: HALF, transform: "scale(-1 1)" }),
+    svg("path", { class: "rim", d: "M10-194C40-174 64-138 71-94C77-60 68-32 58-10" }),
+    ...PLATES.flatMap((d) => both((flip) => svg("path", { class: "plate", d, transform: flip }))),
+    ...both((flip) => svg("path", { class: "eye", d: EYE, transform: flip })),
+    ...both((flip) => svg("path", { class: "pupil", d: "M38-8L43 1L38 12L34 1Z", transform: flip })),
+    ...both((flip) => svg("path", { class: "brow", d: BROW, transform: flip })),
+    ...both((flip) => svg("path", { class: "plate", d: "M12 30C24 24 38 24 52 32", transform: flip }))]);
+}
+
+function holding(kind, tone, x, y, size) {
+  if (kind === "device") {
+    return [svg("rect", { class: `held ${tone}`, x: x - size * 0.62, y: y - size, width: size * 1.24, height: size * 2, rx: size * 0.28 }),
+      tone === "bad" ? svg("path", { class: "cross", d: `M${x - 3} ${y - 3}l6 6m0-6l-6 6` }) : svg("path", { class: "cross", d: `M${x - 2.5} ${y + size * 0.62}h5` })];
+  }
+  return [svg("circle", { class: `held ${tone}`, cx: x, cy: y, r: size }),
+    tone === "bad" ? svg("path", { class: "cross", d: `M${x - 4} ${y - 4}l8 8m0-8l-8 8` }) : null];
+}
+
+/** `items`: até oito {name, note, tone, open}. Braço sem dono fica recolhido e apagado. */
+function creature(width, items, mood, kind, label) {
+  const narrow = width < 520;
+  const high = narrow ? Math.round(width * 1.08) : Math.min(620, Math.round(width * 0.86));
+  const size = Math.min(width / 640, high / 590) * (narrow ? 1.12 : 1.04);
+  const [cx, cy] = [width / 2, high * 0.44];
+  const [behind, front, signs] = [[], [], []];
+  let floor = high; // desce até caber o nome mais baixo
+  REACH.forEach(([fx, fy, aim, near], arm) => {
+    const item = items[PLACE.indexOf(arm)];
+    const left = arm < ARMS / 2;
+    const [x, y] = [fx * width, fy * high];
+    const orb = Math.max(9, 13 * size);
+    const wide = item ? orb * 2.5 : orb * 1.7;
+    const points = spine(cx + (arm - 3.5) * 16 * size, cy + 26 * size, x, y, aim, left ? 1 : -1, wide, item ? orb * 1.35 : 2, item ? 0.86 : 1.25);
+    (near ? front : behind).push(limb(points, (near ? 21 : 18) * size, left ? 1 : -1, item ? item.tone : "idle", !near));
+    if (!item) return;
+    const above = arm < 1 || arm > 6; // braço que sobe: o nome vai em cima, fora do caminho dele
+    const most = narrow ? 11 : 20;
+    const name = [...item.name];
+    const base = above ? y - wide - (item.note ? 24 : 10) : y + wide + 20;
+    floor = Math.max(floor, base + (item.note ? 24 : 8));
+    const anchor = Math.min(Math.max(x, 44), width - 44);
+    const sign = svg("g", { class: item.open ? "sign open" : "sign" }, undefined, [...holding(kind, item.tone, x, y, orb),
+      svg("text", { x: anchor, y: base }, name.length > most ? `${name.slice(0, most - 1).join("")}…` : item.name),
+      item.note ? svg("text", { class: "note", x: anchor, y: base + 16 }, item.note) : null]);
+    if (item.open) sign.addEventListener("click", item.open); // atalho de mouse; no teclado, a lista abaixo faz o mesmo
+    signs.push(sign);
+  });
+  const picture = svg("svg", { viewBox: `0 0 ${width} ${floor}`, height: floor, role: "img", "aria-label": label });
+  picture.append(...behind, ...front, head(cx, cy + 4 * size, size * 1.14, mood), ...signs);
+  return picture;
+}
+
+const SERVICE_NOTE = { RUNNING: null, STOPPED: "parado", FAILING: "caindo" };
+const byUrgency = (one, two) => (two.state === "FAILING") - (one.state === "FAILING") || (two.state === "RUNNING") - (one.state === "RUNNING");
+
+function drawCreature({ services, mood }, width) {
+  const items = [...services].sort(byUrgency);
+  const held = items.slice(0, ARMS).map((item) => ({
+    name: item.name, tone: (SERVICE[item.state] || UNKNOWN)[0], note: item.state in SERVICE_NOTE ? SERVICE_NOTE[item.state] : "sem medida",
+    open: () => { const row = $(`s-${item.name}-auto`); row?.scrollIntoView({ block: "center" }); row?.focus(); },
+  }));
+  const said = items.map((item) => `${item.name}, ${(SERVICE[item.state] || UNKNOWN)[2].toLowerCase()}`).join("; ");
+  const rest = items.length - held.length;
+  return [creature(width, held, mood, "service", said ? `Serviços: ${said}` : "Nenhum serviço para mostrar"),
+    rest > 0 ? el("p", { class: "meta", text: `E mais ${number(rest)} na lista de serviços.` }) : null];
+}
+
+// ---- medidas ------------------------------------------------------------------------------------
+
+function vitals(node, server) {
+  const part = (free, total) => (known(free) && total ? Math.round(100 - (100 * free) / total) : null);
+  return { memory: part(node.mem_available_mb, node.mem_total_mb), load: server.load_percent ?? null, disk: part(node.disk_free_mb, server.disk_total_mb),
+    battery: node.battery_percent ?? null, heat: node.temperature_c ?? null };
+}
+
+/** Só o que esta aba mediu desde que abriu. Falha de leitura vira buraco no traço, não linha reta. */
+function trace(key, low, high) {
+  const seen = samples.filter((item) => known(item[key]));
+  if (seen.length < 2) return null;
+  const [from, to] = [samples[0].at, samples[samples.length - 1].at];
+  let [path, pen] = ["", "M"];
+  for (const item of samples) {
+    if (!known(item[key])) { pen = "M"; continue; }
+    const x = (100 * (item.at - from)) / Math.max(1, to - from);
+    const y = 30 - 28 * Math.min(1, Math.max(0, (item[key] - low) / (high - low)));
+    path += `${pen}${x.toFixed(2)} ${y.toFixed(2)}`;
+    pen = "L";
+  }
+  return svg("svg", { class: "trace", viewBox: "0 0 100 32", preserveAspectRatio: "none", "aria-hidden": "true" }, undefined, [svg("path", { d: path })]);
+}
+
+/** Medida com régua: o risco marca onde ela vira aviso. Sem medida não há régua, só a palavra. */
+function meter(name, percent, value, note, limit, below, line) {
+  if (!known(percent)) return el("li", {}, el("span", { class: "label", text: name }), el("span", { class: "value unknown", text: "desconhecido" }), note ? el("span", { class: "meta", text: note }) : null);
+  const alert = below ? percent < limit : percent > limit;
+  const fill = el("i", { class: alert ? "warn" : null });
   fill.style.width = `${Math.min(100, Math.max(0, percent))}%`;
   const mark = el("b", {});
   mark.style.left = `${limit}%`;
-  return el("li", {}, el("span", { text: name }), el("div", { class: "scale", "aria-hidden": "true" }, fill, mark),
-    el("span", { class: "value", text: value }), el("span", { class: "meta", text: note || "" }));
+  return el("li", { class: alert ? "alert" : null }, el("span", { class: "label", text: name }), el("span", { class: "value", text: value }),
+    line, el("div", { class: "scale", "aria-hidden": "true" }, fill, mark), el("span", { class: "meta", text: note || "" }));
 }
 
 function drawUse(node, server) {
-  const part = (free, total) => (known(free) && total ? Math.round(100 - (100 * free) / total) : null);
-  const memory = part(node.mem_available_mb, node.mem_total_mb);
-  const disk = part(node.disk_free_mb, server.disk_total_mb);
-  const load = server.load_percent;
+  const now = vitals(node, server);
   const plugged = known(node.charging) ? (node.charging ? "na tomada" : "fora da tomada") : "tomada desconhecida";
-  const heat = node.temperature_c;
-  return [el("ul", { class: "meters" },
-    meter("Memória", memory, `${memory}%`, known(memory) ? `${size(node.mem_available_mb)} livres` : null, 85),
-    meter("Processador", load, `${load}%`, plural(server.cores || 0, "núcleo", "núcleos"), 90),
-    meter("Disco", disk, `${disk}%`, known(disk) ? `${size(node.disk_free_mb)} livres` : null, 90),
-    node.mobile === false ? null : meter("Bateria", node.battery_percent, `${node.battery_percent}%`, plugged, 20, true),
-    node.mobile === false ? null : meter("Temperatura", heat, known(heat) ? `${number(heat, 1)} °C` : null, "da bateria", 42))];
+  const phone = node.mobile !== false;
+  const since = samples.length > 1 ? new Date(samples[0].at).toLocaleTimeString("pt-BR", { timeStyle: "short" }) : null;
+  return [el("ul", { class: phone ? "meters" : "meters few" },
+    meter("Memória", now.memory, `${now.memory}%`, known(now.memory) ? `${size(node.mem_available_mb)} livres` : null, 85, false, trace("memory", 0, 100)),
+    meter("Processador", now.load, `${now.load}%`, known(now.load) ? plural(server.cores || 0, "núcleo", "núcleos") : server.load_note, 90, false, trace("load", 0, 100)),
+    meter("Disco", now.disk, `${now.disk}%`, known(now.disk) ? `${size(node.disk_free_mb)} livres` : null, 90, false, trace("disk", 0, 100)),
+    phone ? meter("Bateria", now.battery, `${now.battery}%`, plugged, 20, true, trace("battery", 0, 100)) : null,
+    phone ? meter("Temperatura", now.heat, known(now.heat) ? `${number(now.heat, 1)} °C` : null, "da bateria", 42, false, trace("heat", 15, 50)) : null),
+  since ? el("p", { class: "meta", text: `O traço mostra o que esta aba mediu desde as ${since}.` }) : null];
 }
 
 function drawServices(server) {
   if (!server.supported) return [empty("Nenhum serviço: este sistema não tem o supervisor do Termux.")];
   if (!server.installed) return [empty("Os serviços aparecem aqui depois de instalar o supervisor.")];
-  const rows = [...server.services].sort((a, b) => (b.state === "FAILING") - (a.state === "FAILING") || (b.state === "RUNNING") - (a.state === "RUNNING")).map((item) => {
+  const rows = [...server.services].sort(byUrgency).map((item) => {
     const order = (action, look) => el("button", { type: "button", id: `s-${item.name}-${action}`, class: look, "aria-label": `${ORDER[action].button} ${item.name}`, text: ORDER[action].button, on: () => orderService(item, action) });
     const time = known(item.seconds) ? `há ${span(item.seconds)}` : "";
     const next = item.enabled ? "disable" : "enable";
-    return el("li", {}, status(SERVICE[item.state] || UNKNOWN),
+    return el("li", {},
       el("div", { class: "body" }, el("p", { class: "what", text: item.name }),
-        el("p", { class: "meta", text: [time, item.managed ? "criado pelo ryx" : null, item.detail].filter(Boolean).join(" · ") })),
+        el("p", { class: "meta" }, status(SERVICE[item.state] || UNKNOWN), ` ${[time, item.managed ? "criado pelo ryx" : null, item.detail].filter(Boolean).join(" · ")}`)),
+      el("button", { type: "button", role: "switch", class: "switch", id: `s-${item.name}-auto`, "aria-checked": String(item.enabled), "aria-label": `Ligar ${item.name} sozinho`, text: "Liga sozinho", on: () => orderService(item, next) }),
       el("div", { class: "do" },
-        el("button", { type: "button", role: "switch", class: "switch", id: `s-${item.name}-auto`, "aria-checked": String(item.enabled), "aria-label": `Ligar ${item.name} sozinho`, text: "Liga sozinho", on: () => orderService(item, next) }),
-        el("button", { type: "button", class: "plain", text: "Registro", "aria-label": `Registro de ${item.name}`, on: () => { source = item.name; location.hash = "registro"; } }),
+        el("button", { type: "button", class: "plain", text: "Registro", "aria-label": `Registro de ${item.name}`, on: () => openLog(item.name) }),
         item.state === "STOPPED" ? order("start", "main") : [order("restart"), order("stop")]));
   });
-  return [el("ul", { class: "services" }, rows),
+  return [rows.length ? el("ul", { class: "services" }, rows) : null,
     empty("Para hospedar um programa seu, cadastre pelo terminal:", "ryx server create --help"),
     server.tip ? el("p", { class: "meta", text: `Para o Android não encerrar o servidor: ${server.tip}.` }) : null];
 }
 
-/** Braço que sai grosso deste nó e afina até o par. Par revogado: o braço para no meio. */
-function limb(x0, y0, x1, y1, bend, reach) {
-  const left = [];
-  const right = [];
-  const [dx, dy] = [x1 - x0, y1 - y0];
-  const long = Math.hypot(dx, dy) || 1;
-  const [nx, ny] = [-dy / long, dx / long];
-  for (let step = 0; step <= 24; step += 1) {
-    const t = (step / 24) * reach;
-    const sway = Math.sin(t * Math.PI * 2) * bend;
-    const thick = 11 * (1 - t / reach) ** 0.8 + 1.5;
-    const [x, y] = [x0 + dx * t + nx * sway, y0 + dy * t + ny * sway];
-    left.push(`${(x + nx * thick).toFixed(1)} ${(y + ny * thick).toFixed(1)}`);
-    right.unshift(`${(x - nx * thick).toFixed(1)} ${(y - ny * thick).toFixed(1)}`);
-  }
-  return `M${left.join("L")}L${right.join("L")}Z`;
-}
-
-const PEER_LOOK = { ONLINE: ["ok", "respondeu"], OFFLINE: ["bad", "não respondeu"] };
-const peerLook = (peer) => (peer.state !== "AUTHORIZED" ? ["off", "revogado"] : PEER_LOOK[peer.presence] || ["unknown", "sem medida"]);
-
-function drawMap(mesh, width) {
-  if (!width) return [];
-  const peers = [...mesh.peers].sort((a, b) => (a.state !== "AUTHORIZED") - (b.state !== "AUTHORIZED")).slice(0, width < 480 ? MAP_PEERS_NARROW : MAP_PEERS);
-  const high = peers.length ? Math.max(272, Math.min(368, width * 0.72)) : 150;
-  const [cx, cy] = [width / 2, high / 2];
-  const [rx, ry] = [Math.min(width / 2 - 62, 230), high / 2 - 52];
-  const most = width < 480 ? 12 : 18;
-  const picture = svg("svg", { viewBox: `0 0 ${width} ${high}`, height: high, role: "img" });
-  const said = peers.map((peer) => `${peer.name}, ${peerLook(peer)[1]}`).join("; ");
-  picture.setAttribute("aria-label", peers.length ? `Este nó e ${plural(peers.length, "par", "pares")}: ${said}` : "Este nó, sem pares");
-  const tips = [];
-  peers.forEach((peer, at) => {
-    const angle = ((peers.length === 1 ? -25 : -155 + (360 * at) / peers.length) * Math.PI) / 180;
-    const [x, y] = [cx + rx * Math.cos(angle), cy + ry * Math.sin(angle)];
-    const [tone, label] = peerLook(peer);
-    picture.append(svg("path", { class: `limb ${tone}`, d: limb(cx, cy, x, y, at % 2 ? 13 : -13, tone === "off" ? 0.62 : 1) }));
-    const name = [...peer.name];
-    const up = y < cy; // nome para o lado de fora: o braço nunca passa por cima dele
-    tips.push(svg("circle", { class: `tip ${tone}`, cx: x, cy: y, r: 11 }),
-      svg("text", { x, y: up ? y - 34 : y + 28 }, name.length > most ? `${name.slice(0, most - 1).join("")}…` : peer.name),
-      svg("text", { class: "note", x, y: up ? y - 18 : y + 44 }, label));
-  });
-  picture.append(svg("circle", { class: "self", cx, cy, r: 34 }), svg("text", { x: cx, y: cy + 5 }, "este nó"), ...tips);
-  const hidden = mesh.peers.length - peers.length;
-  const note = !mesh.node_id ? "Este nó ainda não tem identidade no mesh." : !peers.length ? "Nenhum par ainda." : hidden ? `E mais ${hidden} na aba Mesh.` : null;
-  return [picture, note ? el("p", { class: "meta", text: note }) : null];
-}
+// ---- tarefas ------------------------------------------------------------------------------------
 
 function taskRow(task, names, full) {
   const look = task.lease_expired ? ["warn", "!", "Prazo vencido"] : TASK[task.state] || UNKNOWN;
@@ -352,11 +488,36 @@ function drawWaiting(items) {
   return el("div", {}, el("h2", { text: "Esperando sua decisão" }), el("ul", { class: "rows waiting" }, rows));
 }
 
+const PEER_LOOK = { ONLINE: ["ok", "respondeu"], OFFLINE: ["bad", "não respondeu"] };
+const peerLook = (peer) => (peer.state !== "AUTHORIZED" ? ["off", "revogado"] : PEER_LOOK[peer.presence] || ["unknown", "sem medida"]);
+
+function drawMap(mesh, width) {
+  const peers = [...mesh.peers].sort((a, b) => (a.state !== "AUTHORIZED") - (b.state !== "AUTHORIZED"));
+  const held = peers.slice(0, ARMS).map((peer) => ({ name: peer.name, tone: peerLook(peer)[0], note: peerLook(peer)[1] }));
+  const said = peers.map((peer) => `${peer.name}, ${peerLook(peer)[1]}`).join("; ");
+  const rest = peers.length - held.length;
+  const mood = !mesh.awake ? "off" : held.some((item) => item.tone === "bad") ? "warn" : "ok";
+  return [creature(width, held, mood, "device", said ? `Este nó e ${plural(peers.length, "par", "pares")}: ${said}` : "Este nó, sem pares"),
+    rest > 0 ? el("p", { class: "meta", text: `E mais ${number(rest)} na lista de aparelhos.` }) : null];
+}
+
+/** Abertura do mesh: quantos aparelhos há e o que este traz para o grupo. */
+function drawFleet(mesh, node) {
+  if (!mesh.node_id) return [el("p", { class: "say", text: "Junte outros celulares a este servidor. Primeiro ele precisa de uma identidade:" }), copyable("ryx node init --apply")];
+  const active = mesh.peers.filter((peer) => peer.state === "AUTHORIZED");
+  const heard = active.filter((peer) => peer.presence === "ONLINE").length;
+  const line = !active.length ? "Só este aparelho, por enquanto. Um braço acende para cada celular que você parear."
+    : `${plural(active.length, "aparelho pareado", "aparelhos pareados")} com este. ${heard ? `${plural(heard, "respondeu", "responderam")} na última conferência.` : "Nenhum respondeu na última conferência."}`;
+  const own = [known(node.mem_total_mb) ? `${size(node.mem_total_mb)} de memória` : null, known(node.disk_free_mb) ? `${size(node.disk_free_mb)} livres no disco` : null].filter(Boolean);
+  return [el("p", { class: "say", text: line }), own.length ? el("p", { class: "quiet", text: `Este traz ${own.join(" e ")}. O mesh reparte tarefas entre aparelhos; memória não soma.` }) : null,
+    active.length ? copyable("ryx node check") : copyable("ryx node pair --help")];
+}
+
 function drawMesh(mesh) {
-  if (!mesh.node_id) return [empty("Este nó ainda não tem identidade. Para criar:", "ryx node init --apply")];
+  if (!mesh.node_id) return [empty("Nenhum aparelho: este nó ainda não tem identidade.")];
   const own = el("div", { class: "own" }, el("p", { class: "meta", text: "Identidade deste nó" }), el("p", {}, el("code", { text: mesh.node_id })),
     el("p", { class: "meta" }, el("code", { text: mesh.fingerprint })));
-  if (!mesh.peers.length) return [own, empty("Nenhum par. Para ver como parear:", "ryx node pair --help")];
+  if (!mesh.peers.length) return [own, empty("Nenhum outro aparelho pareado.")];
   const line = (name, value) => [el("dt", { text: name }), el("dd", {}, value)];
   const cards = mesh.peers.map((peer) => {
     const revoked = peer.state !== "AUTHORIZED";
@@ -369,15 +530,20 @@ function drawMesh(mesh) {
         line("Id", el("code", { text: peer.id }))));
   });
   const stale = mesh.peers.some((peer) => peer.state === "AUTHORIZED" && peer.address && !peer.presence);
-  return [drawWaiting(mesh.waiting), own, stale ? empty("O painel não chama os pares. Para medir a presença:", "ryx node check") : null, el("ul", { class: "peers" }, cards)];
+  return [drawWaiting(mesh.waiting), own, stale ? empty("O painel não chama os pares. Para medir a presença:", "ryx node check") : null, el("ul", { class: "peers" }, cards),
+    empty("Se um aparelho não responde, este comando diz em que ponto a conexão para:", "ryx node diag ID")];
 }
 
 const lines = (items) => el("ul", { class: "rows lines" }, items);
 
-const drawAi = (ai) => [lines(ai.adapters.map((item) => el("li", {},
-  el("span", {}, el("span", { class: "what", text: item.name }), item.chosen ? el("span", { class: "quiet", text: " (em uso)" }) : null),
-  el("p", { class: "meta", text: item.detail + (item.external ? ". Manda o pedido para fora do aparelho" : "") }),
-  status(ADAPTER[item.state] || UNKNOWN))))];
+const drawAi = (ai) => [el("p", { class: "quiet", text: "Nenhuma falha troca de um para outro sozinha. O painel não faz pergunta a nenhum deles." }),
+  el("ul", { class: "brains" }, ai.adapters.map((item) => {
+    const [title, about, example] = BRAIN[item.name] || [item.name, "", null];
+    return el("li", { class: item.chosen ? "chosen" : null }, el("div", {}, el("h2", { text: title }),
+      el("p", { class: "meta" }, el("code", { text: item.name }), item.chosen ? " · em uso por padrão" : "")),
+    el("div", {}, status(ADAPTER[item.state] || UNKNOWN), el("p", { text: about }), el("p", { class: "meta", text: item.detail })),
+    example ? copyable(item.state === "CONFIGURATION_REQUIRED" && item.name === "colab" ? "ryx ai colab-set --help" : example) : null);
+  })), empty("Para medir agora o estado de todos:", "ryx ai status")];
 
 function drawChecks(health) {
   const weight = { fail: 0, warn: 1, ok: 3 };
@@ -483,8 +649,17 @@ function logRow(line, service) {
 function drawLog(log, from) {
   if (!log.exists) return [from.name ? empty(`${from.name} ainda não gravou nada.`) : empty("Sem registro em arquivo. Para gravar, rode os comandos com:", "RYX_LOG_FILE=1")];
   if (!log.lines.length) return [empty("O registro está vazio.")];
-  const rows = [...log.lines].reverse().map((line) => logRow(line, from.name));
-  return [el("p", { class: "quiet small", text: `Últimas ${plural(rows.length, "linha", "linhas")}, a mais nova primeiro.` }), el("ul", { class: "log" }, rows)];
+  const wanted = from.needle.toLowerCase();
+  const rows = [...log.lines].reverse().filter((line) => line.toLowerCase().includes(wanted)).map((line) => logRow(line, from.name));
+  if (!rows.length) return [empty(`Nenhuma das ${number(log.lines.length)} linhas tem “${from.needle}”.`)];
+  const count = wanted ? `${number(rows.length)} de ${plural(log.lines.length, "linha", "linhas")}` : `Últimas ${plural(rows.length, "linha", "linhas")}`;
+  return [el("p", { class: "quiet small", text: `${count}, a mais nova primeiro.` }), el("ul", { class: "log" }, rows)];
+}
+
+function openLog(name) {
+  source = name;
+  if (location.hash === "#registro") paintLog();
+  else location.hash = "registro";
 }
 
 async function paintLog() {
@@ -492,7 +667,7 @@ async function paintLog() {
   if (source && !names.includes(source)) source = "";
   $("fontes").replaceChildren(...["", ...names].map((name) =>
     el("button", { type: "button", id: `l-${name || "ryx"}`, "aria-pressed": String(name === source), text: name || "ryx", on: () => { source = name; paintLog().then(() => $(`l-${name || "ryx"}`)?.focus()); } })));
-  if (!source) return draw("registro", [latest.log, { name: "" }], drawLog);
+  if (!source) return draw("registro", [latest.log, { name: "", needle }], drawLog);
   if ($("v-registro").hidden) return undefined;
   const asked = source;
   let found;
@@ -501,7 +676,7 @@ async function paintLog() {
   } catch (error) {
     found = { status: "error", detail: error.message };
   }
-  return asked === source ? draw("registro", [found, { name: asked }], drawLog) : undefined;
+  return asked === source ? draw("registro", [found, { name: asked, needle }], drawLog) : undefined;
 }
 
 /** `offline`: o aviso some sozinho quando o painel volta a responder. */
@@ -539,25 +714,31 @@ function badge(id, count, tone, label) {
   if (count) $(id).setAttribute("aria-label", `, ${label}`);
 }
 
-function paintMap() {
+/** Os desenhos dependem da largura: refeitos quando ela ou os dados mudam. */
+function paintScenes() {
   if (!latest) return;
-  const width = Math.round(document.querySelector('[data-body="mapa"]').clientWidth);
-  // Sem par não há o que desenhar: a lista abaixo já diz o que fazer.
-  if (width) draw("mapa", [latest.mesh, width], (mesh, room) => (mesh.peers.length ? drawMap(mesh, room) : []));
+  const room = (name) => Math.round(document.querySelector(`[data-body="${name}"]`).clientWidth);
+  const { server, mesh } = latest; // seção sem leitura: o bicho dorme, e o texto ao lado diz por quê
+  const services = (server.services || []).map(({ name, state }) => ({ name, state }));
+  const peers = (mesh.peers || []).map(({ name, state, presence }) => ({ name, state, presence }));
+  if (room("criatura")) draw("criatura", [{ services, mood: serverMood(server) }, room("criatura")], drawCreature);
+  if (room("mapa")) draw("mapa", [{ peers, awake: Boolean(mesh.node_id) }, room("mapa")], drawMap);
 }
 
 function paint() {
   const { health, node, tasks, mesh, server } = latest;
   const named = { names: Object.fromEntries((mesh.peers || []).map((peer) => [peer.id, peer.name])) };
+  const machine = server.status === "ok" ? server : { disk_total_mb: null, load_percent: null };
   $("t-servidor").textContent = serverTitle(server);
   draw("servidor", [server], drawServer);
-  draw("consumo", [node, server.status === "ok" ? server : { disk_total_mb: null, load_percent: null }], drawUse);
+  const denied = (health.capabilities || []).find((item) => item.id === "proc.loadavg" && item.state !== "SUPPORTED");
+  draw("consumo", [node, { ...machine, load_note: denied?.evidence }, { samples: samples.length }], drawUse);
   draw("servicos", [server], drawServices);
   draw("resumo", [health], drawSummary);
-  paintMap();
   draw("recentes", [tasks, named], drawRecent);
   draw("tarefas", [tasks, named, { state: filter }], drawTasks);
   draw("saida", [latest.outbox, named], drawOutbox);
+  draw("frota", [mesh, node.status === "ok" ? node : {}], drawFleet);
   draw("pares", [mesh], drawMesh);
   draw("ia", [latest.ai], drawAi);
   draw("checagens", [health], drawChecks);
@@ -567,6 +748,7 @@ function paint() {
   draw("modulos", [latest.modules], drawModules);
   draw("plataforma", [latest.platform], drawPlatform);
   draw("efeitos", [latest.gates], drawGates);
+  paintScenes();
   paintLog();
   const open = (tasks.counts && (tasks.counts.QUEUED || 0) + (tasks.counts.RUNNING || 0)) || 0;
   badge("n-tarefas", open, "", plural(open, "aberta", "abertas"));
@@ -581,6 +763,11 @@ function paint() {
 function show(state) {
   csrf = state.csrf;
   latest = state;
+  const measured = Date.parse(state.health?.measured_at) || Date.now();
+  if (!samples.length || measured > samples[samples.length - 1].at) { // medida repetida não vira ponto novo
+    samples.push({ at: measured, ...vitals(state.node, state.server) });
+    if (samples.length > HISTORY) samples.shift();
+  }
   paint();
   for (const item of document.querySelectorAll("time[data-relative]")) item.textContent = relative(new Date(item.dateTime));
   $("versao").textContent = `ryx ${state.version}`;
@@ -593,15 +780,70 @@ function route() {
   const name = location.hash.slice(1).replace("geral", "servidor") || "servidor";
   if (!VIEWS.includes(name)) return;
   for (const view of VIEWS) $(`v-${view}`).hidden = view !== name;
-  const part = PARTS.includes(name);
-  $("partes").hidden = !part;
   for (const link of document.querySelectorAll(".tabs a, .parts a")) {
-    if (link.hash === `#${name}` || (part && link.hash === "#sistema" && link.closest(".tabs"))) link.setAttribute("aria-current", "page");
+    const inside = PARTS.includes(name) && link.hash === "#sistema" && link.closest(".tabs");
+    if (link.hash === `#${name}` || inside) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
   window.scrollTo(0, 0);
-  paintMap();
+  paintScenes();
   if (latest && name === "registro") paintLog();
+}
+
+// ---- busca --------------------------------------------------------------------------------------
+
+const plain = (text) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+
+/** Páginas e serviços abrem; comando só é copiado. */
+function targets() {
+  const pages = PAGES.map(([id, title]) => ({ title, about: "Página", go: () => { location.hash = id; } }));
+  const items = (latest?.server.services || []).map((item) => ({ title: item.name, about: `Registro do serviço, ${(SERVICE[item.state] || UNKNOWN)[2].toLowerCase()}`, go: () => openLog(item.name) }));
+  return [...pages, ...items, ...(commands || []).map((item) => ({ title: item.command, about: item.help || "", copy: true }))];
+}
+
+function paintSearch() {
+  const words = plain($("termo").value).split(/\s+/).filter(Boolean);
+  const found = targets().filter((item) => words.every((word) => plain(`${item.title} ${item.about}`).includes(word)));
+  $("achados").replaceChildren(...found.slice(0, FOUND).map((item) => {
+    const about = el("span", { class: "meta", text: item.about });
+    return el("li", {}, el("button", { type: "button", on: async () => {
+      if (!item.copy) { $("busca").close(); item.go(); return; }
+      try {
+        await navigator.clipboard.writeText(item.title);
+        about.textContent = "Copiado. Cole no terminal.";
+      } catch {
+        about.textContent = "Não deu para copiar: selecione o texto.";
+      }
+    } }, item.copy ? command(item.title) : el("span", { class: "what", text: item.title }), about));
+  }));
+  if (!found.length) $("achados").replaceChildren(el("li", { class: "quiet", text: "Nada com esse nome." }));
+}
+
+async function openSearch() {
+  $("termo").value = "";
+  $("busca").showModal();
+  paintSearch();
+  if (commands) return;
+  try {
+    commands = (await ask("/api/commands")).items;
+    paintSearch();
+  } catch (error) {
+    $("dica").textContent = `Os comandos não vieram: ${error.message}`;
+  }
+}
+
+/** Setas andam pela lista; Enter no campo abre o primeiro achado. */
+function searchKeys(event) {
+  const buttons = [$("termo"), ...$("achados").querySelectorAll("button")];
+  const at = buttons.indexOf(document.activeElement);
+  const next = { ArrowDown: at + 1, ArrowUp: at - 1 }[event.key];
+  if (next !== undefined && at >= 0) {
+    event.preventDefault();
+    buttons[Math.min(buttons.length - 1, Math.max(0, next))].focus();
+  } else if (event.key === "Enter" && at === 0) {
+    event.preventDefault();
+    buttons[1]?.click();
+  }
 }
 
 async function refresh(byHand) {
@@ -686,9 +928,20 @@ $("atualizar").addEventListener("click", () => refresh(true));
 $("voltar").addEventListener("click", () => $("confirma").close());
 $("confirmar").addEventListener("click", confirmPending);
 $("confirma").addEventListener("close", () => { pending = null; });
+$("buscar").addEventListener("click", openSearch);
+$("termo").addEventListener("input", paintSearch);
+$("busca").addEventListener("keydown", searchKeys);
+$("busca").addEventListener("click", (event) => { if (event.target === $("busca")) $("busca").close(); });
+$("achar").addEventListener("input", () => { needle = $("achar").value.trim(); if (latest) paintLog(); });
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "/" || event.ctrlKey || event.altKey || event.metaKey || document.querySelector("dialog[open]") || event.target.closest("input")) return;
+  event.preventDefault();
+  openSearch();
+});
 window.addEventListener("hashchange", route);
-new ResizeObserver(paintMap).observe(document.querySelector('[data-body="mapa"]'));
-const idle = () => { if (!document.hidden && !$("confirma").open) refresh(); };
+const scenes = new ResizeObserver(paintScenes);
+for (const scene of document.querySelectorAll(".scene")) scenes.observe(scene);
+const idle = () => { if (!document.hidden && !document.querySelector("dialog[open]")) refresh(); };
 document.addEventListener("visibilitychange", idle);
 setInterval(idle, REFRESH_MS);
 route();

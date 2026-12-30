@@ -89,7 +89,7 @@ class SessionTest(PanelServerCase):
                 PanelServer(Service(self.ctx, {}), 0, host)
 
     def test_sem_sessao_nada_aparece(self):
-        for path in ("/", "/panel.js", "/panel.css", "/api/state", "/nada"):
+        for path in ("/", "/panel.js", "/panel.css", "/api/state", "/api/commands", "/nada"):
             for cookie in (None, f"ryx_painel_{self.port}=", f"ryx_painel_{self.port}=errado"):
                 with self.subTest(path, cookie=cookie):
                     status, _, body = self.ask(
@@ -227,6 +227,12 @@ class HeadersTest(PanelServerCase):
                 self.assertEqual((status, headers["Allow"]), (405, "GET, POST"))
         self.assertEqual(self.ask("GET", "/api/tasks/cancel")[0], 405)
         self.assertEqual(self.post({}, path="/api/state")[0], 405)
+
+    def test_catalogo_so_se_le(self):
+        status, _headers, body = self.ask("GET", "/api/commands")
+        self.assertEqual(status, 200)
+        self.assertIn("ryx doctor", [item["command"] for item in json.loads(body)["items"]])
+        self.assertEqual(self.post({"command": "ryx doctor"}, path="/api/commands")[0], 405)
 
     def test_caminho_so_da_lista(self):
         for path in ("/../panel.py", "/static/panel.js", "/panel.js/", "//x", "/%2e%2e/x"):

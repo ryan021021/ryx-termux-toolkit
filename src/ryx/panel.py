@@ -34,6 +34,7 @@ MAX_CONNECTIONS = 16
 TASK_ID_RE = re.compile(r"[0-9a-f]{12}")
 PLAN_RE = re.compile(r"[0-9a-f]{64}")
 ACTION_PATHS = ("/api/tasks/cancel", "/api/server/action")
+READ_PATHS = ("/api/state", "/api/commands", "/api/server/log")
 CSRF_HEADER = "X-Ryx-CSRF"
 ASSETS = {
     "/": ("panel.html", "text/html; charset=utf-8"),
@@ -273,6 +274,8 @@ class PanelHandler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.OK, *self.server.assets[path])
         elif path == "/api/state":
             self._json(HTTPStatus.OK, {**self.server.service.snapshot(), "csrf": self.server.csrf})
+        elif path == "/api/commands":
+            self._json(HTTPStatus.OK, self.server.service.commands())
         elif path == "/api/server/log":
             name = self._param(query, "name")
             try:
@@ -309,7 +312,7 @@ class PanelHandler(BaseHTTPRequestHandler):
         if not same(self.headers.get(CSRF_HEADER, ""), self.server.csrf):
             raise Refused(HTTPStatus.FORBIDDEN, "pedido sem a prova desta sessão")
         if self.path not in ACTION_PATHS:
-            known = self.path in (*self.server.assets, "/api/state", "/api/server/log")
+            known = self.path in (*self.server.assets, *READ_PATHS)
             status = HTTPStatus.METHOD_NOT_ALLOWED if known else HTTPStatus.NOT_FOUND
             raise Refused(status, "método não aceito" if known else "não existe")
         if self.headers.get("Content-Type", "") != "application/json":

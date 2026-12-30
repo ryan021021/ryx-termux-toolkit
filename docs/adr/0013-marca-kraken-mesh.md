@@ -11,10 +11,14 @@ usa KRAKEN MESH. Falta registrar a decisão.
 ## Decisão
 
 1. **KRAKEN MESH é o nome do produto.** Pacote, comando e repositório continuam `ryx` / `ryx-termux-toolkit`.
-2. **A marca é só texto até a arte aprovada chegar.** Nada de símbolo, letra ou desenho no lugar do Kraken. Emblema, favicon e
+2. **A marca é só texto até a arte aprovada chegar.** Nada de símbolo, letra ou desenho no lugar do Kraken (exceção: item 5). Emblema, favicon e
    ícones ficam `BLOCKED` em `assets/manifest.json`.
 3. **As cores vêm de `assets/tokens.json`.** Os testes conferem que o painel e os SVG usam as mesmas.
 4. As regras de uso ficam em [BRAND_GUIDE.md](../BRAND_GUIDE.md).
+
+5. **O Kraken do painel (30/12/2026) é ilustração de tela, não emblema.** O mantenedor pediu a tela nova, e o desenho é original
+   deste projeto, feito em código. Vale só dentro do painel: não vira logo, ícone nem favicon, que seguem `BLOCKED` até o
+   mantenedor aprovar uma arte.
 
 ## Riscos e limites
 
