@@ -7,6 +7,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 ### Adicionado
 - `scripts/testar-mesh-em-casa.py` e [guia](docs/TESTE_EM_CASA.md): passos 5 a 12 do MVP entre dois aparelhos de verdade no
   mesmo Wi-Fi, com um cartão para trocar as chaves e um `sshd` temporário. Em aparelho, ainda NOT RUN.
+- [Auditoria dos prompts](docs/reviews/2026-12-23-prompts.md) do `CLAUDE.md`, com o que foi aplicado e o que segue sem decisão.
 
 ### Corrigido
 - `ryx node pair` rodado com `PYTHONPATH=src`, como o README ensina, era recusado: caminho relativo em `PYTHONPATH` e
