@@ -71,6 +71,7 @@ PULSE_MIN_S = 1.5  # abas juntas dividem a mesma leitura rápida
 PULSES = 720  # uma hora, de 5 em 5 s
 TOP_PROCESSES = 40
 MAX_BACKGROUND_BYTES = 4 * 1024 * 1024
+DEFAULT_BACKGROUND = Path(__file__).parent / "static" / "fundo.webp"
 KNOWN_ERRORS = (UserError, ConfigError, StateError, TaskError, mesh.MeshError, ProviderError)
 
 Section = dict[str, Any]
@@ -733,8 +734,8 @@ class Service:
         return [folder / f"painel-fundo.{kind}" for kind in ("webp", "jpg", "png")]
 
     def background(self) -> tuple[bytes, str] | None:
-        """A imagem que a pessoa escolheu, se houver e se for mesmo uma imagem."""
-        for path in self._backgrounds():
+        """A imagem que a pessoa escolheu, se for mesmo uma imagem; senão, o Kraken do ryx."""
+        for path in (*self._backgrounds(), DEFAULT_BACKGROUND):
             try:
                 if not path.is_file() or path.stat().st_size > MAX_BACKGROUND_BYTES:
                     continue

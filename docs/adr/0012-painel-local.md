@@ -2,6 +2,7 @@
 
 Estado: ACEITA (26/12/2026). Tela refeita do zero em 30/12/2026. Testado no Linux. Num Galaxy A15 (Termux,
 Android 16) ele rodou com os dados reais, visto do navegador do computador por um túnel SSH; no navegador do Android, NOT RUN.
+**Os itens 1, 4, 6, 7 e 10 mudaram na [0019](0019-painel-completo-e-app.md).**
 
 ## Contexto
 
@@ -30,8 +31,6 @@ saída, que exige aparelho real. Elas seguem **não concluídas**.
    vira 500 sem detalhe, e nenhum pedido é registrado, porque o primeiro leva o token.
 7. **Tela.** Três arquivos próprios em `src/ryx/static/`, sem nada de fora. O texto entra por `textContent`, a CSP proíbe script
    inline e o servidor mascara segredo e caractere de controle. O letreiro é o vetor de `assets/banner.svg`.
-   O bicho da abertura é um mostrador, não a marca (ADR-0013): cada braço segura um serviço ou um par, e braço sem dono fica
-   recolhido. Ele é desenhado no navegador a partir do estado, e o texto alternativo diz o mesmo que o desenho.
 8. **Os arquivos vão dentro do pacote pip**, ao contrário de `templates/` e `config/`: são código da mesma versão do servidor, e
    uma cópia editável na pasta de dados mudaria o que roda com a sessão aberta.
 9. **Políticas, compatibilidade e o que espera a pessoa são só leitura.** Limites vêm de `scheduler.limits`; rotinas, do

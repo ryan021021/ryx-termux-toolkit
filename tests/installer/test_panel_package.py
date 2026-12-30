@@ -19,8 +19,9 @@ STATIC = REPO / "src" / "ryx" / "static"
 CHECK = """
 import pathlib, sys, ryx
 from ryx.panel import load_assets
+from ryx.panel_data import DEFAULT_BACKGROUND
 assert pathlib.Path(ryx.__file__).is_relative_to(sys.argv[1]), ryx.__file__
-print(sum(len(body) for body, _ in load_assets().values()))
+print(sum(len(body) for body, _ in load_assets().values()) + DEFAULT_BACKGROUND.stat().st_size)
 """
 
 

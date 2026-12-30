@@ -479,18 +479,19 @@ class ActionTest(PanelServerCase):
     def test_fundo_so_aceita_imagem(self):
         path, image = "/api/background", b"\x89PNG\r\n\x1a\n" + b"x" * 5000
         kind = {"Content-Type": "image/png"}
-        self.assertEqual(self.ask("GET", "/fundo")[0], 404)
+        kraken = (STATIC / "fundo.webp").read_bytes()
+        self.assertTrue(self.ask("GET", "/fundo")[2] == kraken)
         self.assertEqual(self.post(image, path=path)[0], 415)
         self.assertEqual(self.post(b"<svg/>", {"Content-Type": "image/svg+xml"}, path=path)[0], 415)
         self.assertEqual(self.post(b"<svg/>", kind, path=path)[0], 409)
         self.assertEqual(self.post(image, {**kind, "X-Ryx-CSRF": None}, path=path)[0], 403)
-        self.assertEqual(self.ask("GET", "/fundo")[0], 404)
+        self.assertTrue(self.ask("GET", "/fundo")[2] == kraken)
         self.assertEqual(self.post(image, kind, path=path)[0], 200)
         status, headers, body = self.ask("GET", "/fundo")
         self.assertEqual((status, headers["Content-Type"], body), (200, "image/png", image))
         self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
         self.assertEqual(self.order("/api/background/clear", {})[0], 200)
-        self.assertEqual(self.ask("GET", "/fundo")[0], 404)
+        self.assertTrue(self.ask("GET", "/fundo")[2] == kraken)
 
 
 class AppTest(PanelServerCase):

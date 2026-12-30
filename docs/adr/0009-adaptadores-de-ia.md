@@ -1,6 +1,6 @@
 # ADR-0009: Adaptadores de IA, com contrato único, local e sem troca automática
 
-Estado: ACEITA para o Linux (26/12/2026). Adaptadores: `rules`, `llama`, `claude` e, desde 30/12/2026, `colab`.
+Estado: ACEITA para o Linux (26/12/2026). Adaptadores: `rules`, `llama`, `claude` e, desde 30/12/2026, `colab` e `grok` ([0018](0018-agentes-grok-e-ia-no-bot.md)).
 
 ## Contexto
 

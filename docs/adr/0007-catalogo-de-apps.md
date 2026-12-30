@@ -1,7 +1,7 @@
 # ADR-0007 — Catálogo de apps: manifesto por app, recusa por padrão
 
-Estado: PROPOSTA (21/10/2026). O validador (`src/ryx/apps.py`) existe e tem teste para as regras abaixo, mas nenhum
-comando o usa ainda: não há instalador de apps.
+Estado: PROPOSTA (21/10/2026). O validador (`src/ryx/apps.py`) existe e tem teste para as regras abaixo, e desde
+30/12/2026 confere os apps com página da loja ([0017](0017-loja-de-apps.md)). Instalar por download continua sem existir.
 
 ## Contexto
 

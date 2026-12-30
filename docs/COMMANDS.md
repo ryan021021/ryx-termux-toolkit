@@ -178,29 +178,57 @@ de 50% ou na tomada), `worker` ou `dedicated`. Os limites estão na ADR-0008 e a
 
 ## `panel`
 
-`ryx panel [--port N]` abre um painel no navegador deste aparelho (ADR-0012) e fica em primeiro plano até o Ctrl-C.
-Só escuta em `127.0.0.1`, numa porta sorteada ou na de `--port` (1024 a 65535). O comando mostra um endereço com um token
-que vale um acesso; para abrir em outro navegador, rode de novo.
+| Comando | O que faz |
+|---|---|
+| `ryx panel [--port N]` | abre o painel no navegador deste aparelho, só em `127.0.0.1`, até o Ctrl-C (ADR-0012 e 0019) |
+| `ryx panel --terminal` | o mesmo painel em tela cheia no terminal, com toque ou teclado; não abre porta. Atalho: `ryx-tela` |
 
-Mostra o mesmo que `doctor`, `scheduler facts`, `tasks list`, `node list`, `node outbox`, a config de `[ai]` e o fim do
-`ryx.log`, se existir. O que não foi medido aparece como "desconhecido". Abrir não chama par pela rede nem modelo de IA:
-para medir a presença use `ryx node check`; para o estado dos adaptadores, `ryx ai status`.
+São 15 seções no navegador e 12 no terminal: servidor, serviços, loja, agentes, bots, conversa, tarefas, mesh, ações, processos e outras.
+O que grava simula primeiro e só vale com a confirmação. O endereço mostrado vale um acesso: para outro navegador, rode de novo.
+O que não foi medido aparece como "desconhecido". Pedir segredo, cadastrar programa, parear e restaurar backup ficam só na CLI.
+O fundo é o Kraken; troque em Sistema, Imagem de fundo.
 
-A página tem seis abas: Servidor (estado, como entrar por SSH, consumo do aparelho, serviços e avisos), Tarefas (com filtro
-por estado), Mesh, IA (cada adaptador, se o pedido sai do aparelho e o comando para usar), Sistema e Registro (do ryx e de cada
-serviço, do mais novo para o mais antigo, com filtro). Na abertura, cada braço do Kraken segura um serviço: aceso está no ar,
-cinza está parado, vermelho está caindo. O traço ao lado de cada medida mostra só o que a aba leu desde que abriu.
+## `app`
 
-A lupa, ou a tecla `/`, busca página, serviço e qualquer comando do ryx. Comando é copiado, nunca rodado.
+O painel sempre no ar no celular, sem computador. No Termux:
 
-A aba Sistema tem três
-páginas: Checagens, Políticas (limites do perfil, teto de gasto da IA, rotinas e módulos) e Compatibilidade (o que foi
-detectado neste nó e o que isso libera ou bloqueia). A aba Mesh avisa quando a liberação de um par deixou de valer e mostra o
-comando para liberar de novo.
+| Comando | Risco | O que faz |
+|---|---|---|
+| `ryx app status` | leitura | diz se está no ar |
+| `ryx app install` | sensível | deixa o painel no ar, como serviço, em `127.0.0.1:8765` |
+| `ryx app open [--browser]` | leitura | dá um endereço de um acesso, por 10 minutos; `--browser` abre direto |
+| `ryx app logout` | sensível | tira todos os navegadores que entraram |
 
-O painel faz duas coisas, sempre com simulação e confirmação: cancelar tarefa em `QUEUED`, como `ryx tasks cancel ID --apply`, e
-ligar, parar, religar ou marcar para ligar sozinho um serviço já cadastrado, como `ryx server start NOME --apply --yes`.
-Cadastrar e remover serviço, só pela CLI. Módulo desligado em `modules.toml` some do painel também.
+Depois de entrar, no Chrome: menu ⋮, Adicionar à tela inicial.
+
+## `store`
+
+A loja: apps do repositório do Termux (ADR-0017).
+
+| Comando | Risco | O que faz |
+|---|---|---|
+| `ryx store list` | leitura | a vitrine e o que já está instalado |
+| `ryx store search TEXTO` | leitura | procura em todos os pacotes |
+| `ryx store install APP` | sensível | mostra o plano do apt e, com `--apply --yes`, instala |
+| `ryx store serve APP` | sensível | deixa o app no ar, só neste aparelho |
+| `ryx store remove APP` | sensível | desinstala; os dados ficam |
+
+## `agents`
+
+IAs que trabalham sozinhas no aparelho, na hora marcada (ADR-0018). Só escrevem texto.
+
+| Comando | Risco | O que faz |
+|---|---|---|
+| `ryx agents list` | leitura | os seus agentes e quando cada um roda |
+| `ryx agents show NOME` | leitura | o pedido e as últimas respostas |
+| `ryx agents tools` | leitura | programas de IA instalados e como instalar os outros |
+| `ryx agents create NOME --brain MODELO --every MIN (--template ID \| --task "pedido") [--daily N] [--measures] [--telegram sim] --allow sim` | sensível | cria; os modelos prontos são `vigia`, `resumo`, `ideias` e `professor` |
+| `ryx agents serve` | sensível | deixa os agentes no ar, como serviço |
+| `ryx agents run` | rede | fica rodando os agentes em primeiro plano; é o que o serviço usa |
+| `ryx agents once NOME` | sensível | roda agora; conta no teto do dia |
+| `ryx agents pause NOME` | sensível | deixa de rodar na hora marcada |
+| `ryx agents resume NOME` | sensível | volta a rodar |
+| `ryx agents remove NOME` | sensível | apaga o agente e as respostas |
 
 ## `bot`
 
@@ -211,9 +239,11 @@ Bot do Telegram que só responde a você (ADR-0015). Passo a passo em [AGENTES.m
 | `ryx bot status` | leitura | diz se está configurado; não abre conexão |
 | `ryx bot setup` | sensível | pede o token no terminal, confere com o Telegram e reconhece o dono pelo código |
 | `ryx bot run` | rede | atende até ser encerrado; um por aparelho |
+| `ryx bot serve` | sensível | deixa o bot no ar, como serviço |
+| `ryx bot brain MODELO --allow sim [--daily N]` | sensível | uma IA responde as mensagens sem barra; `off` desliga |
 | `ryx bot remove` | sensível | apaga token e dono do aparelho; o token só deixa de valer no @BotFather |
 
-No Telegram: `/estado`, `/servicos`, `/registro NOME`, `/tarefas`, e `/ligar`, `/parar` ou `/religar NOME`, que pedem confirmação.
+No Telegram: `/estado`, `/servicos`, `/registro NOME`, `/tarefas`, e `/ligar`, `/parar` ou `/religar NOME`, que pedem confirmação. `/limpar` esquece a conversa com a IA.
 
 ## `ai`
 
@@ -224,10 +254,10 @@ variável de chave existe no ambiente (`sim`/`não`). **Nunca imprime o valor da
 `AUTHENTICATED` (conta conectada, uso não provado), `DISABLED`, `UNAVAILABLE`, `AUTHENTICATION_REQUIRED`,
 `CONFIGURATION_REQUIRED` ou `FAILED`. Não gasta nada.
 
-`ryx ai ask "pergunta" [--adapter llama|colab|claude] [--max-tokens N] [--show-think] [--yes] [--share]` — pergunta ao modelo do
+`ryx ai ask "pergunta" [--adapter llama|colab|claude|grok] [--max-tokens N] [--show-think] [--yes] [--share]` — pergunta ao modelo do
 `llama-server` que você ligou neste aparelho, ao do seu Colab, ou ao Claude Code. `--show-think` mostra o raciocínio, quando o modelo manda um. `--yes` é exigido em celular de perfil pessoal, ou quando não dá para saber se é móvel.
 
-`ryx ai chat [--adapter llama|colab] [--max-tokens N] [--show-think] [--yes] [--share]` — conversa com memória até você sair
+`ryx ai chat [--adapter llama|colab|grok] [--max-tokens N] [--show-think] [--yes] [--share]` — conversa com memória até você sair
 (digite `sair`). Nada é gravado: fechou, a conversa acabou. A mais antiga sai quando passa de 64 KiB.
 
 `ryx ai propose "pedido" [--adapter rules|llama|claude] [--yes] [--share]` — sugere uma tarefa e mostra o comando; **não executa nada**.
@@ -251,6 +281,13 @@ O endereço do túnel muda quando o notebook reinicia: rode `colab-set` de novo.
 O adaptador `claude` **manda o pedido para fora do aparelho e gasta a sua conta**. Vem desligado. Para ligar, instale e
 conecte o Claude Code e ponha na config `[ai]` `claude_max_usd = 0.05`, que é o teto por pergunta pela estimativa do
 Claude Code. Cada pedido ainda exige `--share`. Ele responde só texto: não lê arquivos nem roda comandos.
+
+O adaptador `grok` usa a API da xAI com a sua chave. **O pedido sai do aparelho e é cobrado por uso.**
+
+| Comando | Risco | O que faz |
+|---|---|---|
+| `ryx ai grok-set [--model M] [--max-tokens N] [--daily N] [--key-env VAR]` | sensível | pede a chave sem mostrar e guarda em `state/grok.json` (0600, fora do backup); o teto é de 50 perguntas por dia |
+| `ryx ai grok-remove` | sensível | apaga a chave deste aparelho; para cancelar de vez, revogue no site da xAI |
 
 ## Configuração
 

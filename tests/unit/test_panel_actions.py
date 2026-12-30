@@ -282,7 +282,8 @@ class PulseTest(ActionCase):
 
 class BackgroundTest(ActionCase):
     def test_so_imagem_de_verdade_e_uma_por_vez(self):
-        self.assertIsNone(self.service.background())
+        kraken = self.service.background()
+        self.assertEqual(kraken[1], "image/webp")
         for bad in (b"", b"<svg onload=alert(1)>", b"GIF89a", b"RIFFxxxxWAVE"):
             with self.subTest(bad), self.assertRaises(UserError):
                 self.service.set_background(bad)
@@ -294,11 +295,11 @@ class BackgroundTest(ActionCase):
         left = [p.name for p in self.ctx.paths.config_dir.iterdir() if "fundo" in p.name]
         self.assertEqual(left, ["painel-fundo.webp"])
         self.service.clear_background()
-        self.assertIsNone(self.service.background())
+        self.assertTrue(self.service.background() == kraken)  # sem despejar a imagem no erro
 
     def test_arquivo_que_nao_e_imagem_nao_e_servido(self):
         write(self.ctx.paths.config_dir / "painel-fundo.png", "segredo")
-        self.assertIsNone(self.service.background())
+        self.assertNotIn(b"segredo", self.service.background()[0])
 
 
 class BackupListTest(ActionCase):

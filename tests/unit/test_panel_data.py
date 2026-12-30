@@ -11,7 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from ryx import colab, mesh, mesh_tasks, panel_data, scheduler
+from ryx import colab, grok, mesh, mesh_tasks, panel_data, scheduler
 from ryx.modules import UserError, automation, packages
 from ryx.panel_data import Service
 from ryx.permissions import Risk
@@ -156,15 +156,17 @@ class SnapshotTest(PanelCase):
         )
         settings = colab.Settings("https://exemplo.trycloudflare.com", "t" * 32, "modelo")
         colab.save(self.ctx.paths, settings)
+        grok.save(self.ctx.paths, grok.Settings("xai-" + "a" * 40))
         with (
             mock.patch.object(mesh, "call", side_effect=AssertionError("rede")),
+            mock.patch("ryx.providers.Grok.probe", side_effect=AssertionError("grok")),
             mock.patch("ryx.providers.Colab.probe", side_effect=AssertionError("colab")),
             mock.patch("ryx.providers.LlamaServer.probe", side_effect=AssertionError("llama")),
             mock.patch("ryx.providers.ClaudeCode.probe", side_effect=AssertionError("claude")),
         ):
             found = self.service.snapshot()
         states = {item["name"]: item["state"] for item in found["ai"]["adapters"]}
-        unknown = {"llama": None, "colab": None, "claude": None}
+        unknown = {"llama": None, "colab": None, "claude": None, "grok": None}
         self.assertEqual(states, {"rules": "HEALTHY", **unknown})
         self.assertEqual([a["name"] for a in found["ai"]["adapters"] if a["chosen"]], ["claude"])
 

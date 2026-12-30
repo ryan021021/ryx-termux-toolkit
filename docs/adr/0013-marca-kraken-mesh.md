@@ -16,9 +16,8 @@ usa KRAKEN MESH. Falta registrar a decisão.
 3. **As cores vêm de `assets/tokens.json`.** Os testes conferem que o painel e os SVG usam as mesmas.
 4. As regras de uso ficam em [BRAND_GUIDE.md](../BRAND_GUIDE.md).
 
-5. **O Kraken do painel (30/12/2026) é ilustração de tela, não emblema.** O mantenedor pediu a tela nova, e o desenho é original
-   deste projeto, feito em código. Vale só dentro do painel: não vira logo, ícone nem favicon, que seguem `BLOCKED` até o
-   mantenedor aprovar uma arte.
+5. **A arte do Kraken chegou em 30/12/2026,** enviada pelo mantenedor para o fundo do painel: `assets/kraken.jpg`. É ilustração, não
+   emblema: logo, ícone e favicon seguem em texto, e o emblema segue `BLOCKED` até existir uma versão simplificada aprovada.
 
 ## Riscos e limites
 

@@ -905,7 +905,7 @@ async function dropBackground() {
   try {
     await ask("/api/background/clear", {});
     paintBackground();
-    notice("Imagem de fundo tirada.");
+    notice("O Kraken voltou ao fundo.");
   } catch (error) {
     notice(error.message, true);
   }

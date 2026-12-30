@@ -303,6 +303,12 @@ class ValidatorTest(unittest.TestCase):
         self.assert_only("formato sem conferência")
 
     @unittest.skipIf(os.name == "nt", "link simbólico pede permissão no Windows")
+    def test_medida_do_jpeg_vem_da_propria_imagem(self):
+        found = validator.jpeg_size((REPO / "assets" / "kraken.jpg").read_bytes())
+        self.assertEqual(found, [2000, 1125])
+        for bad in (b"", b"\xff\xd8\xff", b"\xff\xd8\xff\xe0\x00\x00", b"\x89PNG" * 9):
+            self.assertIsNone(validator.jpeg_size(bad))
+
     def test_link_para_fora_da_pasta(self):
         (self.dir / "logo.svg").rename(self.dir.parent / "fora.svg")
         (self.dir / "logo.svg").symlink_to(self.dir.parent / "fora.svg")

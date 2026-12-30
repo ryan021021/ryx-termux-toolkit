@@ -11,7 +11,7 @@ Mudar uma decisão aceita exige ADR nova que aponte a antiga.
 | [0004](0004-transporte-do-mesh.md) | Transporte e identidade do mesh pelo OpenSSH | ACEITA (v1 no Linux; revisão independente pendente) |
 | [0005](0005-nome-provisorio.md) | Nome provisório, pacote continua `ryx` | ACEITA |
 | [0006](0006-nome-de-trabalho-cephalomesh.md) | Nome de trabalho: cephalomesh | SUBSTITUÍDA pela 0013 |
-| [0007](0007-catalogo-de-apps.md) | Catálogo de apps: manifesto por app, recusa por padrão | PROPOSTA |
+| [0007](0007-catalogo-de-apps.md) | Catálogo de apps: manifesto por app, recusa por padrão | PROPOSTA; formato usado pela 0017 |
 | [0008](0008-agendador.md) | Agendador: elimina antes de escolher | ACEITA para o Linux |
 | [0009](0009-adaptadores-de-ia.md) | Adaptadores de IA: contrato único, local e sem troca automática | ACEITA para o Linux |
 | [0010](0010-termux-e-interrupcao.md) | Termux: interrupção segura e nada liga sozinho | ACEITA para o Linux |
@@ -21,3 +21,6 @@ Mudar uma decisão aceita exige ADR nova que aponte a antiga.
 | [0014](0014-celular-como-servidor.md) | O celular como servidor, com serviços no runit | ACEITA para o Termux em contêiner |
 | [0015](0015-bot-do-telegram.md) | Bot do Telegram, só para o dono | ACEITA para o Linux |
 | [0016](0016-frota-de-celulares.md) | Frota: vários celulares no lugar de uma VPS | PROPOSTA |
+| [0017](0017-loja-de-apps.md) | Loja de apps, pelo apt do próprio Termux | ACEITA (aparelho pendente) |
+| [0018](0018-agentes-grok-e-ia-no-bot.md) | Agentes que rodam sozinhos, Grok e a IA do bot | ACEITA (aparelho e API real pendentes) |
+| [0019](0019-painel-completo-e-app.md) | Painel completo, no navegador, no terminal e como app | ACEITA (Android pendente) |

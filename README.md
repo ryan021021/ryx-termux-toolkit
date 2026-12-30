@@ -73,8 +73,8 @@ Referência completa: [docs/COMMANDS.md](docs/COMMANDS.md). Bots e agentes no ce
 
 - A CI roda a suíte no Ubuntu e no macOS. Em aparelho real só houve algumas checagens; o que passou e o que falta
   está em [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
-- O painel (`ryx panel`) é local e simples: só em `127.0.0.1`, com o comando aberto, e só cancela tarefa na fila e
-  liga, para ou religa serviço já cadastrado.
+- O painel só abre neste aparelho (`127.0.0.1`). Pedir chave, cadastrar programa e parear continuam só no terminal.
+- App da loja não fica isolado: ele lê o mesmo que o Termux lê.
 - Celular não é servidor de data center: o Android pode encerrar o Termux, e não há garantia de 24 horas no ar.
 - Sem sistema de plugins e sem agendamento por horário (o `ryx automation crontab` só
   *sugere* linhas). O `ryx scheduler` escolhe em que nó rodar, não quando.
