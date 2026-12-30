@@ -20,3 +20,4 @@ Mudar uma decisão aceita exige ADR nova que aponte a antiga.
 | [0013](0013-marca-kraken-mesh.md) | Marca KRAKEN MESH, só em texto por enquanto | ACEITA (busca de marca pendente) |
 | [0014](0014-celular-como-servidor.md) | O celular como servidor, com serviços no runit | ACEITA para o Termux em contêiner |
 | [0015](0015-bot-do-telegram.md) | Bot do Telegram, só para o dono | ACEITA para o Linux |
+| [0016](0016-frota-de-celulares.md) | Frota: vários celulares no lugar de uma VPS | PROPOSTA |
