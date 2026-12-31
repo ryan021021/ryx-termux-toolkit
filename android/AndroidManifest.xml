@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="mesh.kraken.app">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Mandar o Termux ligar o servidor. Quem dá é a pessoa. -->
+    <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
+    <!-- Instalar o Termux oficial. O Android ainda pergunta antes. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Continuar vivo enquanto o Termux busca o Kraken dentro deste app. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+
+    <queries>
+        <package android:name="com.termux" />
+    </queries>
+
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/icone"
+        android:label="@string/nome"
+        android:networkSecurityConfig="@xml/rede"
+        android:theme="@style/Tema">
+
+        <activity
+            android:name=".Main"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/atalhos" />
+        </activity>
+
+        <service android:name=".Handoff" android:exported="false" android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Entrega o programa do servidor ao Termux deste mesmo aparelho, na preparação." />
+        </service>
+
+        <receiver android:name=".Termux$Answer" android:exported="false" />
+        <receiver android:name=".Engine$Status" android:exported="false" />
+    </application>
+</manifest>

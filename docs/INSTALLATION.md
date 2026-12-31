@@ -6,6 +6,19 @@ pacote). No Termux: `pkg install python git`. Sem root.
 > Ainda não há versão lançada nem pacote no PyPI. Instale a partir de um clone, ou de um pacote que você mesmo gerou
 > (veja [Instalar de um pacote](#instalar-de-um-pacote)).
 
+
+## Pelo app, sem comando
+
+O app Kraken instala o que falta e abre o painel. Ele ainda não tem versão pública: por enquanto, monte o seu num computador com o SDK do
+Android (build-tools e uma plataforma) e o JDK 17 ou mais novo:
+
+```bash
+python scripts/montar_apk.py          # cria dist/kraken.apk, assinado com a chave de teste
+adb install -r dist/kraken.apk        # ou copie o arquivo para o celular e toque nele
+```
+
+No celular, abra o app e siga a tela: Termux, permissão, config, programas e servidor. Não precisa de root. Provado só no Galaxy A15 com
+Android 16 e Termux já instalado; o app aceita Android 7 ou mais novo, mas outros aparelhos ainda não foram testados (ADR-0029).
 ## 1. Conferir o ambiente
 
 ```sh

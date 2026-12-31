@@ -15,6 +15,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import mock
+from urllib.parse import parse_qsl
 
 from ryx import providers, taskqueue
 from ryx.modules import UserError, ai
@@ -43,7 +44,11 @@ class FakeServer:
         class Handler(BaseHTTPRequestHandler):
             def answer(self):
                 size = int(self.headers.get("Content-Length") or 0)
-                body = json.loads(self.rfile.read(size)) if size else None
+                sent = self.rfile.read(size)
+                form = "form-urlencoded" in (self.headers.get("Content-Type") or "")
+                body = (
+                    dict(parse_qsl(sent.decode())) if form else json.loads(sent) if size else None
+                )
                 outer.seen.append((self.path, dict(self.headers), body))
                 route = outer.routes[self.path]
                 if callable(route):

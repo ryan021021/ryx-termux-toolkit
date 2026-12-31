@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="loja" android:icon="@mipmap/icone" android:shortcutShortLabel="@string/loja">
+        <intent android:action="mesh.kraken.app.loja" android:targetPackage="mesh.kraken.app" android:targetClass="mesh.kraken.app.Main" />
+    </shortcut>
+    <shortcut android:shortcutId="agentes" android:icon="@mipmap/icone" android:shortcutShortLabel="@string/agentes">
+        <intent android:action="mesh.kraken.app.agentes" android:targetPackage="mesh.kraken.app" android:targetClass="mesh.kraken.app.Main" />
+    </shortcut>
+    <shortcut android:shortcutId="ia" android:icon="@mipmap/icone" android:shortcutShortLabel="@string/conversa">
+        <intent android:action="mesh.kraken.app.ia" android:targetPackage="mesh.kraken.app" android:targetClass="mesh.kraken.app.Main" />
+    </shortcut>
+    <shortcut android:shortcutId="preparar" android:icon="@mipmap/icone" android:shortcutShortLabel="@string/preparar">
+        <intent android:action="mesh.kraken.app.preparar" android:targetPackage="mesh.kraken.app" android:targetClass="mesh.kraken.app.Main" />
+    </shortcut>
+</shortcuts>

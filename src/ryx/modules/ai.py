@@ -15,7 +15,7 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 
-from ryx import accounts, brains, colab, facts, grok, mesh_help, providers, scheduler
+from ryx import accounts, brains, colab, facts, grok, logins, mesh_help, providers, scheduler
 from ryx.config import AI_ADAPTERS
 from ryx.modules import OK, WARN, Check, UserError, add_apply_flags, render_checks
 from ryx.permissions import Risk, decide, inside
@@ -136,7 +136,8 @@ def build(ctx: Context, name: str, env: Mapping[str, str]) -> Provider:
         return mesh_help.MeshBrain(ctx.paths, timeout)
     if name.startswith(accounts.PREFIX):
         mine = accounts.get(ctx.paths, name)
-        return providers.Compat(mine, timeout, lambda: accounts.spend(ctx.paths, mine))
+        fresh = (lambda: logins.current_key(ctx.paths, mine.name)) if mine.until else None
+        return providers.Compat(mine, timeout, lambda: accounts.spend(ctx.paths, mine), fresh)
     saved = colab.load(ctx.paths) if name == "colab" else None
     account = grok.load(ctx.paths) if name == "grok" else None
 

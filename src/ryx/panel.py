@@ -94,6 +94,7 @@ READ_PATHS = (
     DOWNLOAD,
 )
 CSRF_HEADER = "X-Ryx-CSRF"
+APP_AGENT = "KrakenApp/"  # o app Android se apresenta assim; muda só a tela, não a permissão
 LOGIN_BACK = "/entrar"  # para onde o provedor de IA devolve a pessoa
 IMAGE_KINDS = ("image/webp", "image/png", "image/jpeg")
 ASSETS = {
@@ -367,9 +368,13 @@ class PanelHandler(BaseHTTPRequestHandler):
         if not state or not code:  # cancelou lá: o login continua aberto para tentar de novo
             raise Refused(HTTPStatus.BAD_REQUEST, "o site não mandou o código; entre de novo")
         try:
-            self.server.service.accounts_finish(state, code)
+            app = self.server.service.accounts_finish(state, code, self._param(query, "iss"))
         except KNOWN_ERRORS as exc:
             raise Refused(HTTPStatus.CONFLICT, clean(str(exc))) from exc
+        if app:  # o navegador não tem a sessão do app: mandar para o painel daria em recusa
+            done = b"Conta ligada. Pode voltar para o app Kraken."
+            self._send(HTTPStatus.OK, done, "text/plain; charset=utf-8")
+            return
         where = {"Location": f"{self.server.origin}/#contas"}
         self._send(HTTPStatus.SEE_OTHER, b"", "text/plain; charset=utf-8", where)
 
@@ -576,7 +581,8 @@ class PanelHandler(BaseHTTPRequestHandler):
         if path == "/api/accounts/login":
             data = self._read(body, "provider", "name")
             callback = f"http://localhost:{self.server.server_port}{LOGIN_BACK}"
-            return service.accounts_login(data["provider"], data["name"], callback)
+            app = APP_AGENT in self.headers.get("User-Agent", "")
+            return service.accounts_login(data["provider"], data["name"], callback, app)
         if path == "/api/bots/connect":
             data = self._read(body, "name", "token")
             return service.bots_connect(data["name"], data["token"])

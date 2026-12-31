@@ -22,6 +22,7 @@ const icon = (name) => svg("svg", { "aria-hidden": "true" }, undefined, [svg("us
 const note = (text) => el("p", { class: "meta", text });
 const press = (text, on, look) => el("button", { type: "button", class: look, text, on });
 const out = (href, text, look) => el("a", { class: `press ${look || ""}`, href, target: "_blank", rel: "noreferrer", text });
+const APP = /\bKrakenApp\/\d/.test(navigator.userAgent); // dentro do app, um toque abre o Termux
 const web = (text) => Boolean(text) && el("a", { href: text }).protocol === "https:"; // só endereço seguro vira link
 
 // ---- ficha: a janela para ver um item ou preencher um pedido ------------------------------------
@@ -407,10 +408,11 @@ const talkWith = (brain, text) => press(text, () => { chosen = brain; location.h
 
 function drawAccounts(list) {
   if (!list.items.length) return [el("p", { class: "say", text: "Nenhuma conta ainda. Com uma delas, os agentes e os bots passam a pensar." })];
+  const services = Object.fromEntries(list.providers.map((item) => [item.id, item]));
   return [el("ul", { class: "crew" }, list.items.map((item) => el("li", {},
-    el("div", { class: "title" }, el("h3", { text: item.name }), status(item.local ? ["ok", "✓", "Neste aparelho"] : ["info", "·", item.service])),
+    el("div", { class: "title" }, el("h3", { text: item.name }), status(item.expired ? ["warn", "!", "O login venceu"] : item.local ? ["ok", "✓", "Neste aparelho"] : ["info", "·", item.service])),
     el("p", { class: "meta" }, "Modelo ", el("code", { text: item.model })), quota(item.today, item.daily),
-    el("div", { class: "orders" }, talkWith(item.brain, "Conversar"), doing("accounts.use", "Modelo e limites", { name: item.name, model: item.model, daily: String(item.daily), tokens: String(item.max_tokens) }), doing("accounts.models", "Ver modelos", { name: item.name, find: "" }, "plain"), doing("accounts.remove", "Sair", { name: item.name }, "plain")))))];
+    el("div", { class: "orders" }, item.expired ? press("Entrar de novo", () => enter(services[item.provider], item.name), "main") : talkWith(item.brain, "Conversar"), doing("accounts.use", "Modelo e limites", { name: item.name, model: item.model, daily: String(item.daily), tokens: String(item.max_tokens) }), doing("accounts.models", "Ver modelos", { name: item.name, find: "" }, "plain"), doing("accounts.remove", "Sair", { name: item.name }, "plain")))))];
 }
 
 const drawProviders = (list) => [el("ul", { class: "logins" }, list.providers.map((item, at) => el("li", { class: item.login ? "first" : null }, tile(item.name, at),
@@ -426,11 +428,12 @@ function freeName(id) {
 }
 
 /** Login no site do serviço. A página de lá devolve a pessoa para cá, já com a conta ligada. */
-async function enter(item) {
+async function enter(item, name) {
   try {
-    const { url } = await ask("/api/accounts/login", { provider: item.id, name: freeName(item.id) });
+    const { url } = await ask("/api/accounts/login", { provider: item.id, name: name || freeName(item.id) });
     if (!web(url)) throw new PanelError("O serviço mandou um endereço que não aceito.");
     location.assign(url);
+    if (APP) notice("Entre pelo navegador e volte para cá.");
   } catch (error) {
     notice(error.message, true);
   }
@@ -463,16 +466,21 @@ function connected(found) {
 
 const PROGRAM = { AUTHENTICATED: ["ok", "✓", "Conta ligada"], AUTHENTICATION_REQUIRED: ["warn", "!", "Falta entrar"], NOT_VERIFIED: ["info", "·", "Instalado"], UNAVAILABLE: ["off", "–", "Não instalado"] };
 
+/** O app abre o programa no próprio Termux: o login é o dele, e o código nunca passa por aqui. */
+const termux = (what, name) => location.assign(`kraken://${what}/${name}`);
+
 function drawTools(list, now) {
   const state = Object.fromEntries(now.programs.map((item) => [item.command, item]));
   const rows = [...list.tools].sort((one, two) => two.found - one.found).map((item) => {
     const [, app] = /^ryx store install (\S+)/.exec(item.install) || [];
     const account = state[item.command];
     const can = item.found && account?.login && account.state !== "AUTHENTICATED";
+    const orders = [can && account.device ? doing("accounts.login", "Entrar", { program: item.command }) : can && APP ? press("Entrar", () => termux("entrar", item.command)) : null,
+      item.found && account && APP ? press("Abrir", () => termux("abrir", item.command), "plain") : null, !item.found && app ? doing("store.install", "Instalar", { app }) : null];
     return el("li", {}, el("span", { class: "what", text: item.name }),
       el("div", { class: "meta" }, el("p", { text: `${item.about} Conta: ${item.account}.` }), item.found ? el("p", {}, "Abra no terminal com ", command(item.command)) : app ? null : el("p", {}, "Instalar: ", command(item.install)),
-        can && !account.device ? copyable(account.login) : null),
-      el("div", { class: "do" }, status(item.found ? PROGRAM[account?.state] || PROGRAM.NOT_VERIFIED : PROGRAM.UNAVAILABLE), can && account.device ? doing("accounts.login", "Entrar", { program: item.command }) : !item.found && app ? doing("store.install", "Instalar", { app }) : null));
+        can && !account.device && !APP ? copyable(account.login) : null),
+      el("div", { class: "do" }, status(item.found ? PROGRAM[account?.state] || PROGRAM.NOT_VERIFIED : PROGRAM.UNAVAILABLE), orders));
   });
   return [lines(rows), note("Cada programa guarda a própria conta. O ryx só abre o login oficial dele e pergunta como está.")];
 }

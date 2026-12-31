@@ -25,6 +25,8 @@ cli.main ─► resolve_paths ─► _load(config + modules.toml) ─► build_r
 | `panel.py` | servidor HTTP do painel, só em `127.0.0.1`: sessão, `Host`, `Origin`, CSRF e limites (ADR-0012) |
 | `panel_data.py` | o que o painel lê e faz, pelas funções da CLI; usado pela página e pela tela do terminal |
 | `panel_actions.py`, `panel_chat.py`, `panel_app.py` | lista fechada de ações, conversa em memória e sessão do app (ADR-0019) |
+| `accounts.py`, `logins.py` | contas de IA, login direto e renovação da chave que vence (ADR-0020) |
+| `android/` | app que prepara o Termux e mostra o painel (ADR-0029); montado por `scripts/montar_apk.py` |
 | `term.py`, `screen.py`, `screen_views.py`, `screen_hub.py`, `screen_more.py` | painel em tela cheia no terminal |
 | `store.py`, `agents.py`, `grok.py` | loja (ADR-0017), agentes e conta da xAI (ADR-0018) |
 | `processes.py` | processos e uso do processador, de `/proc` |

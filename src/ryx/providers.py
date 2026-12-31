@@ -29,7 +29,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from decimal import ROUND_DOWN, Decimal
 from typing import Any, Protocol
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from ryx import accounts
 from ryx import grok as xai
@@ -231,6 +231,7 @@ class LlamaServer:
     down_hint = ""
     missing_hint = ""
     max_reply = MAX_REPLY_BYTES
+    form = False  # o login dos serviços pede formulário, não JSON
 
     def __init__(
         self, url: str, timeout_s: float, key: str = "", clock: Callable[[], float] = time.monotonic
@@ -252,6 +253,9 @@ class LlamaServer:
             headers["Authorization"] = f"Bearer {self._key}"
         response = None
         payload = None if body is None else json.dumps(body).encode("ascii")
+        if self.form and isinstance(body, dict):
+            headers |= {"Content-Type": "application/x-www-form-urlencoded"}
+            payload = urlencode(body).encode("ascii")
         try:
             connection.request(method, path, payload, headers)
             sock = connection.sock
@@ -488,8 +492,10 @@ class Compat(Colab):
         account: accounts.Account,
         timeout_s: float,
         spend: Callable[[], None] = lambda: None,
+        fresh: Callable[[], str] | None = None,
     ) -> None:
         LlamaServer.__init__(self, account.url, timeout_s, account.key)
+        self._fresh = fresh
         found = accounts.PROVIDERS[account.provider]
         self.name, self.who = account.brain, account.name
         self.external = not account.local
@@ -505,6 +511,11 @@ class Compat(Colab):
         secure = where.scheme == "https"
         kind = http.client.HTTPSConnection if secure else http.client.HTTPConnection
         return kind(where.hostname or "", where.port, timeout=timeout)
+
+    def _call(self, method: str, path: str, body: object, timeout: float) -> dict[str, Any]:
+        if self._fresh is not None:  # chave que vence logo: um bot fica dias com esta conta aberta
+            self._key = self._fresh()
+        return super()._call(method, path, body, timeout)
 
     def models(self) -> list[dict[str, Any]]:
         return accounts.read_models(

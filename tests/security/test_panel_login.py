@@ -68,6 +68,30 @@ class AccountLoginTest(LoginCase):
         self.assertEqual(self.site.seen, [])
         self.assertEqual(self.back(f"code=codigo-certo&state={query['state']}")[0], 303)
 
+    def test_quem_assina_a_volta_tem_de_ser_o_servico(self):
+        door = replace(accounts.DOORS["openrouter"], issuer="https://certo.example")
+        with mock.patch.object(accounts, "DOORS", {**accounts.DOORS, "openrouter": door}):
+            for extra in ("", "&iss=https%3A%2F%2Fmau.example"):
+                query = self.start()
+                found = self.back(f"code=codigo-certo&state={query['state']}{extra}")
+                self.assertEqual(found[0], 409, extra)
+            self.assertEqual((self.site.seen, accounts.load(self.paths)), ([], {}))
+            query = self.start()
+            good = f"code=codigo-certo&state={query['state']}&iss=https%3A%2F%2Fcerto.example"
+            self.assertEqual(self.back(good)[0], 303)
+
+    def test_no_app_o_navegador_so_ouve_que_deu_certo(self):
+        agent = {"User-Agent": "Mozilla/5.0 (Linux; Android 16) KrakenApp/1"}
+        data = {"provider": "openrouter", "name": ""}
+        status, body = self.order("/api/accounts/login", data, headers=agent)
+        self.assertEqual(status, 200, body)
+        state = parse_qs(urlsplit(body["url"]).query)["state"][0]
+        status, headers, text = self.back(f"code=codigo-certo&state={state}")
+        self.assertEqual(status, 200)
+        self.assertIn("voltar para o app", text.decode())
+        self.assertNotIn("Set-Cookie", headers)
+        self.assertNotIn(KEY, text.decode())
+
     def test_login_vence_em_dez_minutos(self):
         query = self.start()
         real = self.server.service._clock

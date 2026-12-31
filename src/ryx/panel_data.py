@@ -24,6 +24,7 @@ import threading
 import time
 from collections import Counter, deque
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -41,6 +42,7 @@ from ryx import (
     grok,
     journal,
     locks,
+    logins,
     mesh,
     mesh_help,
     mesh_tasks,
@@ -568,7 +570,7 @@ class Service:
         self.jobs = panel_actions.Jobs(self._env, ctx.paths.home)
         self.chat = Chat()
         self._entering = threading.Lock()
-        self._login: tuple[accounts.Login, str, float] | None = None
+        self._login: tuple[accounts.Login, str, float, bool] | None = None
         self._pairing: Section | None = None
         self.lasting = False  # painel que fica no ar: a última medida sai já, a nova vem por trás
         self._behind: set[str] = set()
@@ -923,21 +925,25 @@ class Service:
     def accounts_state(self) -> Section:
         ctx, _flags = self._module("accounts")
         used = accounts.used_today(ctx.paths)
-        programs = self._cached(
-            "programs",
-            lambda: {
+
+        def look() -> Section:
+            # Cada um é um programa de verdade, de até 3 s no celular; poucos por vez pela memória.
+            with ThreadPoolExecutor(3) as crew:
+                states = list(crew.map(accounts_cli.program_state, accounts.PROGRAMS))
+            return {
                 "items": [
                     {
                         "command": key,
                         "name": item.name,
-                        "state": accounts_cli.program_state(key),
+                        "state": state,
                         "device": item.device,
                         "login": f"ryx accounts login {key} --apply --yes" if item.login else None,
                     }
-                    for key, item in accounts.PROGRAMS.items()
+                    for (key, item), state in zip(accounts.PROGRAMS.items(), states, strict=True)
                 ]
-            },
-        )
+            }
+
+        programs = self._cached("programs", look)
         return clean(
             {
                 "items": [
@@ -952,6 +958,7 @@ class Service:
                         "max_tokens": item.max_tokens,
                         "daily": item.daily,
                         "today": used.get(item.name, 0),
+                        "expired": accounts.expired(item, time.time()),
                     }
                     for item in accounts.load(ctx.paths).values()
                 ],
@@ -986,18 +993,27 @@ class Service:
         ctx.logger.info("painel: conta %s ligada", account.name)
         return clean({"done": True, "brain": account.brain, "model": account.model})
 
-    def accounts_login(self, provider: str, name: str, callback: str) -> Section:
-        """O endereço do provedor para a pessoa abrir. Um login por vez, por dez minutos."""
+    def accounts_login(self, provider: str, name: str, callback: str, app: bool) -> Section:
+        """O endereço do provedor para a pessoa abrir. Um login por vez, por dez minutos.
+
+        `app` diz se o painel está dentro do app: aí o site abre no navegador, que não tem a sessão.
+        """
         ctx, _flags = self._module("accounts")
         accounts.draft(provider, name, key="x" * 8)
-        login = accounts.start_login(provider, callback)
+        try:
+            login = logins.open_login(provider, callback)
+        except ProviderError as exc:
+            raise UserError(str(exc)) from exc
         with self._entering:
-            self._login = (login, name, self._clock() + accounts.LOGIN_S)
+            self._login = (login, name, self._clock() + accounts.LOGIN_S, app)
         ctx.logger.info("painel: login direto aberto")
         return {"url": login.url}
 
-    def accounts_finish(self, state: str, code: str) -> str:
-        """A volta do provedor. O `state` vale uma vez, e sem ele nada é trocado."""
+    def accounts_finish(self, state: str, code: str, issuer: str) -> bool:
+        """A volta do provedor. O `state` vale uma vez, e sem ele nada é trocado. Diz se foi do app.
+
+        `issuer` é quem assina a volta, nos serviços que assinam (RFC 9207).
+        """
         ctx, _flags = self._module("accounts")
         with self._entering:
             waiting, now = self._login, self._clock()
@@ -1007,8 +1023,10 @@ class Service:
             if waiting is None or not known or now > waiting[2]:
                 raise UserError("esse login venceu ou não começou aqui; entre de novo pelo painel")
             self._login = None
-        account = accounts_cli.finish(ctx, waiting[0], code, waiting[1])
-        return account.brain
+        if accounts.DOORS[waiting[0].provider].issuer not in ("", issuer):
+            raise UserError("a volta do login não veio de quem devia: entre de novo")
+        accounts_cli.finish(ctx, waiting[0], code, waiting[1])
+        return waiting[3]
 
     # ---- bots ----------------------------------------------------------------------------------
 

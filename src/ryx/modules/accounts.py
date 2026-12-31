@@ -9,11 +9,12 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from typing import Any
 
-from ryx import accounts, providers
+from ryx import accounts, logins, providers
 from ryx.accounts import Account
 from ryx.modules import UserError, add_apply_flags
 from ryx.permissions import Risk, decide
@@ -33,7 +34,7 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("list", help="as suas contas, o modelo de cada uma e o uso de hoje")
     actions.add_parser("providers", help="serviços que dá para ligar e onde criar a chave")
-    names = [name for name, item in accounts.PROVIDERS.items() if item.login]
+    names = [name for name, door in accounts.DOORS.items() if door.shows_code]
     login = actions.add_parser(
         "login",
         help="entra na conta pelo site do provedor, ou abre o login do programa de IA",
@@ -51,6 +52,8 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
         help="teto de gasto sugerido para a chave nova (padrão: %(default)s)",
     )
     add_apply_flags(login)
+    launch = actions.add_parser("open", help="abre um programa de IA neste terminal")
+    launch.add_argument("service", choices=list(accounts.PROGRAMS))
     connect = actions.add_parser(
         "connect", help="liga uma conta com a sua chave", allow_abbrev=False
     )
@@ -88,6 +91,13 @@ class ModelNeeded(UserError):
 
 def client(account: Account, timeout_s: float = providers.PROBE_TIMEOUT_S) -> providers.Compat:
     return providers.Compat(account, timeout_s)
+
+
+def ready(ctx: Context, account: Account) -> Account:
+    """A conta com a chave que vale agora."""
+    if not account.until:
+        return account
+    return replace(account, key=logins.current_key(ctx.paths, account.name))
 
 
 def pick(account: Account, wanted: str = "") -> tuple[Account, list[dict[str, Any]]]:
@@ -136,6 +146,8 @@ def _list(ctx: Context) -> int:
             f"{account.brain}: {account.model}, {where}, "
             f"{used.get(account.name, 0)} de {account.daily} hoje"
         )
+        if accounts.expired(account, time.time()):
+            ctx.out("  o login venceu: entre de novo pelo painel, em IA")
     ctx.out("programas com login próprio:")
     for command, item in accounts.PROGRAMS.items():
         words = {
@@ -152,7 +164,9 @@ def _providers(ctx: Context) -> int:
     for item in accounts.PROVIDERS.values():
         ctx.out(f"{item.id}: {item.name}. {item.about}")
         if item.login:
-            ctx.out(f"  login direto: ryx accounts login {item.id}")
+            typed = accounts.DOORS[item.id].shows_code
+            where = f"ryx accounts login {item.id}, ou o painel" if typed else "pelo painel, em IA"
+            ctx.out(f"  login direto: {where}")
         if item.keys:
             ctx.out(f"  chave: {item.keys}")
     return 0
@@ -196,13 +210,30 @@ def _connect(ctx: Context, args: argparse.Namespace, env: Mapping[str, str]) -> 
 
 
 def finish(ctx: Context, login: accounts.Login, code: str, name: str) -> Account:
-    """Troca o código pela chave, escolhe um modelo grátis e guarda. Usado aqui e no painel."""
+    """Troca o código pela chave, escolhe o modelo e guarda. Usado aqui e no painel.
+
+    Quem entra de novo continua com o modelo e os tetos que tinha. Sem modelo grátis, vale o de
+    entrada do serviço: o teto de gasto a pessoa acabou de marcar no site dele.
+    """
     blank = accounts.draft(login.provider, name, key="x" * 8)
+    old = accounts.load(ctx.paths).get(blank.name)
+    if old is not None and old.provider == login.provider:
+        blank = replace(blank, model=old.model, max_tokens=old.max_tokens, daily=old.daily)
     try:
-        key = client(blank).trade_code(accounts.exchange_body(login, code))
+        grant = logins.trade(login, code)
+        account = replace(
+            blank, key=grant.key, renew=grant.renew, until=grant.until, client=login.client
+        )
+        found = client(account).models()
     except ProviderError as exc:
         raise UserError(str(exc)) from exc
-    account, _found = pick(replace(blank, key=key))
+    names = [item["id"] for item in found]
+    first = accounts.PROVIDERS[login.provider].first
+    free = [item["id"] for item in found if item["free"]]
+    chosen = next((x for x in (blank.model, first, *free, *names) if x in names), "")
+    if not chosen:
+        raise UserError("a conta respondeu sem nenhum modelo: entre de novo mais tarde")
+    account = replace(account, model=chosen)
     accounts.save(ctx.paths, account)
     ctx.logger.info("conta %s ligada por login direto", account.name)
     return account
@@ -249,9 +280,23 @@ def _login(ctx: Context, args: argparse.Namespace) -> int:
     return _keep(ctx, finish(ctx, login, code, args.name), [])
 
 
+def _open(ctx: Context, args: argparse.Namespace) -> int:
+    """O programa toma o terminal. A pasta de trabalho é a de quem chamou."""
+    item, path = accounts.PROGRAMS[args.service], shutil.which(args.service)
+    if path is None:
+        raise UserError(f"{item.name} não está instalado; veja: ryx agents tools")
+    if not sys.stdin.isatty():
+        raise UserError(f"{item.name} precisa de um terminal")
+    sys.stdout.flush()
+    try:
+        os.execv(path, [path])  # noqa: S606 — nome da lista fechada; o ryx sai da frente
+    except OSError as exc:
+        raise UserError(f"não consegui abrir o {item.name} ({type(exc).__name__})") from exc
+
+
 def _models(ctx: Context, args: argparse.Namespace) -> int:
     try:
-        found = client(accounts.get(ctx.paths, args.name)).models()
+        found = client(ready(ctx, accounts.get(ctx.paths, args.name))).models()
     except ProviderError as exc:
         raise UserError(str(exc)) from exc
     wanted = [
@@ -287,8 +332,11 @@ def _use(ctx: Context, args: argparse.Namespace) -> int:
                 f"tokens e {new.daily} perguntas por dia ({decision.reason})")  # fmt: skip
         return 0
     if new.model != old.model:
-        new, _found = pick(new, new.model)
-    accounts.save(ctx.paths, new)
+        try:
+            pick(ready(ctx, new), new.model)
+        except ProviderError as exc:
+            raise UserError(str(exc)) from exc
+    accounts.adjust(ctx.paths, new.name, new.model, new.max_tokens, new.daily)
     ctx.out(f"{new.brain}: agora com {new.model}, até {new.daily} perguntas por dia")
     return 0
 
@@ -315,5 +363,11 @@ def run(args: argparse.Namespace, ctx: Context) -> int:
         return _providers(ctx)
     if args.action == "connect":
         return _connect(ctx, args, os.environ)
-    handlers = {"login": _login, "models": _models, "use": _use, "remove": _remove}
+    handlers = {
+        "login": _login,
+        "open": _open,
+        "models": _models,
+        "use": _use,
+        "remove": _remove,
+    }
     return handlers[args.action](ctx, args)
