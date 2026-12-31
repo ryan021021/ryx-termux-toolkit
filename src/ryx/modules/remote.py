@@ -5,8 +5,8 @@ from __future__ import annotations
 import argparse
 from types import ModuleType
 
+from ryx.core.outcome import UserError
 from ryx.core.registry import Context, ModuleSpec
-from ryx.modules import UserError
 
 SPEC = ModuleSpec("remote", "no computador, abre o painel dos seus celulares por túnel SSH")
 

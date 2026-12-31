@@ -20,10 +20,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ryx.core.locks import LockBusy, exclusive
+from ryx.core.outcome import UserError
 from ryx.core.paths import Paths
 from ryx.core.text import printable
 from ryx.host.projects import Runner, venv
-from ryx.modules import UserError
 
 NPM, PYPI = "npm", "pypi"
 SITES = {NPM: "https://www.npmjs.com/package/", PYPI: "https://pypi.org/project/"}

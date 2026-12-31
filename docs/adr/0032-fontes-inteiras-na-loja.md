@@ -1,7 +1,7 @@
 # ADR-0032: Fontes inteiras na loja
 
 Estado: ACEITA (31/12/2026), a pedido do mantenedor. Completa a [0017](0017-loja-de-apps.md). Provas em
-[COMPATIBILITY.md](../COMPATIBILITY.md).
+[COMPATIBILITY.md](../reference/COMPATIBILITY.md).
 
 ## Contexto
 

@@ -14,16 +14,16 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import urlencode
 
-from ryx.dashboard import panel, panel_actions, panel_app
+from ryx.dashboard import panel, panel_actions
 from ryx.dashboard.panel import PanelServer
 from ryx.dashboard.panel_data import Service
 from ryx.host import services
 from ryx.modules import server as server_module
-from ryx.network import guests, mesh, mesh_tasks
+from ryx.network import guests, mesh, mesh_tasks, panel_app
 from ryx.work.taskqueue import open_queue
 from tests.helpers import IS_WINDOWS, REPO, make_ctx, write
-from tests.unit.test_mesh import fake_identity, key_line
-from tests.unit.test_services import FakeSv
+from tests.unit.host.test_services import FakeSv
+from tests.unit.network.test_mesh import fake_identity, key_line
 
 HOSTILE = '<img src=x onerror=alert(1)>"\u202e\x1b[2J'
 STATIC = REPO / "src" / "ryx" / "static"

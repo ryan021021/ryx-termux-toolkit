@@ -6,8 +6,8 @@ import argparse
 
 from ryx.ai import accounts
 from ryx.core.config import AI_ADAPTERS
+from ryx.core.outcome import UserError
 from ryx.core.paths import Paths
-from ryx.modules import UserError
 
 MESH = "mesh"
 WRITERS = tuple(name for name in AI_ADAPTERS if name != "rules")  # rules não escreve texto

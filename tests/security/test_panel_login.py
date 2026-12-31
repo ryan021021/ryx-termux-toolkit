@@ -15,9 +15,9 @@ from ryx.modules import server as server_module
 from ryx.network import joining, mesh
 from ryx.network.invite import make_code
 from tests.security.test_panel_http import PanelServerCase
-from tests.unit.test_accounts import KEY, MODELS
-from tests.unit.test_invite import card
-from tests.unit.test_providers import FakeServer
+from tests.unit.ai.test_accounts import KEY, MODELS
+from tests.unit.ai.test_providers import FakeServer
+from tests.unit.network.test_invite import card
 
 TOKEN = "123456789:" + "A" * 35
 

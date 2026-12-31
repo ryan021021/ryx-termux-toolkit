@@ -17,13 +17,13 @@ from dataclasses import dataclass, fields
 from typing import Any
 
 from ryx.core import capabilities
+from ryx.core.outcome import UserError, add_apply_flags, report
 from ryx.core.permissions import Risk, decide, inside
 from ryx.core.platform import run_status
 from ryx.core.registry import Context, ModuleSpec
 from ryx.core.state import StateError, load_state, update_state
 from ryx.host import boot
 from ryx.host.backup import BackupError, create_backup, everyday, prune_backups
-from ryx.modules import UserError, add_apply_flags, report
 from ryx.modules.diagnostics import run_checks as doctor_checks
 from ryx.modules.shell import write_atomic
 

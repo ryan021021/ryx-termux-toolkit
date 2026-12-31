@@ -6,8 +6,8 @@ import argparse
 import os
 import sys
 
+from ryx.core.outcome import UserError
 from ryx.core.registry import Context, ModuleSpec
-from ryx.modules import UserError
 
 SPEC = ModuleSpec("panel", "painel deste aparelho, no navegador (127.0.0.1) ou no terminal")
 
@@ -32,9 +32,9 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
 
 
 def _app(ctx: Context) -> int:
-    from ryx.dashboard import panel_app
     from ryx.dashboard.panel import PanelServer
     from ryx.dashboard.panel_data import Service
+    from ryx.network import panel_app
 
     port, session = panel_app.key(ctx.paths)
     service = Service(ctx)

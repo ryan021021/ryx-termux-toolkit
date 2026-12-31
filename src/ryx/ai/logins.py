@@ -18,8 +18,8 @@ from ryx.ai import accounts
 from ryx.ai.accounts import DOORS, Account, Grant, Login
 from ryx.ai.providers import PROBE_TIMEOUT_S, Compat, LlamaServer, ProviderError
 from ryx.core.locks import LockBusy, exclusive
+from ryx.core.outcome import UserError
 from ryx.core.paths import Paths
-from ryx.modules import UserError
 
 MARGIN_S = 60  # renova antes de vencer, para a pergunta não chegar lá com a chave morta
 WAIT_S = 30.0

@@ -24,7 +24,7 @@ Cada seção da [v2.1](KRAKEN_MESH_v2.1.md) contra o que existe. Fonte: `grep` e
 
 ## Tarefas criadas no quadro do `celular` (21/10)
 - T108 (BACK): fila persistente + máquina de estados + tarefa checksum + teste de reinício (fecha a F1).
-- T109 (GEM-IDE-2): matriz de compatibilidade (`docs/COMPATIBILITY.md`) com cada linha PASS/BLOCKED/NOT VERIFIED.
+- T109 (GEM-IDE-2): matriz de compatibilidade (`docs/reference/COMPATIBILITY.md`) com cada linha PASS/BLOCKED/NOT VERIFIED.
 - T110 (ORQ): orçamento de automação (§23) com validação de todos os campos.
 - T111 (FRONT): estados de nó e severidades (§22) no `doctor`.
 
@@ -33,10 +33,10 @@ Cada seção da [v2.1](KRAKEN_MESH_v2.1.md) contra o que existe. Fonte: `grep` e
 | Tarefa | Estado | Commit | Evidência |
 |---|---|---|---|
 | T111 estados de nó e severidades no `doctor` | feita; regressão de testes corrigida | `a705237`, `0ad79f2` | suíte 429 OK em Linux |
-| T110 orçamento de automação (§23) | feita para validação e para `enabled` e `require_confirmation` | `3be0872` | `tests/unit/test_automation.py` |
-| T108 fila persistente, máquina de estados e `checksum` (F1) | feita para Linux; falta rodar no aparelho | `2e2f8b5` | `tests/unit/test_taskqueue.py`, `tests/integration/test_cli.py` |
-| T109 matriz de compatibilidade | feita | esta atualização | `docs/COMPATIBILITY.md` |
-| CI (§20) | rodou pela primeira vez no PR #1; verde em `c28a9e0` (Ubuntu 3.11–3.13, macOS 3.12–3.13, lint e segurança) | `1bc5be3`, `c28a9e0` | `docs/COMPATIBILITY.md`, linhas CI1 a CI3 e L4 |
+| T110 orçamento de automação (§23) | feita para validação e para `enabled` e `require_confirmation` | `3be0872` | `tests/unit/modules/test_automation.py` |
+| T108 fila persistente, máquina de estados e `checksum` (F1) | feita para Linux; falta rodar no aparelho | `2e2f8b5` | `tests/unit/work/test_taskqueue.py`, `tests/integration/test_cli.py` |
+| T109 matriz de compatibilidade | feita | esta atualização | `docs/reference/COMPATIBILITY.md` |
+| CI (§20) | rodou pela primeira vez no PR #1; verde em `c28a9e0` (Ubuntu 3.11–3.13, macOS 3.12–3.13, lint e segurança) | `1bc5be3`, `c28a9e0` | `docs/reference/COMPATIBILITY.md`, linhas CI1 a CI3 e L4 |
 
 Ainda aberto, pela própria matriz: rodar a fila, o orçamento e o estado do nó no A15 (linhas A15-6 e A15-7,
 com `scripts/verificar-a15.sh`); e o segundo aparelho para os passos 5 a 12 do MVP (BLOCKED).
@@ -58,7 +58,7 @@ conhecidos, segurança e próximo passo, e os itens condicionais da §19 (estado
 
 | Tarefa | Estado | Commit | Evidência |
 |---|---|---|---|
-| ADR-0004 mesh pelo OpenSSH (F2) | ACEITA pelo mantenedor; v1 feita para Linux | `7884de7` e seguintes | `docs/COMPATIBILITY.md`, linha L5; `THREAT_MODEL.md`, M1 a M5 |
+| ADR-0004 mesh pelo OpenSSH (F2) | ACEITA pelo mantenedor; v1 feita para Linux | `7884de7` e seguintes | `docs/reference/COMPATIBILITY.md`, linha L5; `THREAT_MODEL.md`, M1 a M5 |
 
 ## Atualização em 25/12/2026 (resto da F2 no Linux, PR #2)
 
@@ -142,7 +142,7 @@ PROPOSTA.
 | Dois aparelhos reais | NOT RUN | — |
 
 Revisão de segurança do mesh, que estava aberta na F2: feita por um agente independente em 26/12/2026, com A1 a A6 e B1 a
-B9 corrigidos e testados com sshd real em loopback ([achados](../reviews/2026-12-26-mesh-seguranca.md)). Não substitui
+B9 corrigidos e testados com sshd real em loopback ([achados](../security/reviews/2026-12-26-mesh-seguranca.md)). Não substitui
 revisão humana.
 
 ## Atualização em 26/12/2026 (F7 no Linux)
@@ -161,7 +161,7 @@ Decisões na ADR-0012, PROPOSTA.
 ## Atualização em 26/12/2026 (preparo da F8 no Linux)
 
 A F8 segue **não concluída**: falta aparelho real, segundo aparelho, CI no commit que vai sair e decisões do mantenedor.
-Situação item a item em [RELEASE_CHECKLIST.md](../RELEASE_CHECKLIST.md).
+Situação item a item em [RELEASE_CHECKLIST.md](../engineering/RELEASE_CHECKLIST.md).
 
 | Item da F8 | Estado | Evidência |
 |---|---|---|

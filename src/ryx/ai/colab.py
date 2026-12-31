@@ -15,9 +15,9 @@ from pathlib import Path
 from typing import Any
 
 from ryx.core.config import is_local_url
+from ryx.core.outcome import UserError
 from ryx.core.paths import Paths
 from ryx.core.state import save_state
-from ryx.modules import UserError
 from ryx.network.mesh import save_text_private
 
 VERSION = 1

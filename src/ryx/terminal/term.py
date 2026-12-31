@@ -13,7 +13,7 @@ import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from typing import NamedTuple, Protocol, TextIO
 
-from ryx.modules import UserError
+from ryx.core.outcome import UserError
 
 # A paleta aprovada, a mesma de assets/tokens.json (um teste compara).
 PALETTE = {

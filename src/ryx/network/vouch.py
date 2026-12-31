@@ -13,8 +13,7 @@ from typing import Any
 
 from ryx.core.registry import Context
 from ryx.core.text import printable
-from ryx.dashboard import panel_app
-from ryx.network import fleet, joining, mesh, mesh_tasks
+from ryx.network import fleet, joining, mesh, mesh_tasks, panel_app
 from ryx.network.mesh import MeshError
 
 MAX_OTHERS = 20

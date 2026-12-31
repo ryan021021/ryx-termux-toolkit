@@ -14,10 +14,10 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
+from ryx.core.outcome import UserError
 from ryx.core.registry import Context
 from ryx.core.state import StateError
 from ryx.desktop import remote
-from ryx.modules import UserError
 from ryx.network import fleet, invite, joining, qr, vouch
 from ryx.network.mesh import MeshError
 

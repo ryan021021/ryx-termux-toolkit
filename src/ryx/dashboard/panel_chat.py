@@ -12,8 +12,9 @@ from typing import Any
 from ryx.ai import brains
 from ryx.ai.providers import ProviderError
 from ryx.core import capabilities
+from ryx.core.outcome import UserError
 from ryx.core.registry import Context
-from ryx.modules import UserError, ai
+from ryx.modules import ai
 
 MAX_MESSAGES = 60
 

@@ -18,16 +18,15 @@ from typing import Any
 from ryx import __version__
 from ryx.ai import accounts, brains
 from ryx.ai.providers import CHAT, HEALTHY
-from ryx.core.facts import measure_facts
+from ryx.core.outcome import UserError, add_apply_flags, report
 from ryx.core.permissions import Risk, decide
 from ryx.core.registry import Context, ModuleSpec
 from ryx.core.text import printable
-from ryx.dashboard import panel_app
 from ryx.host import phones
-from ryx.modules import UserError, add_apply_flags, report
-from ryx.network import fleet, mesh, mesh_diag, mesh_help, mesh_tasks
+from ryx.network import fleet, mesh, mesh_diag, mesh_help, mesh_tasks, panel_app
 from ryx.network.mesh import MeshError
 from ryx.network.rpclog import note
+from ryx.work.facts import measure_facts
 from ryx.work.taskqueue import KINDS, MAX_LINE, TaskError, describe_args
 
 SPEC = ModuleSpec("node", "mesh pelo OpenSSH: identidade, pareamento, RPC tipado e tarefa remota")

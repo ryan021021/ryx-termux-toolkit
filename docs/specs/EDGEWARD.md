@@ -1,6 +1,6 @@
 # EDGEWARD — diretiva de engenharia (resumo de trabalho)
 
-Texto original do mantenedor, em inglês, 20/10/2026. Amplia a [carta de engenharia](../ENGINEERING_CHARTER.md);
+Texto original do mantenedor, em inglês, 20/10/2026. Amplia a [carta de engenharia](../engineering/ENGINEERING_CHARTER.md);
 em conflito, vale a regra mais restritiva. **Nome provisório**: o pacote continua `ryx` até a checagem de
 nome e marca; nada é renomeado sem decisão do mantenedor.
 
@@ -73,7 +73,7 @@ release e docs públicas. Uma fase por vez; candidato a release funcionando ao f
 
 1. Inventário do ambiente e do repositório.
 2. Achados por gravidade.
-3. Modelo de ameaças e fronteiras de confiança (`docs/THREAT_MODEL.md`).
+3. Modelo de ameaças e fronteiras de confiança (`docs/security/THREAT_MODEL.md`).
 4. ADRs das escolhas principais (`docs/adr/`).
 5. Backlog priorizado com dependências.
 6. Primeira fatia vertical com código e testes reais.

@@ -24,7 +24,6 @@ from pathlib import Path
 from typing import Any
 
 from ryx.core import capabilities
-from ryx.core.facts import measure_facts
 from ryx.core.paths import Paths
 from ryx.core.permissions import Approval, Level, Plan, decide_plan
 from ryx.core.state import StateError, save_state
@@ -40,6 +39,7 @@ from ryx.network.mesh import (
     StoreError,
 )
 from ryx.work import scheduler
+from ryx.work.facts import measure_facts
 from ryx.work.taskqueue import (
     FAILED,
     FINAL_STATES,

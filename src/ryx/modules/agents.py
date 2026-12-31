@@ -13,11 +13,12 @@ from typing import Any
 from ryx.ai import accounts, agents, brains
 from ryx.core.locks import LockBusy, exclusive
 from ryx.core.logger import redact
+from ryx.core.outcome import UserError, add_apply_flags
 from ryx.core.permissions import Risk, decide
 from ryx.core.registry import Context, ModuleSpec
 from ryx.core.text import printable
 from ryx.host import services, web
-from ryx.modules import UserError, add_apply_flags, ai, server
+from ryx.modules import ai, server
 from ryx.work import scheduler
 
 SPEC = ModuleSpec("agents", "Agentes de IA que trabalham sozinhos, na hora marcada")

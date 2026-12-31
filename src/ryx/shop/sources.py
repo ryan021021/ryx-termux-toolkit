@@ -14,8 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ryx.core.outcome import UserError
 from ryx.core.text import printable
-from ryx.modules import UserError
 
 PAGE = 40
 MAX_INDEX_BYTES = 64 * 1024 * 1024

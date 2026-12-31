@@ -39,4 +39,4 @@ Quem baixa o projeto precisava instalar o Termux, digitar comandos e achar o pai
 - A chave de teste não serve para publicar. A versão pública precisa de uma chave própria, guardada para sempre: sem ela não há atualização.
 - `allow-external-apps` vale para todo app com a permissão do Termux. O Android pergunta por app, e o ryx deixa cópia da config de antes.
 - Outro app do aparelho pode ocupar a porta 8765 antes do painel. O endereço de entrada sai do próprio ryx e vale uma vez, mas a página de
-  outro servidor apareceria na janela. Está em [THREAT_MODEL](../THREAT_MODEL.md).
+  outro servidor apareceria na janela. Está em [THREAT_MODEL](../security/THREAT_MODEL.md).

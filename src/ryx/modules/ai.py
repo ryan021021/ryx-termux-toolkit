@@ -17,15 +17,14 @@ from dataclasses import replace
 
 from ryx.ai import accounts, brains, colab, grok, logins, providers
 from ryx.ai.providers import Provider, ProviderError
-from ryx.core import facts
 from ryx.core.config import AI_ADAPTERS
+from ryx.core.outcome import OK, WARN, Check, UserError, add_apply_flags, render_checks
 from ryx.core.permissions import Risk, decide, inside
 from ryx.core.platform import run_text
 from ryx.core.registry import Context, ModuleSpec
 from ryx.core.text import printable
-from ryx.modules import OK, WARN, Check, UserError, add_apply_flags, render_checks
 from ryx.network import mesh_help
-from ryx.work import scheduler
+from ryx.work import facts, scheduler
 
 SPEC = ModuleSpec("ai", "IA opcional: detecta ferramentas, pergunta e propõe tarefas")
 NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
@@ -51,7 +50,10 @@ def check_provider(
     path = which(name)
     if path is None:
         return Check(
-            name, WARN, "não instalado", "instale o CLI do provider (veja docs/MODULES.md)"
+            name,
+            WARN,
+            "não instalado",
+            "instale o CLI do provider (veja docs/architecture/MODULES.md)",
         )
     first = (runner([path, "--version"]) or "versão desconhecida").splitlines()[0]
     version = printable(first, VERSION_MAX)

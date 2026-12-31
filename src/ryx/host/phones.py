@@ -12,10 +12,10 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from ryx.core.outcome import OK, WARN, Check
 from ryx.core.platform import PlatformInfo, run_text
 from ryx.core.text import printable
 from ryx.host import processes
-from ryx.modules import OK, WARN, Check
 
 ANY_TIP = "nas configurações do app Termux, em Bateria, escolha 'Sem restrições'"
 _AUTOSTART = "ligue 'Início automático' para o Termux"

@@ -14,14 +14,13 @@ from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+from ryx.core.outcome import UserError
 from ryx.core.paths import Paths
 from ryx.core.state import save_state
 from ryx.core.text import printable
-from ryx.dashboard import panel_app
 from ryx.host import services
 from ryx.host.guard import SERVICE as GUARD
-from ryx.modules import UserError
-from ryx.network import guests, mesh, mesh_tasks
+from ryx.network import guests, mesh, mesh_tasks, panel_app
 from ryx.network.mesh import MeshError
 
 CARD = "ryx1."

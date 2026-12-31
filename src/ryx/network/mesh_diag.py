@@ -12,9 +12,9 @@ import subprocess
 from collections.abc import Callable
 from typing import Any
 
+from ryx.core.outcome import FAIL, OK, WARN, Check
 from ryx.core.paths import Paths
 from ryx.core.text import printable
-from ryx.modules import FAIL, OK, WARN, Check
 from ryx.network import mesh
 from ryx.network.mesh import MeshError
 

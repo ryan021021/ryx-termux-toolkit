@@ -23,9 +23,9 @@ from urllib.parse import urlencode, urlsplit
 
 from ryx.core import capabilities
 from ryx.core.locks import LockBusy, exclusive
+from ryx.core.outcome import UserError
 from ryx.core.paths import Paths
 from ryx.core.state import save_state
-from ryx.modules import UserError
 
 VERSION = 1
 PREFIX = "conta:"

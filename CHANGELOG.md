@@ -37,8 +37,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 - App no celular (`ryx app`): o painel sempre no ar, com ícone na tela inicial. No ar no Galaxy A15.
 - As duas linhas do ryx viraram uma. Da antiga vieram o adaptador `colab`, `ryx ai chat`, a ligação com o OpenCode,
   `ryx node diag`, o validador de apps (ADR-0007, sem comando ainda) e `scripts/suite.py`, que roda os testes em paralelo.
-  O que ficou de fora e como trocar o aparelho: [guia](docs/TROCA_DE_LINHA.md).
-- `scripts/testar-mesh-em-casa.py` e [guia](docs/TESTE_EM_CASA.md): passos 5 a 12 do MVP entre dois aparelhos de verdade no
+  O que ficou de fora e como trocar o aparelho: [guia](docs/guides/TROCA_DE_LINHA.md).
+- `scripts/testar-mesh-em-casa.py` e [guia](docs/guides/TESTE_EM_CASA.md): passos 5 a 12 do MVP entre dois aparelhos de verdade no
   mesmo Wi-Fi, com um cartão para trocar as chaves e um `sshd` temporário. Em aparelho, ainda NOT RUN.
 
 ### Corrigido
@@ -58,7 +58,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 ### Adicionado
 - Bot do Telegram (ADR-0015): `ryx bot` mostra o estado do aparelho, os serviços, o registro e as tarefas, e liga, para ou
   religa serviço com confirmação, e avisa quando um serviço cai ou volta. Só responde ao dono. Testado com servidor falso; Telegram real e aparelho, não.
-- `docs/AGENTES.md`: como deixar bots e agentes seus morando no celular.
+- `docs/guides/AGENTES.md`: como deixar bots e agentes seus morando no celular.
 - O celular como servidor (ADR-0014): `ryx server` cadastra, liga, para, religa e remove serviços seus, mostra o registro,
   deixa o SSH só com chave e pode ligar tudo junto com o aparelho. Testado no Termux oficial em contêiner; em aparelho, não.
 - Painel refeito em volta do servidor: estado, consumo, serviços com botões que funcionam e registro de cada um. No celular o
@@ -86,7 +86,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
   `tests/integration/test_failures.py`.
 - `scripts/build-release.py`: pacote de código reproduzível a partir de um commit, com `SHA256SUMS`; `--check` recusa
   cópia adulterada. O pacote não é assinado.
-- `docs/RELEASE_CHECKLIST.md`: o que está provado e o que falta para lançar.
+- `docs/engineering/RELEASE_CHECKLIST.md`: o que está provado e o que falta para lançar.
 - `verify-install.sh` avisa quando a última instalação foi interrompida.
 - Termux (ADR-0010, v2.1 fase 5, só no Linux por enquanto): `ryx automation boot` grava, mostra e remove um script opcional
   do Termux:Boot; aparelho de até 2 GB fica sem tarefa pesada e com uma tarefa por vez; o `doctor` avisa do sinal 9 do
@@ -130,7 +130,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
   aplicado e a saída avisa). As rotinas embutidas não mudaram de orçamento. A fila usa limites próprios
   de cada tipo de tarefa.
 - `ryx doctor` mostra `nó: <estado> (severidade: …)`; `--json` acrescenta `node_state` e `severity`.
-- `docs/COMPATIBILITY.md`: matriz de compatibilidade com PASS, FAIL, BLOCKED, NOT RUN e NOT VERIFIED.
+- `docs/reference/COMPATIBILITY.md`: matriz de compatibilidade com PASS, FAIL, BLOCKED, NOT RUN e NOT VERIFIED.
 - CLI `ryx` com os módulos `shell`, `diagnostics`, `packages`, `server`, `automation` e `ai`.
 - Escritas são simulação (dry-run) por padrão; só `--apply` grava; operação sensível exige também `--yes`.
 - Backup em `.tar.gz` com manifesto e SHA-256, verificação e restauração que recusa caminho fora do destino.
@@ -210,7 +210,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 - `shell`: valida o estado antes de gravar o rc, recusa `rc_files` fora do HOME e segue link simbólico.
 
 ### Segurança
-- Mesh, revisão independente de 26/12/2026 ([achados](docs/reviews/2026-12-26-mesh-seguranca.md)):
+- Mesh, revisão independente de 26/12/2026 ([achados](docs/security/reviews/2026-12-26-mesh-seguranca.md)):
   - A resposta de um par tem teto durante a leitura e não derruba `sync` nem `scheduler`.
   - Cada par tem nome próprio no `known_hosts`: quem herda o IP de outro não responde por ele. O arquivo antigo é refeito.
   - A linha do `authorized_keys` diz qual chave entrou, e o RPC confere. **Linha de versão de desenvolvimento anterior é

@@ -12,12 +12,13 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ryx.core import capabilities
+from ryx.core.outcome import UserError, add_apply_flags
 from ryx.core.permissions import Risk, decide
 from ryx.core.registry import Context, ModuleSpec
 from ryx.core.text import printable
 from ryx.host import appdata, services, upkeep
 from ryx.host.projects import free_port, run_command
-from ryx.modules import UserError, add_apply_flags, server
+from ryx.modules import server
 from ryx.shop import outside, sources, store
 from ryx.work import journal
 

@@ -18,18 +18,18 @@ from typing import Any
 
 from ryx.ai import agents, bot, personas
 from ryx.ai.telegram import Telegram
-from ryx.core.facts import measure_facts
+from ryx.core.outcome import OK, WARN, Check, UserError
 from ryx.core.permissions import inside
 from ryx.core.platform import run_status
 from ryx.core.registry import Context
-from ryx.dashboard import panel_app
 from ryx.host import boot, guard, processes, projects, services, upkeep
-from ryx.modules import OK, WARN, Check, UserError, server
+from ryx.modules import server
 from ryx.modules.shell import write_atomic
-from ryx.network import fleet
+from ryx.network import fleet, panel_app
 from ryx.network.mesh import MeshError
 from ryx.shop import store
 from ryx.work import journal
+from ryx.work.facts import measure_facts
 
 BOOT_APP = "com.termux.boot"
 APP_TTL_S = 600

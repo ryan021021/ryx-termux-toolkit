@@ -7,10 +7,10 @@ from __future__ import annotations
 
 import argparse
 
+from ryx.core.outcome import UserError, add_apply_flags
 from ryx.core.permissions import Risk, decide
 from ryx.core.registry import Context, ModuleSpec
 from ryx.core.text import printable
-from ryx.modules import UserError, add_apply_flags
 from ryx.work.taskqueue import FAILED, KINDS, MAX_LINE, TaskError, describe_args, open_queue
 
 SPEC = ModuleSpec("tasks", "fila persistente de tarefas limitadas (checksum, validate-config)")

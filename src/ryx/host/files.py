@@ -24,8 +24,8 @@ from pathlib import Path
 from typing import IO, Any
 
 from ryx.ai import agents
+from ryx.core.outcome import UserError
 from ryx.core.paths import Paths
-from ryx.modules import UserError
 
 TRASH = ".lixeira"
 MAX_DEPTH, MAX_NAME_BYTES, MAX_LISTED = 20, 200, 1000

@@ -13,12 +13,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ryx.core.outcome import UserError
 from ryx.core.paths import Paths
 from ryx.core.state import save_state
 from ryx.host import files, processes
 from ryx.host.backup import BackupError, create_backup, everyday, prune_backups
 from ryx.host.services import ServiceInfo
-from ryx.modules import UserError
 from ryx.work.scheduler import Facts
 
 DAY_S = 24 * 3600

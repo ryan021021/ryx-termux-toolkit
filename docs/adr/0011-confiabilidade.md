@@ -106,6 +106,6 @@ pode devolver acesso; (b) se a chave privada do nó pode ter backup, e protegida
 ## Evidência
 
 `tests/integration/test_failures.py` (processos reais, sinal 9, sshd local e gravação recusada pelo kernel),
-`test_mesh_ssh.py` (sshd fora do ar e de volta), `tests/unit/test_mesh_tasks.py::FalhaTest`, `test_taskqueue.py`,
+`test_mesh_ssh.py` (sshd fora do ar e de volta), `tests/unit/network/test_mesh_tasks.py::FalhaTest`, `test_taskqueue.py`,
 `test_mesh.py`, `test_state.py` e `test_backup.py`. A nota: `test_rpc_cli.py`, `RevogaTest`, `ParHostilTest`,
 `test_dispatch.py` e os dois arquivos com sshd real.

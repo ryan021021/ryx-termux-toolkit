@@ -79,7 +79,7 @@ pela política, nunca shell livre.
 
 ## Segurança
 
-- `docs/THREAT_MODEL.md` **antes** de qualquer recurso de mesh em aparelho real.
+- `docs/security/THREAT_MODEL.md` **antes** de qualquer recurso de mesh em aparelho real.
 - Domínios de confiança separados: operador, interface local, cada nó, workers e plugins, agentes, provedores,
   artefatos baixados, rede local, transporte remoto. Estar no mesmo Wi-Fi não autoriza nada.
 - Pareamento: identidade criptográfica gerada no aparelho, confirmação do usuário, impressão digital da chave,

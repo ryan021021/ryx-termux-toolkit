@@ -25,12 +25,13 @@ from ryx.ai.providers import ProviderError
 from ryx.ai.telegram import MAX_TEXT, TOKEN_RE, Telegram, TelegramError
 from ryx.core.capabilities import utcnow
 from ryx.core.logger import redact
+from ryx.core.outcome import UserError
 from ryx.core.paths import Paths
 from ryx.core.state import save_state
 from ryx.dashboard.panel_data import KNOWN_ERRORS, Service
 from ryx.host import guard
 from ryx.host.services import FAILING, NAME_RE, RUNNING, STOPPED, UNKNOWN, ServiceInfo
-from ryx.modules import UserError, ai
+from ryx.modules import ai
 
 VERSION = 1
 CONFIRM_S = 120

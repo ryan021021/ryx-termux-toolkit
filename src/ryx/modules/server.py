@@ -21,12 +21,12 @@ from pathlib import Path
 import ryx
 from ryx.core.locks import LockBusy, exclusive
 from ryx.core.logger import redact
+from ryx.core.outcome import FAIL, OK, WARN, Check, UserError, add_apply_flags, report
 from ryx.core.permissions import Risk, decide, inside
 from ryx.core.platform import run_status, run_text
 from ryx.core.registry import Context, ModuleSpec
 from ryx.core.text import printable
 from ryx.host import boot, phones, services
-from ryx.modules import FAIL, OK, WARN, Check, UserError, add_apply_flags, report
 from ryx.modules.shell import write_atomic
 
 SPEC = ModuleSpec(

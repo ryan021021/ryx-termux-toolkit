@@ -22,10 +22,10 @@ from typing import Any
 
 from ryx.ai import agents
 from ryx.core.locks import LockBusy, exclusive
+from ryx.core.outcome import UserError
 from ryx.core.paths import Paths
 from ryx.core.state import save_state
 from ryx.host.services import FAILING, RUNNING, STOPPED, ServiceInfo
-from ryx.modules import UserError
 from ryx.work import journal
 from ryx.work.scheduler import Facts
 

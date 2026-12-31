@@ -19,11 +19,11 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from ryx.core.outcome import UserError
 from ryx.core.paths import Paths
 from ryx.core.platform import run_status
 from ryx.core.state import save_state
 from ryx.core.text import printable
-from ryx.modules import UserError
 from ryx.shop import outside
 from ryx.shop.catalogue import APPS, CATALOGUE, KITS, SECRET, App
 from ryx.shop.catalogue import Kit as Kit  # quem usa a loja importa só a loja

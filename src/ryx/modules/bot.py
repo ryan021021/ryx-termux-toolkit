@@ -12,10 +12,11 @@ from typing import Any
 
 from ryx.ai import accounts, brains
 from ryx.core.locks import LockBusy, exclusive
+from ryx.core.outcome import UserError, add_apply_flags
 from ryx.core.permissions import Risk, decide
 from ryx.core.registry import Context, ModuleSpec
 from ryx.core.text import printable
-from ryx.modules import UserError, add_apply_flags, server
+from ryx.modules import server
 
 SPEC = ModuleSpec("bot", "bots do Telegram: um de controle, só seu, e os de IA que você criar")
 SERVICE_HINT = "ryx bot serve --apply --yes"

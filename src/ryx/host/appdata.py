@@ -18,9 +18,9 @@ import time
 from pathlib import Path
 from typing import Any
 
+from ryx.core.outcome import UserError
 from ryx.core.paths import Paths
 from ryx.host import files
-from ryx.modules import UserError
 
 KEEP = 5  # por app
 BEFORE = ".antes"  # onde ficam os dados de agora, durante a troca

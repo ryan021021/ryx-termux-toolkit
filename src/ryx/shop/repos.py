@@ -19,10 +19,10 @@ from pathlib import Path
 from typing import Any
 
 from ryx.core.locks import LockBusy, exclusive
+from ryx.core.outcome import UserError
 from ryx.core.paths import Paths
 from ryx.core.text import printable
 from ryx.host import files, projects, web
-from ryx.modules import UserError
 
 SHELF = "git"
 NAME_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,63}")

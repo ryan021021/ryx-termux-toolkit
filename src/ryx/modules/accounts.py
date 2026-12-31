@@ -17,11 +17,11 @@ from typing import Any
 from ryx.ai import accounts, logins, providers
 from ryx.ai.accounts import Account
 from ryx.ai.providers import ProviderError
+from ryx.core.outcome import UserError, add_apply_flags
 from ryx.core.permissions import Risk, decide
 from ryx.core.platform import run_status
 from ryx.core.registry import Context, ModuleSpec
 from ryx.core.text import printable
-from ryx.modules import UserError, add_apply_flags
 
 SPEC = ModuleSpec("accounts", "contas de IA: login direto ou a sua chave, com teto por dia")
 ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")

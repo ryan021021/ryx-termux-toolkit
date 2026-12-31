@@ -13,6 +13,7 @@ from ryx import __version__
 from ryx.core.config import Config, ConfigError, load_config, load_modules_flags
 from ryx.core.interrupt import Interrupted, graceful
 from ryx.core.logger import get_logger
+from ryx.core.outcome import UserError, add_apply_flags
 from ryx.core.paths import Paths, find_resource, resolve_paths
 from ryx.core.permissions import Risk, decide
 from ryx.core.platform import detect
@@ -29,7 +30,6 @@ from ryx.host.backup import (
     restore_backup,
     verify_backup,
 )
-from ryx.modules import UserError, add_apply_flags
 
 EXIT_OK, EXIT_FAIL = 0, 1
 

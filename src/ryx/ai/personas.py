@@ -29,9 +29,9 @@ from ryx.ai.telegram import TOKEN_RE, Telegram, TelegramError
 from ryx.core.capabilities import utcnow
 from ryx.core.locks import LockBusy, exclusive
 from ryx.core.logger import redact
+from ryx.core.outcome import UserError
 from ryx.core.paths import Paths
 from ryx.core.state import save_state
-from ryx.modules import UserError
 
 VERSION = 1
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,23}")

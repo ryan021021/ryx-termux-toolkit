@@ -14,9 +14,10 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from ryx.core.outcome import UserError
 from ryx.core.registry import Context
 from ryx.host import phones
-from ryx.modules import UserError, server
+from ryx.modules import server
 from ryx.network import fleet, invite, mesh, mesh_tasks
 from ryx.network.mesh import MeshError
 

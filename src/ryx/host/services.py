@@ -18,9 +18,9 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from ryx.core.outcome import UserError
 from ryx.core.platform import run_status
 from ryx.core.text import printable
-from ryx.modules import UserError
 
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
 STATUS_RE = re.compile(r"(run|down|finish): [^:]+: (?:\(pid (\d+)\) )?(\d+)s")

@@ -29,15 +29,15 @@ from typing import Any
 
 import ryx
 from ryx.ai import accounts, agents, brains, personas
+from ryx.core.outcome import UserError
 from ryx.core.permissions import Plan
 from ryx.core.registry import Context
 from ryx.core.text import uncolor
 from ryx.host import appdata, projects, services, web
 from ryx.host.backup import list_backups
-from ryx.modules import UserError, automation
-from ryx.network import mesh, mesh_tasks
+from ryx.modules import automation
+from ryx.network import dispatch, mesh, mesh_tasks
 from ryx.shop import repos, sources, store
-from ryx.work import dispatch
 from ryx.work.taskqueue import KINDS
 
 MAX_LINES = 600

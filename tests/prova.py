@@ -41,17 +41,17 @@ from ryx.core import config as config_module
 from ryx.core import logger as logger_module
 from ryx.core import state
 from ryx.core.config import BUILTIN_DEFAULTS, ConfigError
+from ryx.core.outcome import UserError
 from ryx.dashboard import panel_actions
 from ryx.dashboard.panel import PanelServer
 from ryx.dashboard.panel_data import Service
 from ryx.host import appdata, backup, files, guard, projects, services, upkeep, web
-from ryx.modules import UserError
 from ryx.network import mesh, mesh_tasks
 from ryx.terminal import screen
 from ryx.terminal.term import Event, width
 from ryx.work import journal, scheduler, taskqueue
 from tests.helpers import REPO, make_ctx, write
-from tests.unit.test_mesh import fake_identity, key_line
+from tests.unit.network.test_mesh import fake_identity, key_line
 
 NOW = 1_800_000_000
 KNOWN = (UserError, state.StateError, mesh.MeshError, taskqueue.TaskError, ConfigError)

@@ -2,7 +2,7 @@
 
 Estado: ACEITA pelo mantenedor em 14/12/2026, para o mesh v1 no Linux (dois nós na mesma máquina). A revisão
 de segurança independente continua pendente, e nada de mesh roda em aparelho real antes dela e do
-[modelo de ameaças](../THREAT_MODEL.md) estar aceito.
+[modelo de ameaças](../security/THREAT_MODEL.md) estar aceito.
 
 ## Contexto
 

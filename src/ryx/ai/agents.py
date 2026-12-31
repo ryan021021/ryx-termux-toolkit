@@ -27,11 +27,11 @@ from ryx.ai import brains
 from ryx.core import capabilities
 from ryx.core.locks import LockBusy, exclusive
 from ryx.core.logger import redact
+from ryx.core.outcome import UserError
 from ryx.core.paths import Paths
 from ryx.core.state import save_state
 from ryx.host import web
 from ryx.host.services import NAME_RE as SERVICE_RE
-from ryx.modules import UserError
 from ryx.work.scheduler import Facts
 
 VERSION = 2

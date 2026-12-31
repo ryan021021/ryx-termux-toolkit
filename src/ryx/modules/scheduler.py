@@ -5,14 +5,14 @@ from __future__ import annotations
 import argparse
 import json
 
+from ryx.core.outcome import UserError, add_apply_flags
 from ryx.core.permissions import Risk, decide
 from ryx.core.registry import Context, ModuleSpec
 from ryx.core.state import StateError
 from ryx.core.text import printable
-from ryx.modules import UserError, add_apply_flags
-from ryx.network import mesh_tasks
+from ryx.network import dispatch, mesh_tasks
 from ryx.network.mesh import MeshError
-from ryx.work import dispatch, scheduler
+from ryx.work import scheduler
 from ryx.work.scheduler import Candidate
 from ryx.work.taskqueue import FAILED, KINDS, MAX_LINE, TaskError, describe_args, open_queue
 

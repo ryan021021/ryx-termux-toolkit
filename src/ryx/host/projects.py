@@ -30,11 +30,11 @@ from pathlib import Path
 from typing import Any
 
 from ryx.core.locks import LockBusy, exclusive
+from ryx.core.outcome import UserError
 from ryx.core.paths import Paths
 from ryx.core.state import save_state
 from ryx.core.text import printable
 from ryx.host import web
-from ryx.modules import UserError
 
 VERSION = 1
 NAME_RE = re.compile(r"[a-z][a-z0-9-]{0,23}")

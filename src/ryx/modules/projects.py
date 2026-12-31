@@ -10,10 +10,11 @@ import sys
 import time
 from pathlib import Path
 
+from ryx.core.outcome import UserError, add_apply_flags
 from ryx.core.permissions import Risk, decide
 from ryx.core.registry import Context, ModuleSpec
 from ryx.host import projects, services
-from ryx.modules import UserError, add_apply_flags, server
+from ryx.modules import server
 from ryx.shop import repos
 
 SPEC = ModuleSpec("projects", "Git e projetos: baixar, pôr no ar, atualizar e voltar atrás")

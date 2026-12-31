@@ -1,7 +1,7 @@
 # ADR-0031: Programas de fora do Termux na loja
 
 Estado: ACEITA (31/12/2026), a pedido do mantenedor. Muda o item 2 da [0017](0017-loja-de-apps.md), que só aceitava o repositório do
-Termux. Provas no Galaxy A15 em [COMPATIBILITY.md](../COMPATIBILITY.md).
+Termux. Provas no Galaxy A15 em [COMPATIBILITY.md](../reference/COMPATIBILITY.md).
 
 ## Contexto
 

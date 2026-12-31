@@ -15,7 +15,7 @@ celulares, sem root e sem alugar VPS. Tudo se controla por um painel, no própri
 O pacote e o comando se chamam `ryx`. Roda no [Termux](https://termux.dev), só com a biblioteca padrão do Python.
 
 > **Experimental (v0.1.0), ainda sem versão lançada.** Provado num Galaxy A15 com Android 16; em outros celulares, ainda não. O que
-> passou, o que falhou e o que não foi testado está em [Compatibilidade](docs/COMPATIBILITY.md).
+> passou, o que falhou e o que não foi testado está em [Compatibilidade](docs/reference/COMPATIBILITY.md).
 
 ## O que faz
 
@@ -31,7 +31,7 @@ O pacote e o comando se chamam `ryx`. Roda no [Termux](https://termux.dev), só 
 ## Começar
 
 **No celular, com o app.** Ele instala o que falta e abre o painel, sem comando. Ainda não há versão pública: monte o seu, como
-explica a [Instalação](docs/INSTALLATION.md).
+explica a [Instalação](docs/guides/INSTALLATION.md).
 
 **No celular, pelo Termux:**
 
@@ -61,16 +61,16 @@ computador não abre porta nem roda servidor.
 - **Honesto.** Celular não é data center: o Android pode encerrar o Termux. Programa da loja não fica isolado, e lê o que o Termux lê.
 
 Achou uma falha? Siga a [Política de segurança](SECURITY.md); não abra issue pública. Os riscos e as defesas estão no
-[Modelo de ameaças](docs/THREAT_MODEL.md).
+[Modelo de ameaças](docs/security/THREAT_MODEL.md).
 
 ## Documentos
 
 | Para usar | Para entender | Para contribuir |
 |---|---|---|
-| [Instalação](docs/INSTALLATION.md) | [Arquitetura](docs/ARCHITECTURE.md) | [Como contribuir](CONTRIBUTING.md) |
-| [Comandos](docs/COMMANDS.md) | [Decisões (ADRs)](docs/adr/README.md) | [Desenvolvimento](docs/DEVELOPMENT.md) |
-| [Agentes e bots](docs/AGENTES.md) | [Módulos](docs/MODULES.md) | [Definição de pronto](docs/ENGINEERING_CHARTER.md) |
-| [Problemas comuns](docs/TROUBLESHOOTING.md) | [Compatibilidade](docs/COMPATIBILITY.md) | [Mudanças](CHANGELOG.md) |
+| [Instalação](docs/guides/INSTALLATION.md) | [Arquitetura](docs/architecture/SYSTEM_OVERVIEW.md) | [Como contribuir](CONTRIBUTING.md) |
+| [Comandos](docs/reference/COMMANDS.md) | [Decisões (ADRs)](docs/adr/README.md) | [Desenvolvimento](docs/engineering/DEVELOPMENT.md) |
+| [Agentes e bots](docs/guides/AGENTES.md) | [Módulos](docs/architecture/MODULES.md) | [Definição de pronto](docs/engineering/ENGINEERING_CHARTER.md) |
+| [Problemas comuns](docs/guides/TROUBLESHOOTING.md) | [Compatibilidade](docs/reference/COMPATIBILITY.md) | [Mudanças](CHANGELOG.md) |
 
 ## Desenvolvimento
 

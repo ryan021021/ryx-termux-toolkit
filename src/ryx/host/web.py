@@ -22,7 +22,7 @@ from collections.abc import Callable
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
 
-from ryx.modules import UserError
+from ryx.core.outcome import UserError
 
 URL_RE = re.compile(r"https://[^\s\x00-\x1f\x7f\"'<>\\^`{|}]{1,500}")
 MAX_BYTES = 512 * 1024

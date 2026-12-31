@@ -25,9 +25,8 @@ from pathlib import Path
 
 from ryx.core.paths import resolve_paths
 from ryx.core.state import save_state
-from ryx.dashboard import panel_app
 from ryx.desktop import remote
-from ryx.network import mesh, mesh_tasks
+from ryx.network import mesh, mesh_tasks, panel_app
 from ryx.work.taskqueue import open_queue
 from tests.helpers import REPO
 
