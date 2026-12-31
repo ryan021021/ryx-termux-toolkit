@@ -318,7 +318,7 @@ legend b { display: inline-grid; place-items: center; width: 1.75rem; height: 1.
 .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: 1.5rem; }
 .facts > div { display: flex; flex-direction: column; padding-top: .75rem; border-top: 2px solid var(--limb); }
 .facts dt { font-size: .9375rem; color: var(--text-quiet); }
-.facts dd { font: 700 1.75rem/1.2 var(--tall); font-stretch: 75%; font-variant-numeric: tabular-nums; }
+.facts dd { font: 700 1.75rem/1.2 var(--tall); font-stretch: 75%; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .facts dd.unknown { font: italic 400 1.0625rem/2 var(--sans); }
 .facts dd.meta { font: 400 .875rem/1.5 var(--sans); }
 .rows > li { padding: .75rem 0; border-top: 1px solid var(--line); }
