@@ -1,7 +1,7 @@
 # Checklist de lançamento
 
 **Resultado em 29/12/2026: não dá para lançar.** A saída da fase 8 é "checklist completo, limitações documentadas,
-portões passando" ([v2.1 §18](../specs/KRAKEN_MESH_v2.1.md)). O checklist não está completo: nada da versão atual rodou em
+portões passando" ([v2.1 §18](../archive/specs/KRAKEN_MESH_v2.1.md)). O checklist não está completo: nada da versão atual rodou em
 aparelho, e só há um aparelho. O preparo que cabe no Linux está feito.
 
 - Commit conferido: `d77dbac`. Depois dele entrou o PR 10 (roteiro do mesh entre dois aparelhos), então os portões

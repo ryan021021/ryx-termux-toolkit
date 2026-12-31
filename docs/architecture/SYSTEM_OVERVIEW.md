@@ -9,33 +9,40 @@ cli.main ─► resolve_paths ─► _load(config + modules.toml) ─► build_r
                           Context(paths, config, logger, platform, out, config_error) ◄─┘
 ```
 
-## Núcleo (`src/ryx/`)
+## Grupos (`src/ryx/`)
 
-| Arquivo | Responsabilidade |
-|---|---|
-| `cli.py` | monta o `argparse`, carrega config, trata erros e define os códigos de saída |
-| `paths.py` | `Paths` (config/dados/estado/backups) a partir do ambiente; `find_resource` |
-| `config.py` | camadas `BUILTIN_DEFAULTS` → `config/default.toml` → `config.toml` do usuário; chave desconhecida é erro |
-| `permissions.py` | `Risk` (READ/REVERSIBLE/SENSITIVE), `decide()`, `safe_relative`, `inside` |
-| `backup.py` | `.tar.gz` com `manifest.json` + `.sha256`; verificação e restauração segura |
-| `state.py` | `state.json` versionado, escrita atômica com modo `0600` |
-| `logger.py` | log com máscara de segredos (`redact`) |
-| `platform.py` | detecta Termux, Android e shell; `run_text` executa comando com *timeout* |
-| `registry.py` | `ModuleSpec`, `Registry`, `Context` e a lista `MODULE_NAMES` |
-| `panel.py` | servidor HTTP do painel, só em `127.0.0.1`: sessão, `Host`, `Origin`, CSRF e limites (ADR-0012) |
-| `panel_data.py` | o que o painel lê e faz, pelas funções da CLI; usado pela página e pela tela do terminal |
-| `panel_actions.py`, `panel_chat.py`, `panel_app.py` | lista fechada de ações, conversa em memória e sessão do app (ADR-0019) |
-| `accounts.py`, `logins.py` | contas de IA, login direto e renovação da chave que vence (ADR-0020) |
-| `apps/android/` | app que prepara o Termux e mostra o painel (ADR-0029); montado por `scripts/montar_apk.py` |
-| `term.py`, `screen.py`, `screen_views.py`, `screen_hub.py`, `screen_more.py` | painel em tela cheia no terminal |
-| `catalogue.py` | a vitrine da loja e os conjuntos prontos: só dados (ADR-0017) |
-| `store.py`, `sources.py`, `outside.py`, `appdata.py` | o que a loja faz: apt do Termux, fontes inteiras (ADR-0032), npm e PyPI com versão fixa (ADR-0031), dados dos apps (ADR-0030) |
-| `agents.py`, `grok.py` | agentes e conta da xAI (ADR-0018) |
-| `mesh.py`, `mesh_tasks.py`, `fleet.py` | rede entre aparelhos pelo OpenSSH, permissões por par e presença (ADR-0004) |
-| `invite.py`, `joining.py`, `vouch.py`, `qr.py` | entrar por código ou QR, e apresentar um aparelho aos outros (ADR-0033 e 0034) |
-| `guests.py`, `remote.py`, `remote_window.py` | painel aberto do computador: sessão por par no celular; túnel e janela no PC (ADR-0034) |
-| `processes.py` | processos e uso do processador, de `/proc` |
-| `static/` | HTML, CSS e JS do painel, dentro do pacote: `panel.js` (base), `panel-store.js` (loja), `panel-mesh.js` (rede) e `panel-hub.js` (o resto e a partida) |
+Cada pasta tem um assunto, e só importa das que vêm antes dela nesta tabela. As exceções e o desenho estão no
+[mapa de dependências](DEPENDENCY_MAP.md); onde pôr um arquivo novo, em
+[Estrutura do repositório](../engineering/REPOSITORY_STRUCTURE.md).
+
+| Pasta | Arquivo | Responsabilidade |
+|---|---|---|
+| (raiz) | `cli.py` | monta o `argparse`, carrega config, trata erros e define os códigos de saída |
+| `core/` | `paths.py`, `config.py` | pastas a partir do ambiente; config em camadas, em que chave desconhecida é erro |
+| | `permissions.py` | `Risk` (READ/REVERSIBLE/SENSITIVE), `decide()`, `safe_relative`, `inside` |
+| | `state.py`, `locks.py`, `logger.py` | escrita atômica com modo `0600`, travas e log com máscara de segredos |
+| | `platform.py`, `capabilities.py` | detecta Termux e Android; estado e frescor de cada capacidade (ADR-0003) |
+| | `registry.py`, `outcome.py` | `ModuleSpec`, `Registry` e `Context`; `UserError`, `Check` e o código de saída |
+| `work/` | `taskqueue.py`, `scheduler.py`, `facts.py`, `journal.py` | fila durável, quem pode receber cada tarefa, medidas do aparelho e o diário |
+| `network/` | `mesh.py`, `mesh_tasks.py`, `dispatch.py`, `fleet.py`, `mesh_help.py` | rede pelo OpenSSH, permissões por par, tarefas à distância e presença (ADR-0004) |
+| | `invite.py`, `joining.py`, `vouch.py`, `qr.py` | entrar por código ou QR, e apresentar um aparelho aos outros (ADR-0033 e 0034) |
+| | `guests.py`, `panel_app.py` | sessão do computador e do app no painel (ADR-0019 e 0034) |
+| `host/` | `services.py`, `always.py`, `guard.py`, `boot.py` | serviços do runit, vigia e partida com o celular (ADR-0024) |
+| | `files.py`, `projects.py`, `web.py`, `backup.py`, `appdata.py` | arquivos, projetos no ar, backup com `manifest.json` e dados dos apps |
+| | `phones.py`, `processes.py`, `upkeep.py` | que celular é este, processos de `/proc` e manutenção |
+| `shop/` | `catalogue.py`, `apps.py` | a vitrine e os conjuntos prontos: só dados (ADR-0017) |
+| | `store.py`, `sources.py`, `outside.py`, `repos.py` | apt do Termux, fontes inteiras (ADR-0032), npm e PyPI com versão fixa (ADR-0031) e git |
+| `ai/` | `providers.py`, `brains.py`, `accounts.py`, `logins.py` | provedores, contas, login direto e renovação da chave que vence (ADR-0020) |
+| | `agents.py`, `personas.py`, `bot.py`, `telegram.py`, `grok.py`, `colab.py` | agentes com hora marcada e bots (ADR-0015, 0018 e 0023) |
+| `dashboard/` | `panel.py` | servidor HTTP do painel, só em `127.0.0.1`: sessão, `Host`, `Origin`, CSRF e limites (ADR-0012) |
+| | `panel_data.py`, `panel_actions.py`, `panel_chat.py` | o que o painel lê, a lista fechada do que ele faz e a conversa em memória |
+| `terminal/` | `term.py`, `screen*.py` | o painel em tela cheia no terminal |
+| `desktop/` | `remote.py`, `remote_window.py` | túnel e janela no computador (ADR-0034) |
+| `modules/` | um arquivo por comando | a linha de comando: recebe os argumentos e chama os grupos |
+| `static/` | `panel*.js`, `panel.css`, `panel.html` | a página: `panel.js` (base), `panel-store.js`, `panel-mesh.js` e `panel-hub.js` (o resto e a partida) |
+
+Fora do pacote: `apps/android/` é o app que prepara o Termux e mostra o painel (ADR-0029), montado por
+`scripts/montar_apk.py`; `apps/pc/` é o instalador do Windows, montado por `scripts/montar_pc.py`.
 
 ## Módulos (`src/ryx/modules/`)
 

@@ -5,7 +5,7 @@ Estado: ACEITA (20/10/2026). A proibição de material de marca foi substituída
 ## Contexto
 
 Chegaram dois nomes de produto (EDGEWARD e KRAKEN MESH). Ambas as diretivas mandam validar nome e marca antes
-de publicar e proíbem renomear em silêncio. A checagem de 20/10 ([FASE0](../specs/FASE0.md#3-validação-do-nome-kraken-mesh))
+de publicar e proíbem renomear em silêncio. A checagem de 20/10 ([FASE0](../archive/specs/FASE0.md#3-validação-do-nome-kraken-mesh))
 achou os identificadores exatos livres, mas um conflito material provável com "Kraken".
 
 ## Decisão

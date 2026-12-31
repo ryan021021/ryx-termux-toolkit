@@ -1,6 +1,6 @@
 # EDGEWARD — diretiva de engenharia (resumo de trabalho)
 
-Texto original do mantenedor, em inglês, 20/10/2026. Amplia a [carta de engenharia](../engineering/ENGINEERING_CHARTER.md);
+Texto original do mantenedor, em inglês, 20/10/2026. Amplia a [carta de engenharia](../../engineering/ENGINEERING_CHARTER.md);
 em conflito, vale a regra mais restritiva. **Nome provisório**: o pacote continua `ryx` até a checagem de
 nome e marca; nada é renomeado sem decisão do mantenedor.
 

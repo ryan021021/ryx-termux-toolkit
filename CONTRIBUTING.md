@@ -38,8 +38,15 @@ precisa de justificativa forte.
 - Nenhum teste toca o `HOME` real: use `RYX_HOME` e pastas temporárias.
 - `ruff check` e `ruff format --check` precisam passar; script de shell também passa no `shellcheck -s sh`.
 
+## Onde pôr cada coisa
+
+O mapa está em [Estrutura do repositório](docs/engineering/REPOSITORY_STRUCTURE.md), e um teste cobra. Na dúvida entre dois
+lugares, pergunte na issue.
+
 ## Commits e pull requests
 
+- Ramo com nome `tipo/assunto` (`feat/loja`, `fix/porta-presa`), saído da `main`. A `main` só recebe por pull request.
+- Para mudar arquivo de lugar use `git mv`, num commit só de mudança: o histórico continua legível.
 - Mensagens no formato `tipo: resumo` (`feat`, `fix`, `docs`, `test`, `refactor`, `chore`, `ci`).
 - Um assunto por PR; preencha o modelo de PR e diga **como testou** e o que **não** foi testado.
 - Atualize `CHANGELOG.md` (seção `[Unreleased]`) quando mudar comportamento visível.

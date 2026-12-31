@@ -68,6 +68,62 @@
         "estado": "PASS",
         "como": "validate-assets.py e revisão visual no painel em 1440 e 390 px"
       }
+    },
+    {
+      "id": "tela-inicio-celular",
+      "nome": "Início, no celular",
+      "caminho": "telas/inicio-celular.jpg",
+      "formato": "jpg",
+      "variante": "tela do painel com um celular de exemplo; os números são inventados",
+      "versao": "1",
+      "dimensoes": { "largura": 1000, "altura": 2000 },
+      "largura_minima": 240,
+      "fundo": "próprio, escuro",
+      "origem": "scripts/telas.py, da página de verdade, no Edge sem janela",
+      "licenca": "MIT; a arte de fundo é a do item kraken",
+      "validacao": { "estado": "PASS", "como": "validate-assets.py e revisão visual" }
+    },
+    {
+      "id": "tela-loja-celular",
+      "nome": "Loja, no celular",
+      "caminho": "telas/loja-celular.jpg",
+      "formato": "jpg",
+      "variante": "tela do painel com um celular de exemplo; os números são inventados",
+      "versao": "1",
+      "dimensoes": { "largura": 1000, "altura": 2000 },
+      "largura_minima": 240,
+      "fundo": "próprio, escuro",
+      "origem": "scripts/telas.py, da página de verdade, no Edge sem janela",
+      "licenca": "MIT; a arte de fundo é a do item kraken",
+      "validacao": { "estado": "PASS", "como": "validate-assets.py e revisão visual" }
+    },
+    {
+      "id": "tela-rede-celular",
+      "nome": "Rede, no celular",
+      "caminho": "telas/rede-celular.jpg",
+      "formato": "jpg",
+      "variante": "tela do painel com um celular de exemplo; os números são inventados",
+      "versao": "1",
+      "dimensoes": { "largura": 1000, "altura": 2000 },
+      "largura_minima": 240,
+      "fundo": "próprio, escuro",
+      "origem": "scripts/telas.py, da página de verdade, no Edge sem janela",
+      "licenca": "MIT; a arte de fundo é a do item kraken",
+      "validacao": { "estado": "PASS", "como": "validate-assets.py e revisão visual" }
+    },
+    {
+      "id": "tela-inicio-computador",
+      "nome": "Início, no computador",
+      "caminho": "telas/inicio-computador.jpg",
+      "formato": "jpg",
+      "variante": "tela do painel com um celular de exemplo; os números são inventados",
+      "versao": "1",
+      "dimensoes": { "largura": 2560, "altura": 1600 },
+      "largura_minima": 640,
+      "fundo": "próprio, escuro",
+      "origem": "scripts/telas.py, da página de verdade, no Edge sem janela",
+      "licenca": "MIT; a arte de fundo é a do item kraken",
+      "validacao": { "estado": "PASS", "como": "validate-assets.py e revisão visual" }
     }
   ],
   "bloqueados": [

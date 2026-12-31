@@ -5,6 +5,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 ## [Unreleased]
 
 ### Mudado
+- Repositório reorganizado: código, testes e documentos em pastas por assunto, apps em `apps/` e regras cobradas por teste. Os
+  comandos são os mesmos; o que mudou de lugar está em `docs/engineering/STRUCTURAL_MIGRATION_LOG.md`.
 - Painel refeito do zero, com 15 seções, no navegador (`ryx panel`) e em tela cheia no Termux (`ryx panel --terminal`).
   Ações, conversa, processos ao vivo e o Kraken no fundo, que dá para trocar. O que grava continua com simulação e confirmação.
 - Por dentro: a vitrine da loja saiu para `catalogue.py`, e a página da loja e a da rede, para arquivos próprios. Nada muda no uso.

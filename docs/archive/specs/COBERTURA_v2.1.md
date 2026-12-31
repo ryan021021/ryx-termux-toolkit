@@ -142,7 +142,7 @@ PROPOSTA.
 | Dois aparelhos reais | NOT RUN | — |
 
 Revisão de segurança do mesh, que estava aberta na F2: feita por um agente independente em 26/12/2026, com A1 a A6 e B1 a
-B9 corrigidos e testados com sshd real em loopback ([achados](../security/reviews/2026-12-26-mesh-seguranca.md)). Não substitui
+B9 corrigidos e testados com sshd real em loopback ([achados](../../security/reviews/2026-12-26-mesh-seguranca.md)). Não substitui
 revisão humana.
 
 ## Atualização em 26/12/2026 (F7 no Linux)
@@ -161,7 +161,7 @@ Decisões na ADR-0012, PROPOSTA.
 ## Atualização em 26/12/2026 (preparo da F8 no Linux)
 
 A F8 segue **não concluída**: falta aparelho real, segundo aparelho, CI no commit que vai sair e decisões do mantenedor.
-Situação item a item em [RELEASE_CHECKLIST.md](../engineering/RELEASE_CHECKLIST.md).
+Situação item a item em [RELEASE_CHECKLIST.md](../../engineering/RELEASE_CHECKLIST.md).
 
 | Item da F8 | Estado | Evidência |
 |---|---|---|

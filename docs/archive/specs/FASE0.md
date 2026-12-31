@@ -1,6 +1,6 @@
 # Fase 0 — inventário, achados e validação de nome (20/10/2026)
 
-Referências: [EDGEWARD](EDGEWARD.md), [KRAKEN MESH](KRAKEN_MESH.md), [carta](../engineering/ENGINEERING_CHARTER.md).
+Referências: [EDGEWARD](EDGEWARD.md), [KRAKEN MESH](KRAKEN_MESH.md), [carta](../../engineering/ENGINEERING_CHARTER.md).
 Tudo aqui foi medido nos comandos da última seção; o que não foi medido está marcado.
 
 ## 1. Inventário
