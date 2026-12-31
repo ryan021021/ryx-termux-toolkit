@@ -27,7 +27,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 - Rede: juntar outro celular pelo app, sem comando: um mostra o código, o outro digita, a pessoa aprova (ADR-0033). Permissões viram
   sim ou não no cartão de cada aparelho, tirar da rede vale nos dois lados, e a troca de endereço do Wi-Fi é avisada sozinha.
 - Computador (`ryx remote`, ADR-0034): janela que conecta por QR code e abre o painel do celular por túnel SSH, sem servidor no PC. Permissão
-  dada e tirada na tela do celular, e os outros celulares da rede vêm junto se cada um deixar. Um arquivo só: `scripts/montar_pc.py`.
+  dada e tirada na tela do celular, e os outros celulares da rede vêm junto se cada um deixar. `scripts/montar_pc.py` monta
+  o zip e o instalador do Windows, com ícone, sem administrador e com desinstalação.
 - Repositório: README refeito, política de segurança ampliada e Dependabot para as ações da CI.
 - Servidor: memória e processador de cada serviço na tela, e o aviso de memória baixa diz quem mais usa.
 - Agentes (`ryx agents`): IAs que rodam no aparelho na hora marcada, com teto por dia, sem computador ligado.

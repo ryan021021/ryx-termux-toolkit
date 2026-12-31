@@ -35,6 +35,10 @@ registro de A. O celular B só aceita se a pessoa deu a A, na tela de B, a permi
 **No computador** há uma janela (tkinter, da biblioteca padrão) num arquivo só. O painel abre no Edge, Chrome, Brave ou Chromium em
 janela própria, com perfil só dele.
 
+No Windows há também um instalador, `pc/Kraken.cs`, compilado pelo `csc.exe` do próprio Windows: nenhuma ferramenta ou dependência nova.
+É um executável só, que instala, abre e desinstala, para o usuário atual. Usa o Python que a pessoa já tem, e o procura só no `PATH`, na
+pasta do Windows e no registro, nunca ao lado do instalador. A chave e a lista ficam em `~/.kraken-mesh`, longe de um `ryx` instalado.
+
 ## Por que não
 
 - **Painel na rede com HTTPS:** pediria certificado aceito pelo navegador e abriria mais uma porta no celular.
@@ -43,6 +47,7 @@ janela própria, com perfil só dele.
 
 ## Limites
 
+- O instalador não tem assinatura digital: o Windows pode avisar que não conhece o autor. Assinar pede um certificado pago ou de terceiros.
 - Os dois precisam estar na mesma rede, sem isolamento entre aparelhos. A procura cobre só a faixa /24 do computador.
 - Ler o QR depende do leitor do navegador do Android. Sem ele, digita-se o código.
 - O endereço de entrada passa pela linha de comando do navegador, no computador; vale uma vez e por um minuto.

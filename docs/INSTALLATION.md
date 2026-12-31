@@ -22,13 +22,25 @@ Android 16 e Termux já instalado; o app aceita Android 7 ou mais novo, mas outr
 
 ## No computador, para controlar o celular
 
-Windows ou Linux, com Python 3.11+ (com tkinter) e o cliente `ssh`, que o Windows 10 e o 11 costumam já trazer. Não instala nada nem abre porta.
+Precisa de Python 3.11+ (com tkinter) e do cliente `ssh`, que o Windows 10 e o 11 costumam já trazer. O computador não abre porta.
 
 ```sh
-python scripts/montar_pc.py     # cria dist/kraken-pc.zip
+python scripts/montar_pc.py     # cria dist/kraken-pc.zip e, no Windows, dist/Instalar-Kraken.exe
 ```
 
-1. Descompacte e abra `Kraken.cmd` (Windows) ou `kraken.sh` (Linux).
+**No Windows**, abra o `Instalar-Kraken.exe`. Ele confere o Python e o `ssh`, instala só para o seu usuário, sem administrador e sem
+baixar nada, e põe o ícone no menu Iniciar e na área de trabalho. Para atualizar, abra um instalador mais novo. Para tirar:
+Configurações, Aplicativos instalados, Kraken Mesh. O instalador ainda não tem assinatura digital, então o Windows pode avisar que não
+conhece o autor: abra só o que você montou ou recebeu de quem confia.
+
+**Sem instalar, ou no Linux:** descompacte o zip e abra `Kraken.cmd` ou `kraken.sh`.
+
+A chave do computador e a lista de celulares ficam em `.kraken-mesh`, na sua pasta de usuário, separadas de um `ryx` instalado.
+Desinstalar não apaga essa pasta.
+
+Depois:
+
+1. Abra o Kraken.
 2. Toque em **Conectar um celular**. No Kraken do celular: Rede, Conectar um computador. Leia o QR code ou digite o código.
 3. Na tela do celular, aceite e escolha se o computador já pode abrir o painel.
 4. De volta ao computador, **Abrir painel**.

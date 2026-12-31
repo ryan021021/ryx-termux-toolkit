@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import queue
 import sys
 import threading
 import tkinter as tk
 from collections.abc import Callable
 from importlib import resources
+from pathlib import Path
 from typing import Any
 
 from ryx import fleet, invite, joining, qr, remote, vouch
@@ -22,6 +24,7 @@ OBSIDIAN, ABYSS, ICE, ACID = "#080D0B", "#164D42", "#E8F0E9", "#9CFF45"
 CARD, QUIET, AMBER = "#101A16", "#9DB3A8", "#FFB454"
 FONT = "Segoe UI" if sys.platform == "win32" else "DejaVu Sans"
 LOOK_MS = 20_000
+HOME = ".kraken-mesh"  # na pasta da pessoa; o instalador diz o mesmo nome
 ASK_THERE = "Agora aceite este computador na tela do celular."
 KNOWN = (MeshError, UserError, StateError, OSError)
 
@@ -349,6 +352,8 @@ def run(ctx: Context) -> None:
         import ctypes
 
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        # Sem nome próprio, a barra de tarefas mostra o ícone do Python.
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("KrakenMesh.PC")
     try:
         root = tk.Tk()
     except tk.TclError as exc:
@@ -358,11 +363,15 @@ def run(ctx: Context) -> None:
 
 
 def launch(argv: list[str]) -> int:
-    """Partida pelo arquivo de um clique: sem terminal, o erro precisa virar janela."""
+    """Partida pelo arquivo de um clique: sem terminal, o erro precisa virar janela.
+
+    A chave e a lista de celulares ficam numa pasta só deste programa, longe de um `ryx` instalado.
+    """
     from tkinter import messagebox
 
     from ryx import cli
 
+    os.environ.setdefault("RYX_HOME", str(Path.home() / HOME))
     said: list[str] = []
     lost = io.StringIO()
     with contextlib.redirect_stderr(lost):  # sem terminal, `sys.stderr` nem existe

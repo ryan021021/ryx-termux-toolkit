@@ -46,7 +46,7 @@ ryx app install --apply --yes && ryx app open --browser
 **No computador**, para controlar o celular (Windows ou Linux, com Python 3.11+ e o cliente `ssh`):
 
 ```sh
-python scripts/montar_pc.py   # cria dist/kraken-pc.zip; abra o Kraken.cmd ou o kraken.sh de dentro dele
+python scripts/montar_pc.py   # cria dist/Instalar-Kraken.exe (Windows) e dist/kraken-pc.zip (sem instalar, e Linux)
 ```
 
 Toque em **Conectar um celular**, leia o QR code pelo Kraken do celular (Rede, Conectar um computador) e aceite na tela dele. O
