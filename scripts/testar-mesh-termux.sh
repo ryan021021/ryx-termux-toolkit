@@ -124,8 +124,8 @@ import sys
 from datetime import UTC, datetime
 
 from ryx import mesh, mesh_tasks
-from ryx.paths import resolve_paths
-from ryx.taskqueue import open_queue
+from ryx.core.paths import resolve_paths
+from ryx.work.taskqueue import open_queue
 
 paths = resolve_paths(os.environ)
 what = sys.argv[1]

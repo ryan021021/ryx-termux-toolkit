@@ -14,16 +14,20 @@ import json
 import os
 import shutil
 import socket
+import socketserver
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
 
-from ryx import mesh, mesh_tasks
-from ryx.paths import resolve_paths
-from ryx.taskqueue import open_queue
+from ryx.core.paths import resolve_paths
+from ryx.core.state import save_state
+from ryx.desktop import remote
+from ryx.network import mesh, mesh_tasks, panel_app
+from ryx.work.taskqueue import open_queue
 from tests.helpers import REPO
 
 SSHD_CANDIDATES = ("/usr/sbin/sshd", "/usr/local/sbin/sshd", "/opt/homebrew/sbin/sshd")
@@ -50,6 +54,11 @@ def _keygen(path: Path) -> None:
         capture_output=True,
         timeout=30,
     )
+
+
+class _Hello(socketserver.BaseRequestHandler):
+    def handle(self) -> None:
+        self.request.sendall(b"oi")
 
 
 class SshBase(unittest.TestCase):
@@ -232,6 +241,57 @@ class MeshSshTest(SshBase):
         self.assertEqual(len(open_queue(self.paths_a).list_tasks()), 1)
         found = mesh.call(self.paths_b, peer, "capabilities")
         self.assertEqual(found["result"]["task_kinds"], ["checksum"])
+
+    def test_painel_pelo_tunel_e_so_a_porta_dele(self):
+        """O túnel de verdade: recusa sem permissão, abre com ela e não alcança outra porta."""
+        peer = self.node_a.node_id
+        with self.assertRaisesRegex(mesh.MeshError, "falta a permissão"):
+            remote.Tunnel(self.paths_b, peer).open()
+        with socketserver.TCPServer(("127.0.0.1", 0), _Hello) as panel_there:
+            threading.Thread(target=panel_there.serve_forever, daemon=True).start()
+            port = panel_there.server_address[1]
+            save_state(
+                panel_app.key_path(self.paths_a),
+                {"version": 1, "port": port, "session": "s" * 43},
+            )
+            mesh_tasks.grant(self.paths_a, self.node_b.node_id, mesh_tasks.PANEL)
+            mesh.reach_panel(
+                self.paths_a, self.paths_a.home, self.node_b.node_id, port, self.command
+            )
+            tunnel = remote.Tunnel(self.paths_b, peer)
+            self.addCleanup(tunnel.close)
+            url = tunnel.open()
+            self.assertRegex(url, rf"^http://127\.0\.0\.1:{tunnel.port}/\?token=[\w-]{{43}}$")
+            self.assertEqual(self._hear(tunnel.port), b"oi")
+            tunnel.close()
+            self.assertFalse(tunnel.alive)
+            # Outra porta do celular, com a mesma chave: o sshd fecha.
+            endpoint = mesh.load_peers(self.paths_b)[peer]["endpoint"]
+            here = remote.free_port()
+            argv = mesh.tunnel_argv(self.paths_b, endpoint, peer, here, self.port)
+            bad = subprocess.Popen(argv, stderr=subprocess.DEVNULL)  # noqa: S603
+            self.addCleanup(self._stop, bad)
+            self.assertEqual(self._hear(here), b"")
+            # E não abre porta no celular.
+            back = argv.index("-L")
+            argv[back : back + 2] = ["-R", f"127.0.0.1:{remote.free_port()}:127.0.0.1:{port}"]
+            done = subprocess.run(argv, capture_output=True, timeout=30, check=False)  # noqa: S603
+            self.assertNotEqual(done.returncode, 0)
+            panel_there.shutdown()
+
+    @staticmethod
+    def _hear(port: int) -> bytes:
+        end = time.monotonic() + 15
+        while True:
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=10) as sock:
+                    return sock.recv(10)
+            except ConnectionResetError:
+                return b""
+            except OSError:
+                if time.monotonic() > end:
+                    raise
+                time.sleep(0.1)
 
     def _scheduler(self, *args: str) -> subprocess.CompletedProcess[str]:
         env = {**os.environ, **self.env_b, "PYTHONPATH": str(REPO / "src")}

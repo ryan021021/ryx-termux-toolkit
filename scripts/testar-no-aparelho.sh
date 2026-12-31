@@ -31,6 +31,20 @@ resumo() {
   done
 }
 
+# O python do Termux vem sem o pip embutido no ensurepip (é o pacote python-pip): copia o do sistema, sem rede.
+# shellcheck disable=SC2329,SC2317  # quem chama é o `passo venv`, mais abaixo
+criar_venv() {
+  if "$PYTHON" -c 'import ensurepip, pathlib, sys
+sys.exit(not any(pathlib.Path(ensurepip.__file__).parent.glob("_bundled/pip-*.whl")))'; then
+    "$PYTHON" -m venv "$1"
+    return
+  fi
+  "$PYTHON" -m venv --without-pip "$1" || return 1
+  origem=$("$PYTHON" -c 'import pathlib, pip; print(pathlib.Path(pip.__file__).parent)') || return 1
+  destino=$("$1/bin/python" -c 'import sysconfig; print(sysconfig.get_path("purelib"))') || return 1
+  cp -R "$origem" "$destino/pip"
+}
+
 instalar() (
   T=$(mktemp -d "$RYX_HOME/instalacao.XXXXXX") || exit 1
   trap 'rm -rf -- "$T"' EXIT
@@ -42,7 +56,7 @@ instalar() (
   }
   echo "== A15-13: instalar, reinstalar e remover a partir do pacote (venv temporário)"
   cd "$REPO" || exit 1
-  passo venv "$PYTHON" -m venv "$T/venv"
+  passo venv criar_venv "$T/venv"
   passo pacote "$PYTHON" scripts/build-release.py --ref HEAD --out "$T/pacote"
   passo extrair tar -xzf "$T"/pacote/*.tar.gz -C "$T"
   unset PYTHONPATH

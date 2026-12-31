@@ -61,10 +61,11 @@ class BasicsTest(CliTestCase):
         code, out, _ = self.ryx("--version")
         self.assertEqual((code, out.strip()), (0, "ryx 0.1.0"))
 
-    def test_modules_lista_os_sete(self):
+    def test_modules_lista_os_principais(self):
         code, out, _ = self.ryx("modules")
         self.assertEqual(code, 0)
-        for name in ("shell", "diagnostics", "packages", "server", "automation", "ai", "tasks"):
+        old = ("shell", "diagnostics", "packages", "server", "automation", "ai", "tasks")
+        for name in (*old, "store", "agents", "app", "bot", "panel"):
             self.assertIn(f"{name} [experimental, ligado]", out)
 
     def test_uso_incorreto_sai_com_2(self):
@@ -256,6 +257,12 @@ class ErrosSemTracebackTest(CliTestCase):
         self.assertEqual(code, 0)
         self.assertIn("ignorado: ", out)
         self.assertIn("state.json: não existe", out)
+
+    def test_simulacao_nao_promete_backup_do_que_nao_existe(self):
+        for extra in ((), ("--apply",)):
+            code, _, err = self.ryx("backup", "create", *extra)
+            self.assertEqual(code, 1)
+            self.assertIn("nada para salvar", err)
 
     def test_path_explicito_existente_entra_no_backup(self):
         extra = write(self.root / "extra.txt", "dados")

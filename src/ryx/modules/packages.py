@@ -8,10 +8,10 @@ import shutil
 import subprocess  # noqa: S404
 from collections.abc import Callable
 
-from ryx.modules import UserError, add_apply_flags
-from ryx.permissions import Risk, decide
-from ryx.platform import StatusRunner, run_status
-from ryx.registry import Context, ModuleSpec
+from ryx.core.outcome import UserError, add_apply_flags
+from ryx.core.permissions import Risk, decide
+from ryx.core.platform import StatusRunner, run_status
+from ryx.core.registry import Context, ModuleSpec
 
 SPEC = ModuleSpec("packages", "Confere e instala os pacotes recomendados (pkg)")
 PACKAGE_RE = re.compile(r"^[a-z0-9][a-z0-9+.-]{0,63}$")

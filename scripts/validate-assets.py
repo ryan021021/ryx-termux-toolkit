@@ -4,8 +4,8 @@
 Uso: python scripts/validate-assets.py [--assets PASTA]
 Lê manifest.json e tokens.json da pasta e procura: arquivo ausente ou fora do manifesto, id ou
 caminho repetido, campo faltando, medida diferente, SVG inválido, sem viewBox, com script,
-referência externa ou imagem embutida, e cor fora da paleta. Só lê; não usa a rede. Não julga
-beleza nem leitura: isso se confere olhando a imagem.
+referência externa ou imagem embutida, e cor fora da paleta. De JPEG, só a medida.
+Só lê; não usa a rede. Não julga beleza nem leitura: isso se confere olhando a imagem.
 Saída 0 tudo certo; 1 achou problema; 2 uso errado, ou manifesto ou tokens ilegível.
 """
 
@@ -142,6 +142,25 @@ def check_svg(path: Path, size: object, palette: set[str]) -> Iterator[str]:
             yield f"medida diferente: {key}={root.get(key)}, o viewBox diz {side:g}"
 
 
+def jpeg_size(data: bytes) -> list[int] | None:
+    """Largura e altura escritas no próprio JPEG; None se não for um."""
+    at = 2 if data.startswith(b"\xff\xd8\xff") else len(data)
+    while at + 9 <= len(data) and data[at] == 0xFF:
+        if 0xC0 <= data[at + 1] <= 0xCF and data[at + 1] not in (0xC4, 0xC8, 0xCC):
+            return [int.from_bytes(data[at + n : at + n + 2], "big") for n in (7, 5)]
+        at += 2 + int.from_bytes(data[at + 2 : at + 4], "big")
+    return None
+
+
+def check_jpeg(path: Path, size: object) -> Iterator[str]:
+    found = jpeg_size(path.read_bytes())
+    want = [size.get("largura"), size.get("altura")] if isinstance(size, dict) else None
+    if found is None:
+        yield "JPEG inválido"
+    elif found != want:
+        yield f"medida diferente: o manifesto diz {want}, a imagem diz {found}"
+
+
 def check_entry(folder: Path, entry: dict, palette: set[str]) -> Iterator[str]:
     for field in FIELDS:
         if entry.get(field) in (None, "", {}):
@@ -159,8 +178,10 @@ def check_entry(folder: Path, entry: dict, palette: set[str]) -> Iterator[str]:
         yield "caminho leva para fora da pasta"
     elif not path.is_file():
         yield "arquivo ausente"
+    elif entry.get("formato") == "jpg" and path.suffix == ".jpg":
+        yield from check_jpeg(path, entry.get("dimensoes"))
     elif entry.get("formato") != "svg" or path.suffix != ".svg":
-        yield "formato sem conferência: por enquanto só svg, com extensão .svg"
+        yield "formato sem conferência: só svg e jpg, com a extensão igual"
     else:
         yield from check_svg(path, entry.get("dimensoes"), palette)
 

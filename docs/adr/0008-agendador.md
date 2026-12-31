@@ -12,7 +12,7 @@ desconhecida. A ADR-0003 já dizia que o agendador só decide por medida fresca.
 
 ## Decisão
 
-1. **Primeiro elimina, depois ordena** (`src/ryx/scheduler.py`, só regras, sem rede nem disco). Um nó sai por falta de
+1. **Primeiro elimina, depois ordena** (`src/ryx/work/scheduler.py`, só regras, sem rede nem disco). Um nó sai por falta de
    permissão, rede, capacidade, perfil, memória, disco, bateria, temperatura ou fila cheia, sempre com o motivo.
 2. **Quem recebe confere de novo, com as próprias medidas.** O que o par anuncia serve para escolher; o que protege o
    aparelho é a conferência em quem executa, porque o anúncio pode estar velho ou errado.

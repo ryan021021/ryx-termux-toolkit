@@ -23,6 +23,9 @@ prazos podem escorregar, mas você será avisado.
 - Injeção de comando via argumento, config, nome de pacote/serviço/tema ou manifesto.
 - Vazamento de segredo em saída, log ou backup.
 - Permissões de arquivo frouxas (estado e backups devem ficar em `0600`).
+- Entrar na rede de celulares sem a aprovação da pessoa, ou fazer num aparelho mais do que ele liberou.
+- Abrir o painel de fora do aparelho sem a permissão, ou continuar nele depois de ela ser tirada.
+- App Android: outro app ou página usando a ponte dele com o Termux.
 
 Fora do escopo: ataque que já exige root no aparelho; problema do próprio Termux ou do `pkg`.
 
@@ -30,10 +33,12 @@ Fora do escopo: ataque que já exige root no aparelho; problema do próprio Term
 
 | Garantia | Teste |
 |---|---|
-| Nada grava sem `--apply`; ação sensível exige `--yes` | `tests/unit/test_permissions.py`, `tests/integration/test_cli.py` |
+| Nada grava sem `--apply`; ação sensível exige `--yes` | `tests/unit/core/test_permissions.py`, `tests/integration/test_cli.py` |
 | Restauração nunca escreve fora do destino, nem com backup forjado | `tests/security/test_hostile_backup.py` |
 | Sem `eval`/`exec`/`os.system`/`shell=True`; só biblioteca padrão | `tests/security/test_static_scan.py` |
-| Chave de API nunca aparece em saída ou log | `tests/security/test_cli_injection.py`, `tests/unit/test_logger.py` |
+| Chave de API nunca aparece em saída ou log | `tests/security/test_cli_injection.py`, `tests/unit/core/test_logger.py` |
 | Argumentos hostis viram erro claro, não execução | `tests/security/test_cli_injection.py` |
+| De outro aparelho, o painel só abre pelo SSH, com permissão, e cai quando ela sai | `tests/integration/test_mesh_ssh.py`, `tests/security/test_panel_http.py` |
+| 18 proteções (gravação, backup, arquivos, mesh, painel, IA, segredos) são estragadas de propósito, e a bateria tem que perceber | `scripts/prova.py --sabotar` |
 
-Veja o modelo completo em [docs/SECURITY.md](docs/SECURITY.md).
+Veja o modelo completo em [docs/security/SECURITY.md](docs/security/SECURITY.md).

@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Roda no aparelho (Termux) as checagens A15-6, A15-7 e A15-11 de docs/COMPATIBILITY.md.
+# Roda no aparelho (Termux) as checagens A15-6, A15-7 e A15-11 de docs/reference/COMPATIBILITY.md.
 #
 #   sh scripts/verificar-a15.sh antes    # suíte, doctor, automation e enfileira uma tarefa
 #   (feche o Termux de verdade: notificação → Exit; abra de novo)

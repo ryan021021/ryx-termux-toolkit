@@ -241,7 +241,7 @@ system_name() {
     case "$name" in
       Linux) printf 'Linux\n' ;;
       Darwin) printf 'macOS\n' ;;
-      *) printf '%s (não testado; veja docs/COMPATIBILITY.md)\n' "$name" ;;
+      *) printf '%s (não testado; veja docs/reference/COMPATIBILITY.md)\n' "$name" ;;
     esac
   fi
 }
@@ -324,7 +324,7 @@ if [ "$USE_PIP" = 1 ]; then
   # TMPDIR dentro da nossa pasta: um pip morto no meio não deixa pastas temporárias dele para trás.
   # shellcheck disable=SC2086
   TMPDIR="$STAGE/tmp" "$PYTHON" -P -m pip install $USER_FLAG --upgrade ${RYX_PIP_ARGS:-} "$STAGE/ryx" ||
-    die "o pip falhou; templates, config e manifesto não foram tocados (docs/TROUBLESHOOTING.md)"
+    die "o pip falhou; templates, config e manifesto não foram tocados (docs/guides/TROUBLESHOOTING.md)"
   got=$("$PYTHON" -P -m ryx --version) || die "o pip terminou, mas o ryx instalado não abre (veja o erro acima)"
   [ "$got" = "ryx $want" ] || die "o Python acha $got, esperado $want: há outro ryx na frente (veja PYTHONPATH); templates, config e manifesto não foram tocados"
   say "versão conferida: $got"
@@ -349,7 +349,7 @@ fi
 say "se 'ryx' não for achado, acrescente \$HOME/.local/bin ao PATH ou use: $PYTHON -m ryx"
 
 if [ "$DOCTOR_FAILED" = 1 ]; then
-  say "doctor reportou FALHA: corrija o que está marcado acima (docs/TROUBLESHOOTING.md)"
+  say "doctor reportou FALHA: corrija o que está marcado acima (docs/guides/TROUBLESHOOTING.md)"
   if [ "$STRICT" = 1 ]; then
     exit 1
   fi

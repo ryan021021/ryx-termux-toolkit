@@ -22,12 +22,12 @@ precisa de justificativa forte.
 
 ## Regras do código
 
-- Escrita no disco ou no sistema passa por `ryx.permissions.decide` (simulação por padrão).
+- Escrita no disco ou no sistema passa por `ryx.core.permissions.decide` (simulação por padrão).
 - Nada de `shell=True`, `eval`, `exec`, `os.system`; subprocesso só com lista de argumentos e *timeout*
   (o teste `tests/security/test_static_scan.py` barra isso).
 - Entrada externa (argumento, config, manifesto de backup, nome de pacote/serviço/tema) é validada na borda
   e vira `UserError`/`ConfigError`/`BackupError`, nunca traceback.
-- Segredo nunca é impresso nem logado; use `ryx.logger.redact`.
+- Segredo nunca é impresso nem logado; use `ryx.core.logger.redact`.
 - Texto para o usuário em português do Brasil; identificadores e commits em inglês técnico curto também são aceitos.
 - Sem caminhos pessoais, e-mails ou chaves no repositório (o mesmo teste confere).
 
@@ -38,8 +38,15 @@ precisa de justificativa forte.
 - Nenhum teste toca o `HOME` real: use `RYX_HOME` e pastas temporárias.
 - `ruff check` e `ruff format --check` precisam passar; script de shell também passa no `shellcheck -s sh`.
 
+## Onde pôr cada coisa
+
+O mapa está em [Estrutura do repositório](docs/engineering/REPOSITORY_STRUCTURE.md), e um teste cobra. Na dúvida entre dois
+lugares, pergunte na issue.
+
 ## Commits e pull requests
 
+- Ramo com nome `tipo/assunto` (`feat/loja`, `fix/porta-presa`), saído da `main`. A `main` só recebe por pull request.
+- Para mudar arquivo de lugar use `git mv`, num commit só de mudança: o histórico continua legível.
 - Mensagens no formato `tipo: resumo` (`feat`, `fix`, `docs`, `test`, `refactor`, `chore`, `ci`).
 - Um assunto por PR; preencha o modelo de PR e diga **como testou** e o que **não** foi testado.
 - Atualize `CHANGELOG.md` (seção `[Unreleased]`) quando mudar comportamento visível.

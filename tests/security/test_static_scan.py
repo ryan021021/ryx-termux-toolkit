@@ -6,6 +6,8 @@ Chamadas perigosas, dependências, segredos e dados pessoais.
 import ast
 import getpass
 import re
+import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -187,6 +189,16 @@ class RepositoryHygieneTest(unittest.TestCase):
             text = path.read_text(encoding="utf-8", errors="ignore")
             hits += [f"{path.relative_to(REPO)}: {p.pattern}" for p in PERSONAL if p.search(text)]
         self.assertEqual(hits, [])
+
+    @unittest.skipIf(shutil.which("node") is None, "sem o Node.js para ler o JavaScript")
+    def test_javascript_do_painel_abre(self):
+        """Um parêntese a mais deixa a tela inteira em "Carregando" e nenhum teste de Python vê."""
+        for path in sorted((SRC / "static").glob("*.js")):
+            with self.subTest(path.name):
+                done = subprocess.run(
+                    ["node", "--check", str(path)], capture_output=True, text=True, timeout=30
+                )
+                self.assertEqual(done.returncode, 0, done.stderr)
 
     def test_gitignore_cobre_segredos_e_artefatos(self):
         text = (REPO / ".gitignore").read_text(encoding="utf-8")

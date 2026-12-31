@@ -14,8 +14,8 @@ import tempfile
 import time
 import unittest
 
-from ryx import providers
-from ryx.providers import LlamaServer, ProviderError
+from ryx.ai import providers
+from ryx.ai.providers import LlamaServer, ProviderError
 
 SERVER, MODEL = os.environ.get("RYX_TEST_LLAMA_SERVER"), os.environ.get("RYX_TEST_GGUF")
 

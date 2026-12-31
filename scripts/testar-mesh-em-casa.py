@@ -35,9 +35,9 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parent.parent / "src"
 sys.path.insert(0, str(SRC))
 
-from ryx import mesh, mesh_tasks  # noqa: E402
-from ryx.paths import resolve_paths  # noqa: E402
-from ryx.taskqueue import open_queue  # noqa: E402
+from ryx.core.paths import resolve_paths  # noqa: E402
+from ryx.network import mesh, mesh_tasks  # noqa: E402
+from ryx.work.taskqueue import open_queue  # noqa: E402
 
 CARD = "RYX1"
 FIELDS = {
@@ -51,7 +51,7 @@ HOOK = f"""
 import time
 from dataclasses import replace
 from pathlib import Path
-from ryx import taskqueue
+from ryx.work import taskqueue
 
 here = Path(__file__).parent
 real = taskqueue.KINDS["checksum"]

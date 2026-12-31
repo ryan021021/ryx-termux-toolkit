@@ -11,12 +11,15 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
-from ryx import __version__, capabilities, mesh
-from ryx.capabilities import read_mem_available_mb, read_mem_total_mb
-from ryx.modules import FAIL, OK, WARN, Check, report, server, worst
-from ryx.registry import Context, ModuleSpec
-from ryx.scheduler import LOW_MEMORY_MB
-from ryx.state import StateError, load_state
+from ryx import __version__
+from ryx.core import capabilities
+from ryx.core.capabilities import read_mem_available_mb, read_mem_total_mb
+from ryx.core.outcome import FAIL, OK, WARN, Check, report, worst
+from ryx.core.registry import Context, ModuleSpec
+from ryx.core.state import StateError, load_state
+from ryx.modules import server
+from ryx.network import mesh
+from ryx.work.scheduler import LOW_MEMORY_MB
 
 # Severidades (§22)
 SEV_INFO = "INFO"

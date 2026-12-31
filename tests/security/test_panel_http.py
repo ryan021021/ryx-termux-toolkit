@@ -12,17 +12,22 @@ import time
 import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.parse import urlencode
 
-from ryx import panel, services
+from ryx.dashboard import panel, panel_actions
+from ryx.dashboard.panel import PanelServer
+from ryx.dashboard.panel_data import Service
+from ryx.host import services
 from ryx.modules import server as server_module
-from ryx.panel import PanelServer
-from ryx.panel_data import Service
-from ryx.taskqueue import open_queue
+from ryx.network import guests, mesh, mesh_tasks, panel_app
+from ryx.work.taskqueue import open_queue
 from tests.helpers import IS_WINDOWS, REPO, make_ctx, write
-from tests.unit.test_services import FakeSv
+from tests.unit.host.test_services import FakeSv
+from tests.unit.network.test_mesh import fake_identity, key_line
 
 HOSTILE = '<img src=x onerror=alert(1)>"\u202e\x1b[2J'
 STATIC = REPO / "src" / "ryx" / "static"
+SCRIPTS = ("panel.js", "panel-store.js", "panel-mesh.js", "panel-hub.js")
 
 
 class PanelServerCase(unittest.TestCase):
@@ -81,6 +86,103 @@ class PanelServerCase(unittest.TestCase):
         return self.queue.submit("checksum", {"path": "a.txt"})["id"]
 
 
+class VisitorTest(PanelServerCase):
+    """O painel aberto por outro aparelho da rede, por túnel (ADR-0034)."""
+
+    PC = "a" * 16
+    THERE = 40123
+
+    def setUp(self):
+        super().setUp()
+        self.paths = self.ctx.paths
+        self.server.visits = self.paths
+        fake_identity(self.paths)
+        line = key_line()
+        print_of = mesh.parse_public_key(line).fingerprint
+        plan = mesh.plan_pair(self.paths, self.PC, "computador", line, print_of)
+        mesh.apply_pair(self.paths, self.paths.home, plan, "cmd")
+        mesh_tasks.grant(self.paths, self.PC, mesh_tasks.PANEL)
+
+    def far(self, method, path, body=None, cookie=None, port=None, **more):
+        port = port or self.THERE
+        head = {"Host": f"127.0.0.1:{port}", "Cookie": cookie}
+        if method == "POST":
+            head |= {
+                "Origin": f"http://127.0.0.1:{port}",
+                "X-Ryx-CSRF": self.server.csrf,
+                "Content-Type": "application/json",
+            }
+            body = json.dumps(body).encode()
+        return self.ask(method, path, body, {**head, **more}, session=False)
+
+    def entered(self):
+        token = guests.issue(self.paths, self.PC, self.THERE)
+        status, headers, _ = self.far("GET", f"/?token={token}")
+        self.assertEqual(status, 303)
+        self.assertIn("HttpOnly", headers["Set-Cookie"])
+        return headers["Set-Cookie"].split(";")[0], token
+
+    def test_entra_uma_vez_e_ve_o_painel(self):
+        cookie, token = self.entered()
+        self.assertTrue(cookie.startswith(f"ryx_painel_{self.THERE}="))
+        self.assertNotIn(self.server.session, cookie)
+        status, _, body = self.far("GET", "/api/state", cookie=cookie)
+        self.assertEqual((status, json.loads(body)["visiting"]), (200, True))
+        self.assertFalse(json.loads(self.ask("GET", "/api/state")[2])["visiting"])
+        self.assertEqual(self.far("GET", f"/?token={token}")[0], 401)
+
+    def test_sem_convite_a_porta_de_fora_nao_existe(self):
+        self.assertEqual(self.far("GET", "/")[0], 403)
+        guests.issue(self.paths, self.PC, self.THERE)
+        self.assertEqual(self.far("GET", "/")[0], 401)
+        self.assertEqual(self.far("GET", "/", port=self.THERE + 1)[0], 403)
+        self.assertEqual(self.far("GET", "/", Host=f"evil.example:{self.THERE}")[0], 403)
+        self.server.visits = None
+        self.assertEqual(self.far("GET", "/")[0], 403)
+
+    def test_a_sessao_de_um_lado_nao_serve_no_outro(self):
+        cookie, _ = self.entered()
+        value = cookie.split("=", 1)[1]
+        local = f"ryx_painel_{self.port}={value}"
+        self.assertEqual(self.ask("GET", "/api/state", headers={"Cookie": local})[0], 401)
+        stolen = f"ryx_painel_{self.THERE}={self.server.session}"
+        self.assertEqual(self.far("GET", "/api/state", cookie=stolen)[0], 401)
+        guests.issue(self.paths, self.PC, self.THERE + 1)
+        moved = f"ryx_painel_{self.THERE + 1}={value}"
+        found = self.far("GET", "/api/state", cookie=moved, port=self.THERE + 1)
+        self.assertEqual(found[0], 401)
+
+    def test_tirar_a_permissao_derruba_na_hora(self):
+        cookie, _ = self.entered()
+        self.assertEqual(self.far("GET", "/api/state", cookie=cookie)[0], 200)
+        mesh_tasks.deny(self.paths, self.PC, mesh_tasks.PANEL)
+        self.assertEqual(self.far("GET", "/api/state", cookie=cookie)[0], 401)
+        body = {"id": self.queued()}
+        self.assertEqual(self.far("POST", "/api/tasks/cancel", body, cookie)[0], 401)
+
+    def test_quem_vem_de_fora_nao_mexe_em_quem_entra(self):
+        cookie, _ = self.entered()
+        self.assertEqual(self.far("GET", "/api/mesh/join", cookie=cookie)[0], 403)
+        for path in ("/api/mesh/invite", "/api/mesh/answer", "/api/mesh/enter"):
+            with self.subTest(path):
+                self.assertEqual(self.far("POST", path, {}, cookie)[0], 403)
+        known = set(panel_actions.ACTIONS)
+        for action in panel.ONLY_HERE:
+            with self.subTest(action):
+                sent = {"action": action, "peer": self.PC, "kind": "painel"}
+                self.assertEqual(self.far("POST", "/api/run", sent, cookie)[0], 403)
+        self.assertLessEqual(set(panel.ONLY_HERE) - {"app.logout"}, known)
+
+    def test_controla_de_longe_com_as_mesmas_travas(self):
+        cookie, _ = self.entered()
+        body = {"id": self.queued()}
+        near = {"Origin": f"http://127.0.0.1:{self.port}"}
+        self.assertEqual(self.far("POST", "/api/tasks/cancel", body, cookie, **near)[0], 403)
+        wrong = {"X-Ryx-CSRF": "x"}
+        self.assertEqual(self.far("POST", "/api/tasks/cancel", body, cookie, **wrong)[0], 403)
+        self.assertEqual(self.far("POST", "/api/tasks/cancel", body, cookie)[0], 200)
+
+
 class SessionTest(PanelServerCase):
     def test_so_escuta_no_loopback(self):
         self.assertEqual(self.server.server_address[0], "127.0.0.1")
@@ -89,7 +191,7 @@ class SessionTest(PanelServerCase):
                 PanelServer(Service(self.ctx, {}), 0, host)
 
     def test_sem_sessao_nada_aparece(self):
-        for path in ("/", "/panel.js", "/panel.css", "/api/state", "/nada"):
+        for path in ("/", "/panel.js", "/panel.css", *panel.READ_PATHS, "/nada"):
             for cookie in (None, f"ryx_painel_{self.port}=", f"ryx_painel_{self.port}=errado"):
                 with self.subTest(path, cookie=cookie):
                     status, _, body = self.ask(
@@ -111,9 +213,9 @@ class SessionTest(PanelServerCase):
     def test_token_vale_uma_vez_e_sai_do_endereco(self):
         path = self.server.entry_url.removeprefix(self.server.origin)
         status, headers, body = self.ask("GET", path, session=False)
-        self.assertEqual((status, headers["Location"], body), (303, "/", b""))
+        self.assertEqual((status, headers["Location"], body), (303, "/painel", b""))
         cookie = headers["Set-Cookie"]
-        for flag in ("HttpOnly", "SameSite=Strict", "Path=/"):
+        for flag in ("HttpOnly", "SameSite=Lax", "Path=/"):
             self.assertIn(flag, cookie.split("; "))
         self.assertNotIn(path.split("=", 1)[1], cookie)
         jar = {"Cookie": cookie.split(";")[0]}
@@ -190,16 +292,62 @@ class HeadersTest(PanelServerCase):
     def test_arquivos_sem_nada_inline_nem_de_fora(self):
         page = (STATIC / "panel.html").read_text(encoding="utf-8")
         self.assertNotRegex(page, r"(?i)\son\w+=|style=|<style|javascript:")
-        self.assertEqual(re.findall(r"<script[^>]*>(.*?)</script>", page, re.S), [""])
-        for file in STATIC.iterdir():
+        inside = re.findall(r"<script[^>]*>(.*?)</script>", page, re.S)
+        self.assertEqual(inside, [""] * len(SCRIPTS))
+        self.assertEqual(sorted(SCRIPTS), sorted(x.name for x in STATIC.glob("*.js")))
+        for file in STATIC.glob("panel*"):
             self.assertNotRegex(file.read_text(encoding="utf-8"), r"(?i)https?://|url\(|@import")
-        script = (STATIC / "panel.js").read_text(encoding="utf-8")
+        script = self.scripts()
         for sink in ("innerHTML", "outerHTML", "insertAdjacent", "document.write", "eval("):
             self.assertNotIn(sink, script)
 
+    @staticmethod
+    def scripts():
+        return "\n".join((STATIC / name).read_text(encoding="utf-8") for name in SCRIPTS)
+
+    def test_script_so_mexe_no_que_existe_na_pagina(self):
+        page, script = (STATIC / "panel.html").read_text(encoding="utf-8"), self.scripts()
+        ids = re.findall(r'\bid="([^"]+)"', page)
+        self.assertEqual(len(ids), len(set(ids)))
+        used = set(re.findall(r'(?:\$|badge)\("([a-z-]+)"', script))
+        made = {f"e-{name}" for name in re.findall(r'\btick\("([a-z]+)"', script)}
+        self.assertEqual(used - set(ids) - made, set())
+        self.assertEqual(set(re.findall(r'href="#(i-[a-z]+)"', page)) - set(ids), set())
+        icons = re.findall(r'\bicon\("([a-z]+)"\)|\blane\("[^"]+", "([a-z]+)"', script)
+        self.assertEqual({f"i-{a or b}" for a, b in icons} - set(ids), set())
+
+    def test_endereco_comprido_nao_alarga_a_pagina(self):
+        """No Galaxy A15, um endereço sem quebra alargou a tela e cortou janela e barra."""
+        style = (STATIC / "panel.css").read_text(encoding="utf-8")
+        [word] = re.findall(r"^\.word \{([^}]*)\}", style, re.M)
+        self.assertIn("overflow-wrap: anywhere", word)
+        self.assertNotIn("nowrap", word)
+        self.assertRegex(style, r"#acao, #ficha \{ width: 100%;[^}]*height: 100dvh")
+
+    def test_so_o_login_segue_sem_outra_pergunta(self):
+        """Toda ação que grava mostra a simulação e espera; entrar numa conta é a única exceção."""
+        script = self.scripts()
+        self.assertEqual(len(re.findall(r"launch\((?:\w+\.)+plan\)", script)), 2)
+        self.assertIn('const LOGINS = ["accounts.login", "accounts.code"];', script)
+        self.assertRegex(
+            script, r"if \(LOGINS\.includes\(mine\.item\.id\) && [^\n]*launch\(mine\.job\.plan\)"
+        )
+
+    def test_os_dois_scripts_nao_declaram_o_mesmo_nome(self):
+        """Eles dividem o mesmo espaço: nome repetido derruba o segundo inteiro."""
+        names = re.findall(r"^(?:async )?(?:const|let|function|class) (\w+)", self.scripts(), re.M)
+        self.assertEqual(sorted(names), sorted(set(names)))
+
+    def test_todo_botao_da_pagina_e_do_script_tem_acao(self):
+        page, script = (STATIC / "panel.html").read_text(encoding="utf-8"), self.scripts()
+        used = set(re.findall(r'data-do="([^"]+)"', page))
+        used |= set(re.findall(r'\bdoing\("([^"]+)"', script))
+        self.assertGreater(len(used), 50)
+        self.assertEqual(used - set(panel_actions.ACTIONS), set())
+
     def test_toda_secao_desenhada_tem_lugar_na_pagina(self):
         page = (STATIC / "panel.html").read_text(encoding="utf-8")
-        script = (STATIC / "panel.js").read_text(encoding="utf-8")
+        script = self.scripts()
         drawn = set(re.findall(r'\bdraw\("([a-z]+)"', script))
         self.assertEqual(drawn, set(re.findall(r'data-body="([a-z]+)"', page)))
         views = re.findall(r'"([a-z]+)"', re.search(r"const VIEWS = \[(.*?)\]", script)[1])
@@ -228,6 +376,12 @@ class HeadersTest(PanelServerCase):
         self.assertEqual(self.ask("GET", "/api/tasks/cancel")[0], 405)
         self.assertEqual(self.post({}, path="/api/state")[0], 405)
 
+    def test_catalogo_so_se_le(self):
+        status, _headers, body = self.ask("GET", "/api/commands")
+        self.assertEqual(status, 200)
+        self.assertIn("ryx doctor", [item["command"] for item in json.loads(body)["items"]])
+        self.assertEqual(self.post({"command": "ryx doctor"}, path="/api/commands")[0], 405)
+
     def test_caminho_so_da_lista(self):
         for path in ("/../panel.py", "/static/panel.js", "/panel.js/", "//x", "/%2e%2e/x"):
             with self.subTest(path):
@@ -244,7 +398,9 @@ class HeadersTest(PanelServerCase):
             (status, headers["Content-Type"]), (200, "application/json; charset=utf-8")
         )
         error = json.loads(body)["tasks"]["items"][0]["error"]
-        self.assertTrue(error.startswith('<img src=x onerror=alert(1)>"??[2J'), error)
+        self.assertTrue(error.startswith('<img src=x onerror=alert(1)>"? password='), error)
+        self.assertNotIn("\x1b", error)
+        self.assertNotIn("[2J", error)
         self.assertNotIn(b"segredo1", body)
         self.assertNotIn(task_id.encode(), self.ask("GET", "/")[2])
 
@@ -397,6 +553,141 @@ class ServiceWriteTest(PanelServerCase):
             with self.subTest(name):
                 self.assertEqual(self.ask("GET", self.LOG + name)[0], 409)
         self.assertEqual(self.ask("GET", self.LOG + "site", session=False)[0], 401)
+
+
+class ActionTest(PanelServerCase):
+    """ADR-0012: a página manda o nome de uma ação da lista, nunca um comando."""
+
+    def order(self, path, data, **options):
+        status, _, body = self.post(data, path=path, **options)
+        return status, json.loads(body)
+
+    def test_nenhum_caminho_novo_aceita_pedido_sem_prova(self):
+        bodies = {
+            "/api/run": {"action": "tasks.submit", "kind": "checksum", "path": "a.txt"},
+            "/api/jobs/stop": {"id": "0" * 16},
+            "/api/chat/send": {"adapter": "rules", "text": "oi", "share": "no", "heavy": "no"},
+            "/api/chat/clear": {},
+            "/api/background/clear": {},
+        }
+        for path, data in bodies.items():
+            for headers, session, expected in (
+                ({"X-Ryx-CSRF": None}, True, 403),
+                ({"Origin": "http://evil.example"}, True, 403),
+                ({}, False, 401),
+                ({"Content-Type": "text/plain"}, True, 415),
+            ):
+                with self.subTest(path, headers=headers):
+                    self.assertEqual(self.post(data, headers, session, path=path)[0], expected)
+            self.assertEqual(self.ask("GET", path)[0], 405)
+        self.assertEqual(json.loads(self.ask("GET", "/api/jobs")[2]), {"items": []})
+        self.assertEqual(json.loads(self.ask("GET", "/api/chat")[2])["messages"], [])
+
+    def test_acao_so_da_lista_e_sem_campo_estranho(self):
+        cases = {
+            409: [
+                {"action": "rm"},
+                {"action": "tasks.submit"},
+                {"action": "tasks.submit", "kind": "checksum", "path": "--apply"},
+                {"action": "doctor", "command": "id"},
+            ],
+            400: [
+                {},
+                {"action": 1},
+                {"action": "doctor", "../x": "1"},
+                {"action": "doctor", "plan": "x"},
+                {"action": "doctor", **{letter: "1" for letter in "abcdefghijklmnopqrs"}},
+            ],
+        }
+        for expected, bodies in cases.items():
+            for data in bodies:
+                with self.subTest(data):
+                    self.assertEqual(self.order("/api/run", data)[0], expected)
+        self.assertEqual(json.loads(self.ask("GET", "/api/jobs")[2]), {"items": []})
+
+    def test_leituras_novas(self):
+        for path in (
+            "/api/pulse",
+            "/api/pulse?history=1",
+            "/api/actions",
+            "/api/chat",
+            "/api/store",
+            "/api/agents",
+            "/api/bots",
+            "/api/mesh/join",
+        ):
+            with self.subTest(path):
+                self.assertEqual(self.ask("GET", path)[0], 200)
+                self.assertEqual(self.ask("GET", path, session=False)[0], 401)
+        for asked in ({"text": "--config"}, {"text": "a;id"}, {"source": "../x"}):
+            query = urlencode(asked)
+            self.assertEqual(self.ask("GET", f"/api/store/search?{query}")[0], 409)
+        self.assertEqual(self.ask("GET", "/api/jobs?id=" + "0" * 16)[0], 409)
+        self.assertEqual(self.order("/api/jobs/stop", {"id": "../x"})[0], 400)
+        self.assertEqual(self.order("/api/jobs/stop", {"id": "0" * 16})[0], 409)
+
+    def test_fundo_so_aceita_imagem(self):
+        path, image = "/api/background", b"\x89PNG\r\n\x1a\n" + b"x" * 5000
+        kind = {"Content-Type": "image/png"}
+        kraken = (STATIC / "fundo.webp").read_bytes()
+        self.assertTrue(self.ask("GET", "/fundo")[2] == kraken)
+        self.assertEqual(self.post(image, path=path)[0], 415)
+        self.assertEqual(self.post(b"<svg/>", {"Content-Type": "image/svg+xml"}, path=path)[0], 415)
+        self.assertEqual(self.post(b"<svg/>", kind, path=path)[0], 409)
+        self.assertEqual(self.post(image, {**kind, "X-Ryx-CSRF": None}, path=path)[0], 403)
+        self.assertTrue(self.ask("GET", "/fundo")[2] == kraken)
+        self.assertEqual(self.post(image, kind, path=path)[0], 200)
+        status, headers, body = self.ask("GET", "/fundo")
+        self.assertEqual((status, headers["Content-Type"], body), (200, "image/png", image))
+        self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(self.order("/api/background/clear", {})[0], 200)
+        self.assertTrue(self.ask("GET", "/fundo")[2] == kraken)
+
+
+class AppTest(PanelServerCase):
+    """O painel como app: ícone sem sessão, sessão que dura e convite de um uso."""
+
+    def setUp(self):
+        super().setUp()
+        self.app = PanelServer(
+            Service(self.ctx, {"PATH": ""}),
+            session=panel_app.key(self.ctx.paths)[1],
+            invited=lambda token: panel_app.redeem(self.ctx.paths, token),
+        )
+        thread = threading.Thread(target=self.app.serve_forever, args=(0.02,), daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(self.app.server_close)
+        self.addCleanup(self.app.shutdown)
+
+    def switch(self):
+        self.server, self.port = self.app, self.app.server_port
+        self.cookie = f"ryx_painel_{self.port}={self.app.session}"
+
+    def test_so_a_marca_sai_sem_sessao(self):
+        for path in ("/app.webmanifest", "/icone-192.png", "/icone-512.png"):
+            status, headers, body = self.ask("GET", path, session=False)
+            self.assertEqual(status, 200)
+            self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+            self.assertNotIn(self.server.csrf.encode(), body)
+        for path in ("/panel.js", "/api/state", "/fundo", "/app.webmanifest/../panel.js"):
+            self.assertNotEqual(self.ask("GET", path, session=False)[0], 200)
+
+    def test_convite_entra_uma_vez_e_a_sessao_dura(self):
+        self.switch()
+        token = panel_app.invite(self.ctx.paths).partition("token=")[2]
+        status, headers, _ = self.ask("GET", f"/?token={token}", session=False)
+        self.assertEqual(status, 303)
+        for part in ("HttpOnly", "SameSite=Lax", "Max-Age="):
+            self.assertIn(part, headers["Set-Cookie"])
+        self.assertEqual(self.ask("GET", f"/?token={token}", session=False)[0], 401)
+        self.assertEqual(self.ask("GET", "/api/state")[0], 200)
+
+    def test_painel_comum_nao_aceita_convite_nem_deixa_sessao(self):
+        token = panel_app.invite(self.ctx.paths).partition("token=")[2]
+        self.assertEqual(self.ask("GET", f"/?token={token}", session=False)[0], 401)
+        _, headers, _ = self.ask("GET", f"/?token={self.server._entry}", session=False)
+        self.assertNotIn("Max-Age", headers["Set-Cookie"])
 
 
 class LimitsTest(PanelServerCase):

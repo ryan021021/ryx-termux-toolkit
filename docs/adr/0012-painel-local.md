@@ -1,6 +1,8 @@
 # ADR-0012: Painel local, só enquanto o comando está aberto
 
-Estado: ACEITA para o Linux (26/12/2026). Implementado e testado no Linux; em aparelho, NOT RUN.
+Estado: ACEITA (26/12/2026). Tela refeita do zero em 30/12/2026. Testado no Linux. Num Galaxy A15 (Termux,
+Android 16) ele rodou com os dados reais, visto do navegador do computador por um túnel SSH; no navegador do Android, NOT RUN.
+**Os itens 1, 4, 6, 7 e 10 mudaram na [0019](0019-painel-completo-e-app.md).**
 
 ## Contexto
 
@@ -23,18 +25,24 @@ saída, que exige aparelho real. Elas seguem **não concluídas**.
    Primeiro simula e recebe o hash do plano (ADR-0002); confirmar manda esse hash, e se a tarefa mudou nada acontece. Config e
    módulos são relidos a cada pedido: módulo desligado ou config inválida fecham a ação como fecham o comando.
 5. **Sessão.** O endereço mostrado leva um token de 256 bits que vale um acesso; ele é trocado por um cookie `HttpOnly`,
-   `SameSite=Strict`, e some do endereço. Todo pedido confere `Host`; `Origin` é conferido quando vem e obrigatório em POST, que
+   `SameSite=Lax`, e some do endereço (com `Strict`, o Chrome do Android abria sem sessão quando outro app chamava o
+   endereço; visto no A15 em 31/12/2026). Todo pedido confere `Host`; `Origin` é conferido quando vem e obrigatório em POST, que
    também exige a prova contra CSRF. As comparações são em tempo constante.
 6. **Limites.** Corpo de 1 KiB, 10 s para o pedido inteiro chegar, 16 conexões, uma medida guardada por 15 s. Erro interno
    vira 500 sem detalhe, e nenhum pedido é registrado, porque o primeiro leva o token.
 7. **Tela.** Três arquivos próprios em `src/ryx/static/`, sem nada de fora. O texto entra por `textContent`, a CSP proíbe script
-   inline e o servidor mascara segredo e caractere de controle. A marca é só texto: o Kraken aprovado não está no repositório.
+   inline e o servidor mascara segredo e caractere de controle. O letreiro é o vetor de `assets/banner.svg`.
 8. **Os arquivos vão dentro do pacote pip**, ao contrário de `templates/` e `config/`: são código da mesma versão do servidor, e
    uma cópia editável na pasta de dados mudaria o que roda com a sessão aberta.
 9. **Políticas, compatibilidade e o que espera a pessoa são só leitura.** Limites vêm de `scheduler.limits`; rotinas, do
    orçamento e da mesma recusa de `ryx automation run`; módulos, de `ryx modules`. A compatibilidade mostra o que foi detectado
    neste nó e o que isso libera ou bloqueia, sem afirmar que a plataforma foi testada. Espera decisão a liberação de par
    gravada que não vale mais; renovar continua na CLI.
+
+10. **Histórico só da aba.** O traço de cada medida usa o que a própria aba leu desde que abriu, até 240 pontos. Nada é gravado,
+    e medida que falhou vira buraco, não linha reta.
+11. **A busca copia, não roda.** `GET /api/commands` devolve os comandos do próprio parser da CLI, com os módulos ligados agora.
+    Página e serviço abrem; comando vai para a área de transferência.
 
 ## Riscos e limites
 
@@ -48,5 +56,5 @@ saída, que exige aparelho real. Elas seguem **não concluídas**.
   de tarefa. A máscara de segredo pega os formatos conhecidos, não todos.
 - O token vale um acesso: para outro navegador, rode o comando de novo.
 - Fora desta versão: rodar a fila, reenviar, parear, liberar, revogar, aprovar ou renovar liberação, matriz de plataformas
-  testadas e acesso de outro aparelho. Continuam só na CLI.
+  testadas, conversar com a IA e acesso de outro aparelho. Continuam só na CLI.
 - Sem teste automático de navegador na suíte (exigiria dependência). A tela foi conferida à mão no Chromium.

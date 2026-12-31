@@ -1,14 +1,20 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 224" width="760" height="224" role="img" aria-label="Saída real de ryx ai status">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 867 368" width="867" height="368" role="img" aria-label="Saída real de ryx ai status">
   <title>ryx ai status</title>
   <desc>Saída do comando com a configuração padrão. As cores são só da imagem.</desc>
-  <rect width="760" height="224" rx="12" fill="#080d0b"/>
+  <rect width="867" height="368" rx="12" fill="#080d0b"/>
   <g font-family="ui-monospace, Menlo, Consolas, monospace" font-size="14" fill="#e8f0e9">
     <text x="24" y="40"><tspan fill="#9cff45">$</tspan> ryx ai status</text>
     <text xml:space="preserve" x="24" y="68">rules: HEALTHY (regras fixas, sem modelo e sem rede)</text>
     <text xml:space="preserve" x="24" y="92">  faz: propose; não faz: streaming, ferramentas</text>
     <text xml:space="preserve" x="24" y="116">llama: CONFIGURATION_REQUIRED (defina ai.llama_url, ex.: http://127.0.0.1:8080)</text>
     <text xml:space="preserve" x="24" y="140">  faz: generate, propose; não faz: streaming, ferramentas</text>
-    <text xml:space="preserve" x="24" y="164">claude: DISABLED (gasta a sua conta; ligue com ai.claude_max_usd (mínimo 0.0001))</text>
-    <text xml:space="preserve" x="24" y="188">  faz: generate, propose; não faz: streaming, ferramentas</text>
+    <text xml:space="preserve" x="24" y="164">colab: CONFIGURATION_REQUIRED (rode: ryx ai colab-set --url ENDEREÇO --apply --yes)</text>
+    <text xml:space="preserve" x="24" y="188">  faz: chat, generate; não faz: streaming, ferramentas</text>
+    <text xml:space="preserve" x="24" y="212">claude: DISABLED (gasta a sua conta; ligue com ai.claude_max_usd (mínimo 0.0001))</text>
+    <text xml:space="preserve" x="24" y="236">  faz: generate, propose; não faz: streaming, ferramentas</text>
+    <text xml:space="preserve" x="24" y="260">grok: CONFIGURATION_REQUIRED (gasta a sua conta da xAI; ligue com: ryx ai grok-set --apply --yes)</text>
+    <text xml:space="preserve" x="24" y="284">  faz: chat, generate; não faz: streaming, ferramentas</text>
+    <text xml:space="preserve" x="24" y="308">mesh: UNAVAILABLE (nenhum aparelho ajudando; no outro, rode: ryx node assist)</text>
+    <text xml:space="preserve" x="24" y="332">  faz: chat, generate; não faz: streaming, ferramentas</text>
   </g>
 </svg>

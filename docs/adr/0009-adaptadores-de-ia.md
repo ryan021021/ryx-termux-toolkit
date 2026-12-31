@@ -1,6 +1,6 @@
 # ADR-0009: Adaptadores de IA, com contrato único, local e sem troca automática
 
-Estado: ACEITA para o Linux (26/12/2026). Três adaptadores implementados: `rules`, `llama` e `claude`.
+Estado: ACEITA para o Linux (26/12/2026). Adaptadores: `rules`, `llama`, `claude` e, desde 30/12/2026, `colab` e `grok` ([0018](0018-agentes-grok-e-ia-no-bot.md)).
 
 ## Contexto
 
@@ -10,7 +10,7 @@ como indisponível". O modelo de ameaças tinha A1, A2 e A3 abertos.
 
 ## Decisão
 
-1. **Um contrato** (`src/ryx/providers.py`): `probe` diz o estado medido agora, `generate` devolve texto, `propose`
+1. **Um contrato** (`src/ryx/ai/providers.py`): `probe` diz o estado medido agora, `generate` devolve texto, `propose`
    devolve uma ação. Cada adaptador declara o que suporta; o resto responde `unsupported`.
 2. **`rules`** é o padrão: sem modelo e sem rede, entende só `TIPO ARQUIVO`.
 3. **`llama`** fala com um `llama-server` (llama.cpp) que o usuário instalou e ligou. O ryx não baixa modelo, não
@@ -23,7 +23,7 @@ como indisponível". O modelo de ameaças tinha A1, A2 e A3 abertos.
    (ADR-0008). Em celular de perfil pessoal, ou sem saber se é móvel, só com `--yes`.
 7. **`HEALTHY` quer dizer que o servidor respondeu com o modelo carregado**, não que a resposta seja boa.
 
-8. **`claude` usa o Claude Code que a pessoa instalou e conectou**, e é o único que sai do aparelho e gasta. Por isso:
+8. **`claude` usa o Claude Code que a pessoa instalou e conectou**, sai do aparelho e é o único que gasta. Por isso:
    - nasce desligado: `ai.claude_max_usd` é 0, e o valor é o teto por pergunta (até 5);
    - cada pedido exige `--share`, como no agendador;
    - roda sem ferramentas (`--tools ""`), sem hooks, plugins, MCP nem CLAUDE.md (`--safe-mode`,
@@ -31,7 +31,18 @@ como indisponível". O modelo de ameaças tinha A1, A2 e A3 abertos.
    - o pedido vai pela entrada padrão, fora da lista de processos;
    - `ryx ai status` diz `AUTHENTICATED`, não `HEALTHY`: confere a conta sem fazer pergunta.
 
+9. **`colab` (30/12/2026) usa um modelo que a pessoa ligou no próprio Google Colab**, por um túnel `https`. Veio da linha antiga
+   do ryx, onde já era usado. Só aceita `https` (ou `http` no próprio aparelho), confere o certificado, não segue
+   redirecionamento e exige `--share` em cada pedido. O token fica em `state/colab.json`, 0600, fora do backup do ryx, e nunca
+   é argumento de comando. `propose` não é suportado: aqui ele só conversa.
+10. **O OpenCode é configurado, não substituído.** `opencode-sync` mexe só no provedor `colab`; arquivo que não é JSON puro é
+    recusado em vez de reescrito. O token vai junto para o `opencode.json`, porque é de lá que o OpenCode lê.
+
 ## Consequências e limites
+
+- `colab` testado com um servidor falso. Com um notebook real nesta linha: NOT VERIFIED. O Google encerra a sessão gratuita
+  quando quer, e o túnel gratuito da Cloudflare corta resposta que demora mais de uns 100 s sem mandar nada.
+- Quem controla o túnel lê o pedido: não mande senha nem arquivo privado.
 
 - O teto do `claude` é conferido pelo próprio Claude Code, pela estimativa dele: o gasto pode passar um pouco do teto e
   diferir da fatura. Não há teto por dia. Se `ANTHROPIC_API_KEY` estiver no ambiente, quem decide entre a chave e a

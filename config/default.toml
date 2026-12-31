@@ -1,5 +1,5 @@
 # Padrões do ryx. O usuário sobrescreve em <config_dir>/config.toml (ver `ryx info`).
-# Qualquer chave desconhecida é recusada na validação (ver src/ryx/config.py).
+# Qualquer chave desconhecida é recusada na validação (ver src/ryx/core/config.py).
 
 [core]
 log_level = "info"
@@ -20,7 +20,8 @@ services = ["sshd"]
 
 [ai]
 providers = ["claude", "gemini", "codex"]
-# Quem atende `ryx ai ask` e `ryx ai propose`: rules (sem modelo) ou llama (llama-server local).
+# Quem atende `ryx ai ask`, `chat` e `propose`: rules (sem modelo), llama (llama-server local),
+# colab (o seu notebook; configure com `ryx ai colab-set`) ou claude.
 adapter = "rules"
 # Só o próprio aparelho: http://127.0.0.1:PORTA. Vazio: adaptador llama não configurado.
 llama_url = ""

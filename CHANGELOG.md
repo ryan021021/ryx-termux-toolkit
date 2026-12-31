@@ -4,12 +4,55 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 
 ## [Unreleased]
 
+### Mudado
+- Repositório reorganizado: código, testes e documentos em pastas por assunto, apps em `apps/` e regras cobradas por teste. Os
+  comandos são os mesmos; o que mudou de lugar está em `docs/engineering/STRUCTURAL_MIGRATION_LOG.md`.
+- Painel refeito do zero, com 15 seções, no navegador (`ryx panel`) e em tela cheia no Termux (`ryx panel --terminal`).
+  Ações, conversa, processos ao vivo e o Kraken no fundo, que dá para trocar. O que grava continua com simulação e confirmação.
+- Por dentro: a vitrine da loja saiu para `catalogue.py`, e a página da loja e a da rede, para arquivos próprios. Nada muda no uso.
+- O bot do Telegram pode responder com uma IA (`ryx bot brain`). Vem desligado; a resposta é só texto e nunca vira comando.
+
 ### Adicionado
-- `scripts/testar-mesh-em-casa.py` e [guia](docs/TESTE_EM_CASA.md): passos 5 a 12 do MVP entre dois aparelhos de verdade no
+- App Android (`android/`, ADR-0029): instala o que falta, prepara o Termux e abre o painel, sem comando. Provado no Galaxy A15 com o Termux já instalado.
+  Um app mais novo atualiza o servidor e volta para a versão anterior se a nova não subir (ainda não provado no aparelho).
+- Login direto no Kilo e na Pollinations, com renovação sozinha, e um toque no app para entrar no Claude Code, Codex e outros.
+- No celular, as janelas do painel ocupam a tela inteira, com os botões presos embaixo; endereço comprido não alarga mais a página.
+- Loja (`ryx store`): vitrine de apps do Termux e busca nos demais pacotes, com o plano do apt antes de instalar.
+- Loja: um toque instala e põe no ar, o peso inclui as dependências, desinstalar tira do ar antes, e os dados de cada app têm
+  cópia e volta (`store copy`, `copies`, `restore`, ADR-0030). Entram SFTPGo, Shiori e outros oito.
+- Loja aberta ao npm e ao PyPI, só com versão fixa já aberta num celular e sem script de instalação (ADR-0031): OpenClaw, Node-RED,
+  Qwen Code, Gemini CLI, Radicale, TiddlyWiki e gallery-dl. Atualização que não abre volta sozinha, com os dados.
+- Vitrine com destaques e prateleiras que rolam de lado.
+- Loja: conjunto pronto sobe inteiro com um toque (`store kit CONJUNTO --serve`). Entram A sua nuvem e Código em casa.
+- Loja com as fontes assinadas do Termux inteiras, por assunto: a principal, e a gráfica, a da comunidade (TUR) e a de root, que se
+  ligam com um toque (ADR-0032).
+- Rede: juntar outro celular pelo app, sem comando: um mostra o código, o outro digita, a pessoa aprova (ADR-0033). Permissões viram
+  sim ou não no cartão de cada aparelho, tirar da rede vale nos dois lados, e a troca de endereço do Wi-Fi é avisada sozinha.
+- Computador (`ryx remote`, ADR-0034): janela que conecta por QR code e abre o painel do celular por túnel SSH, sem servidor no PC. Permissão
+  dada e tirada na tela do celular, e os outros celulares da rede vêm junto se cada um deixar. `scripts/montar_pc.py` monta
+  o zip e o instalador do Windows, com ícone, sem administrador e com desinstalação.
+- Repositório: README refeito, política de segurança ampliada e Dependabot para as ações da CI.
+- Servidor: memória e processador de cada serviço na tela, e o aviso de memória baixa diz quem mais usa.
+- Agentes (`ryx agents`): IAs que rodam no aparelho na hora marcada, com teto por dia, sem computador ligado.
+- Git pelo painel (`ryx projects search`, `get`, `pull`, `serve`, `drop`): achar no GitHub, baixar sem rodar nada e pôr no ar.
+- Grok (`ryx ai grok-set`): chave própria da xAI, com teto diário. Testado só com servidor falso.
+- App no celular (`ryx app`): o painel sempre no ar, com ícone na tela inicial. No ar no Galaxy A15.
+- As duas linhas do ryx viraram uma. Da antiga vieram o adaptador `colab`, `ryx ai chat`, a ligação com o OpenCode,
+  `ryx node diag`, o validador de apps (ADR-0007, sem comando ainda) e `scripts/suite.py`, que roda os testes em paralelo.
+  O que ficou de fora e como trocar o aparelho: [guia](docs/guides/TROCA_DE_LINHA.md).
+- `scripts/testar-mesh-em-casa.py` e [guia](docs/guides/TESTE_EM_CASA.md): passos 5 a 12 do MVP entre dois aparelhos de verdade no
   mesmo Wi-Fi, com um cartão para trocar as chaves e um `sshd` temporário. Em aparelho, ainda NOT RUN.
 - [Auditoria dos prompts](docs/reviews/2026-12-23-prompts.md) do `CLAUDE.md`, com o que foi aplicado e o que segue sem decisão.
 
 ### Corrigido
+- Loja: app cuja porta já é de outro programa vai para uma livre; Transmission, Mosquitto e Tor, que trazem serviço próprio, sobem;
+  e app que ignora o pedido de parar, como o Grafana, é encerrado e desinstala. Achado abrindo os 22 no Galaxy A15.
+- Publicar projeto Python no Termux: o Python de lá vem sem o pip embutido, e criar o ambiente falhava. Agora usa o do sistema.
+- O ícone do painel, criado pelo Chrome, abria a página de volta do login de outros programas, e o Codex mostrava erro mesmo ligado.
+- O painel abria com "Sessão inválida" no Chrome do Android quando chamado pelo Termux ou pelo ícone. Visto no Galaxy A15.
+- O painel oferecia o endereço da operadora como se fosse da rede de casa; agora pede para ligar o Wi-Fi.
+- `scripts/mutar.py` confundia dois mutantes gravados no mesmo segundo.
+- `ryx doctor` e `ryx server status` não travam mais quando um `Include` do sshd aponta para um FIFO.
 - `ryx node pair` rodado com `PYTHONPATH=src`, como o README ensina, era recusado: caminho relativo em `PYTHONPATH` e
   `RYX_HOME` agora vai absoluto para o `authorized_keys`.
 
@@ -18,7 +61,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 ### Adicionado
 - Bot do Telegram (ADR-0015): `ryx bot` mostra o estado do aparelho, os serviços, o registro e as tarefas, e liga, para ou
   religa serviço com confirmação, e avisa quando um serviço cai ou volta. Só responde ao dono. Testado com servidor falso; Telegram real e aparelho, não.
-- `docs/AGENTES.md`: como deixar bots e agentes seus morando no celular.
+- `docs/guides/AGENTES.md`: como deixar bots e agentes seus morando no celular.
 - O celular como servidor (ADR-0014): `ryx server` cadastra, liga, para, religa e remove serviços seus, mostra o registro,
   deixa o SSH só com chave e pode ligar tudo junto com o aparelho. Testado no Termux oficial em contêiner; em aparelho, não.
 - Painel refeito em volta do servidor: estado, consumo, serviços com botões que funcionam e registro de cada um. No celular o
@@ -46,7 +89,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
   `tests/integration/test_failures.py`.
 - `scripts/build-release.py`: pacote de código reproduzível a partir de um commit, com `SHA256SUMS`; `--check` recusa
   cópia adulterada. O pacote não é assinado.
-- `docs/RELEASE_CHECKLIST.md`: o que está provado e o que falta para lançar.
+- `docs/engineering/RELEASE_CHECKLIST.md`: o que está provado e o que falta para lançar.
 - `verify-install.sh` avisa quando a última instalação foi interrompida.
 - Termux (ADR-0010, v2.1 fase 5, só no Linux por enquanto): `ryx automation boot` grava, mostra e remove um script opcional
   do Termux:Boot; aparelho de até 2 GB fica sem tarefa pesada e com uma tarefa por vez; o `doctor` avisa do sinal 9 do
@@ -90,7 +133,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
   aplicado e a saída avisa). As rotinas embutidas não mudaram de orçamento. A fila usa limites próprios
   de cada tipo de tarefa.
 - `ryx doctor` mostra `nó: <estado> (severidade: …)`; `--json` acrescenta `node_state` e `severity`.
-- `docs/COMPATIBILITY.md`: matriz de compatibilidade com PASS, FAIL, BLOCKED, NOT RUN e NOT VERIFIED.
+- `docs/reference/COMPATIBILITY.md`: matriz de compatibilidade com PASS, FAIL, BLOCKED, NOT RUN e NOT VERIFIED.
 - CLI `ryx` com os módulos `shell`, `diagnostics`, `packages`, `server`, `automation` e `ai`.
 - Escritas são simulação (dry-run) por padrão; só `--apply` grava; operação sensível exige também `--yes`.
 - Backup em `.tar.gz` com manifesto e SHA-256, verificação e restauração que recusa caminho fora do destino.
@@ -170,7 +213,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 - `shell`: valida o estado antes de gravar o rc, recusa `rc_files` fora do HOME e segue link simbólico.
 
 ### Segurança
-- Mesh, revisão independente de 26/12/2026 ([achados](docs/reviews/2026-12-26-mesh-seguranca.md)):
+- Mesh, revisão independente de 26/12/2026 ([achados](docs/security/reviews/2026-12-26-mesh-seguranca.md)):
   - A resposta de um par tem teto durante a leitura e não derruba `sync` nem `scheduler`.
   - Cada par tem nome próprio no `known_hosts`: quem herda o IP de outro não responde por ele. O arquivo antigo é refeito.
   - A linha do `authorized_keys` diz qual chave entrou, e o RPC confere. **Linha de versão de desenvolvimento anterior é

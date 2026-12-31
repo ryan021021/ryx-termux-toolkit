@@ -1,93 +1,125 @@
 <p align="center"><img src="assets/banner.svg" alt="KRAKEN MESH. MANY DEVICES. ONE SWARM. YOUR RULES." width="640"></p>
 
-# ryx-termux-toolkit
+<p align="center">
+  <a href="https://github.com/ryan021021/ryx-termux-toolkit/actions/workflows/tests.yml"><img src="https://github.com/ryan021021/ryx-termux-toolkit/actions/workflows/tests.yml/badge.svg" alt="Testes"></a>
+  <a href="https://github.com/ryan021021/ryx-termux-toolkit/actions/workflows/security.yml"><img src="https://github.com/ryan021021/ryx-termux-toolkit/actions/workflows/security.yml/badge.svg" alt="Segurança"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licen%C3%A7a-MIT-087F5B" alt="Licença MIT"></a>
+  <img src="https://img.shields.io/badge/python-3.11%2B-164D42" alt="Python 3.11 ou mais novo">
+</p>
 
-KRAKEN MESH é o nome do produto; o pacote e o comando continuam `ryx`.
+<p align="center"><b>Português</b> · <a href="README.en.md">English</a></p>
 
-Toolkit modular de linha de comando para o **Termux** (Android): diagnóstico do ambiente, bloco gerenciado no
-`.bashrc`/`.zshrc`, pacotes recomendados, rotinas de backup e detecção de CLIs de IA. Transforma um celular Android
-em servidor: hospeda programas seus, religa o que cair e aceita SSH só com chave, sem root. O mesh entre aparelhos é opcional.
+# KRAKEN MESH
 
-> **Status: experimental (v0.1.0), sem versão lançada.** Os testes automatizados passam no Linux e no macOS. Em
-> aparelho real só uma versão antiga foi testada; a atual, **ainda não**. Leia [Limitações](#limitações) antes de
-> confiar nele. O que falta para lançar está em [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md).
+Transforma um celular Android num servidor seu: hospeda programas, agentes e bots de IA, religa o que cair e se junta a outros
+celulares, sem root e sem alugar VPS. Tudo se controla por um painel, no próprio celular ou do computador.
 
-## Por que existe
+O pacote e o comando se chamam `ryx`. Roda no [Termux](https://termux.dev), só com a biblioteca padrão do Python.
 
-- **Nada grava sem você pedir.** Todo comando que escreve é simulação por padrão; só `--apply` grava, e ação
-  sensível exige também `--yes`.
-- **Só biblioteca padrão do Python (3.11+).** Zero dependências em tempo de execução, nada de rede ao importar.
-  Instalar usa a internet: o `pip` baixa o `setuptools` para montar o pacote.
-- **Reversível.** O bloco do shell é idempotente, tem backup antes de gravar e a remoção devolve o arquivo
-  byte a byte. Backups têm manifesto e SHA-256, e a restauração recusa caminho fora do destino.
-- **Honesto.** Cada módulo declara sua estabilidade; hoje todos são `experimental`.
+> **Experimental (v0.1.0), ainda sem versão lançada.** Provado num Galaxy A15 com Android 16; em outros celulares, ainda não. O que
+> passou, o que falhou e o que não foi testado está em [Compatibilidade](docs/reference/COMPATIBILITY.md).
 
-## Instalação rápida
+<p align="center"><img src="assets/telas/inicio-computador.jpg" alt="O painel no computador: servidor no ar, bateria, memória, disco e temperatura" width="860"></p>
+<p align="center">
+  <img src="assets/telas/inicio-celular.jpg" alt="Início do painel no celular" width="270">
+  <img src="assets/telas/loja-celular.jpg" alt="A loja, com conjuntos prontos" width="270">
+  <img src="assets/telas/rede-celular.jpg" alt="A rede de aparelhos" width="270">
+</p>
+<p align="center"><sub>As telas são as de verdade, com um celular de exemplo: os números são inventados.</sub></p>
 
-Num clone do repositório (veja [docs/INSTALLATION.md](docs/INSTALLATION.md) para todas as opções):
+## O que faz
 
-```sh
-sh scripts/check-environment.sh      # só confere o ambiente
-sh install.sh --dry-run              # mostra o que faria
-sh install.sh                        # instala com o pip, para o seu usuário, e roda o doctor
-```
-
-Sem instalar nada, direto da árvore do código: `PYTHONPATH=src python -m ryx doctor`.
-
-## Uso
-
-```sh
-ryx doctor                      # diagnóstico (ok / aviso / falha), --json para scripts
-ryx info                        # versão, plataforma e pastas
-ryx modules                     # módulos ligados e sua estabilidade
-
-ryx shell install               # simula; com --apply grava o bloco no ~/.bashrc
-ryx shell uninstall --apply     # remove só o bloco do ryx
-ryx packages check              # o que falta dos pacotes recomendados
-ryx server status               # sshd, serviços e wake-lock (no Termux)
-ryx server setup                # simula: SSH só com chave e sshd sempre de pé
-ryx server list                 # seus serviços: no ar, parado ou caindo
-ryx bot setup                   # simula: bot do Telegram que só responde a você
-ryx panel                       # painel no navegador do próprio aparelho
-ryx backup create --apply       # backup da config e do estado
-ryx backup verify <arquivo>     # confere manifesto e SHA-256
-ryx automation list             # rotinas fechadas: doctor, backup-config, prune-backups
-ryx ai check                    # quais CLIs de IA existem e se há chave (nunca mostra a chave)
-ryx ai status                   # adaptadores de IA e o estado de cada um
-```
-
-Referência completa: [docs/COMMANDS.md](docs/COMMANDS.md). Bots e agentes no celular: [docs/AGENTES.md](docs/AGENTES.md).
-
-## Estrutura
-
-| Pasta | Conteúdo |
+| | |
 |---|---|
-| `src/ryx/` | pacote: núcleo, fila de tarefas, mesh, agendador, adaptadores de IA e `modules/` |
-| `templates/` | trechos de shell (bash/zsh) e temas |
-| `config/` | `default.toml` (valores) e `modules.toml` (liga/desliga módulos) |
-| `scripts/` | verificações, pacote de lançamento e notas de versão |
-| `tests/` | `unit`, `integration`, `installer`, `security` e `compatibility` |
-| `docs/` | arquitetura, comandos, módulos, segurança e solução de problemas |
+| **Servidor** | cada programa vira serviço que volta sozinho, com memória, registro e backup à vista |
+| **Loja** | as fontes assinadas do Termux inteiras, e programas de npm e PyPI com versão fixa, já postos no ar |
+| **IA** | entra direto na conta de vários serviços, conversa, agentes com hora marcada e bots no Telegram |
+| **Rede** | junta celulares por um código e um sim; cada um só faz no outro o que você deixou |
+| **Computador** | lê um QR code e abre o painel do celular numa janela, por túnel cifrado |
+| **Arquivos e Git** | envia, edita e baixa arquivos; acha um projeto no GitHub e põe no ar |
 
-## Limitações
+## Como as peças se ligam
 
-- A CI roda a suíte no Ubuntu e no macOS. Em aparelho real só houve algumas checagens; o que passou e o que falta
-  está em [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
-- O painel (`ryx panel`) é local e simples: só em `127.0.0.1`, com o comando aberto, e só cancela tarefa na fila e
-  liga, para ou religa serviço já cadastrado.
-- Celular não é servidor de data center: o Android pode encerrar o Termux, e não há garantia de 24 horas no ar.
-- Sem sistema de plugins e sem agendamento por horário (o `ryx automation crontab` só
-  *sugere* linhas). O `ryx scheduler` escolhe em que nó rodar, não quando.
-- `packages install` só funciona no Termux e depende do `pkg`.
-- Detalhes por módulo em [docs/MODULES.md](docs/MODULES.md).
+```mermaid
+flowchart LR
+  pc["Computador<br/>janela do Kraken"] -- "QR code, túnel SSH" --> a
+  subgraph a["Celular 1"]
+    painel["Painel"] --> servicos["Serviços, agentes e bots"]
+    vigia["Vigia"] -- "religa" --> servicos
+  end
+  a <-- "OpenSSH, permissão por aparelho" --> b["Celular 2"]
+  a <--> c["Celular 3"]
+```
+
+Não há servidor central. Cada celular manda em si, e continua funcionando se os outros sumirem.
+
+## Em que aparelho roda
+
+| | |
+|---|---|
+| **Celular ou tablet** | Android com o [Termux](https://termux.dev), com ou sem root. O app traz o Termux certo para ARM de 64 e 32 bits e para x86 |
+| **Computador** | Windows ou Linux, só para controlar. Não é obrigatório |
+
+Alguns programas da loja só existem para ARM de 64 bits; o painel avisa. Testou no seu aparelho?
+[Conte como foi](https://github.com/ryan021021/ryx-termux-toolkit/issues/new/choose), mesmo que tenha falhado.
+
+## Começar
+
+**No celular, com o app.** Ele instala o que falta e abre o painel, sem comando. Ainda não há versão pública: monte o seu, como
+explica a [Instalação](docs/guides/INSTALLATION.md).
+
+**No celular, pelo Termux:**
+
+```sh
+pkg install python git
+git clone https://github.com/ryan021021/ryx-termux-toolkit && cd ryx-termux-toolkit
+sh install.sh --dry-run     # mostra o que faria
+sh install.sh               # mostra, pergunta e instala
+ryx app install --apply --yes && ryx app open --browser
+```
+
+**No computador**, para controlar o celular (Windows ou Linux, com Python 3.11+ e o cliente `ssh`):
+
+```sh
+python scripts/montar_pc.py   # cria dist/Instalar-Kraken.exe (Windows) e dist/kraken-pc.zip (sem instalar, e Linux)
+```
+
+Toque em **Conectar um celular**, leia o QR code pelo Kraken do celular (Rede, Conectar um computador) e aceite na tela dele. O
+computador não abre porta nem roda servidor.
+
+## Segurança
+
+- **Nada grava sem pedido.** Todo comando que escreve é simulação; só `--apply` grava, e o que é sensível exige também `--yes`.
+- **O painel só escuta em `127.0.0.1`.** De fora, só por SSH, com chave fixada e a permissão dada na tela do celular.
+- **Quem entra na rede não pode nada** até você liberar, aparelho por aparelho. Tirar vale na hora, até com o painel aberto.
+- **Zero dependências** em tempo de execução, sem telemetria, sem `shell=True`, `eval` ou `exec`.
+- **Honesto.** Celular não é data center: o Android pode encerrar o Termux. Programa da loja não fica isolado, e lê o que o Termux lê.
+
+Achou uma falha? Siga a [Política de segurança](SECURITY.md); não abra issue pública. Os riscos e as defesas estão no
+[Modelo de ameaças](docs/security/THREAT_MODEL.md).
+
+## Documentos
+
+| Para usar | Para entender | Para contribuir |
+|---|---|---|
+| [Instalação](docs/guides/INSTALLATION.md) | [Visão do sistema](docs/architecture/SYSTEM_OVERVIEW.md) | [Como contribuir](CONTRIBUTING.md) |
+| [Comandos](docs/reference/COMMANDS.md) | [Decisões (ADRs)](docs/adr/README.md) | [Estrutura do repositório](docs/engineering/REPOSITORY_STRUCTURE.md) |
+| [Agentes e bots](docs/guides/AGENTES.md) | [Mapa de dependências](docs/architecture/DEPENDENCY_MAP.md) | [Desenvolvimento](docs/engineering/DEVELOPMENT.md) |
+| [Problemas comuns](docs/guides/TROUBLESHOOTING.md) | [Compatibilidade](docs/reference/COMPATIBILITY.md) | [Mudanças](CHANGELOG.md) |
 
 ## Desenvolvimento
 
 ```sh
-python -m unittest discover -s tests -t .     # toda a suíte (1 a 2 min)
+python scripts/suite.py          # toda a suíte, em paralelo
+python scripts/prova.py          # milhares de casos sorteados, com falha provocada
 python -m ruff check . && python -m ruff format --check .
 ```
 
-Regras de engenharia e definição de pronto: [docs/ENGINEERING_CHARTER.md](docs/ENGINEERING_CHARTER.md).
-Veja também [CONTRIBUTING.md](CONTRIBUTING.md) e [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
-Segurança: [SECURITY.md](SECURITY.md). Licença: [MIT](LICENSE).
+```
+apps/      o app do Android e o instalador do Windows
+src/ryx/   o programa, uma pasta por assunto
+tests/     os testes, na mesma ordem do código
+docs/      os documentos, por assunto
+```
+
+Licença [MIT](LICENSE).

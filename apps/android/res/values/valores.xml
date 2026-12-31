@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nome">Kraken</string>
+    <string name="loja">Loja</string>
+    <string name="agentes">Agentes</string>
+    <string name="preparar">Preparar de novo</string>
+    <string name="conversa">Conversa</string>
+    <color name="obsidian">#080d0b</color>
+    <style name="Tema" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/obsidian</item>
+        <item name="android:colorAccent">#9cff45</item>
+        <item name="android:statusBarColor">@color/obsidian</item>
+        <item name="android:navigationBarColor">@color/obsidian</item>
+    </style>
+</resources>
