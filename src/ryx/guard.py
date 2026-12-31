@@ -87,6 +87,7 @@ class Eyes:
     backup: Callable[[Facts, float], str | None] = lambda _facts, _now: None
     update: Callable[[Facts, float], str | None] = lambda _facts, _now: None
     heavy: Callable[[], str | None] = lambda: None  # quem mais ocupa memória
+    moved: Callable[[float], None] = lambda _now: None  # conta à rede que o endereço mudou
 
 
 class Guard:
@@ -240,6 +241,7 @@ class Guard:
             "failing": states.count(FAILING),
         }
         journal.sample(self.paths, values, now)
+        self.eyes.moved(now)
         active = agents.active_events(facts, False)
         for kind, text in LEVELS.items():
             if kind in active:

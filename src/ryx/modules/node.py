@@ -58,7 +58,7 @@ def _host_key_files(ctx: Context) -> list[Path]:
     return found
 
 
-def _host_key(ctx: Context) -> mesh.PublicKey | None:
+def host_key(ctx: Context) -> mesh.PublicKey | None:
     for path in _host_key_files(ctx):
         try:
             return mesh.parse_public_key(path.read_text(encoding="utf-8"))
@@ -99,10 +99,10 @@ def _identity(_args: argparse.Namespace, ctx: Context) -> int:
     ctx.out(f"node_id: {identity.node_id}")
     ctx.out(f"chave: {identity.key.line}")
     ctx.out(f"impressão digital: {identity.key.fingerprint}")
-    host_key = _host_key(ctx)
-    if host_key is not None:
-        ctx.out(f"chave do sshd: {host_key.line}")
-        ctx.out(f"impressão digital do sshd: {host_key.fingerprint}")
+    sshd_key = host_key(ctx)
+    if sshd_key is not None:
+        ctx.out(f"chave do sshd: {sshd_key.line}")
+        ctx.out(f"impressão digital do sshd: {sshd_key.fingerprint}")
     else:
         ctx.out("chave do sshd: não encontrada (sem sshd, este nó só chama; não recebe)")
     return 0
@@ -168,6 +168,7 @@ def _revoke(args: argparse.Namespace, ctx: Context) -> int:
     if not decision.execute:
         ctx.out(f"[simulação] revogar {args.peer_id} e tirar a linha dele ({decision.reason})")
         return 0
+    tell = mesh.farewell(ctx.paths, args.peer_id)
     done = mesh_tasks.revoke(ctx.paths, ctx.paths.home, args.peer_id)
     ctx.out(f"par {args.peer_id} revogado; a linha dele saiu do bloco do ryx no authorized_keys")
     if done.cancelled:
@@ -182,6 +183,10 @@ def _revoke(args: argparse.Namespace, ctx: Context) -> int:
             f"{'; '.join(done.loose)}. Lá ela dá shell livre. "
             "O ryx não apaga linha que não escreveu: tire à mão."
         )
+    if tell():
+        ctx.out("ele foi avisado e também tirou este aparelho")
+    else:
+        ctx.out("ele não respondeu ao aviso: lá, tire este aparelho também")
     return 0
 
 
@@ -191,20 +196,20 @@ def _card(args: argparse.Namespace, ctx: Context) -> int:
     identity = mesh.load_identity(ctx.paths)
     if identity is None:
         raise UserError("este nó ainda não tem identidade: rode ryx node init --apply")
-    host_key = _host_key(ctx)
+    sshd_key = host_key(ctx)
     address, mobile_only = server.network()
     user = server.login_name()
-    if host_key is None or user is None:
+    if sshd_key is None or user is None:
         raise UserError("sem sshd este aparelho não recebe; rode antes: ryx server setup")
     if args.host is None and (address is None or mobile_only):
         raise UserError("fora do Wi-Fi não há endereço para os outros; entre na mesma rede, ou "
                         "diga o da sua VPN com --host")  # fmt: skip
     name = args.name or phones.slug(phones.look(ctx.platform))
     port = ctx.config.get("server", "ssh_port")
-    where = mesh.make_endpoint(args.host or str(address), port, user, host_key.line)
+    where = mesh.make_endpoint(args.host or str(address), port, user, sshd_key.line)
     card = fleet.make_card(
         {"id": identity.node_id, "name": name, "key": identity.key.line, "host": where.host,
-         "port": port, "user": user, "hostkey": host_key.line}
+         "port": port, "user": user, "hostkey": sshd_key.line}
     )  # fmt: skip
     ctx.out(card)
     ctx.out(f"conferência: {fleet.check_code(card)}")
@@ -230,6 +235,71 @@ def _join(args: argparse.Namespace, ctx: Context) -> int:
     if args.apply and args.yes and not args.call_only:
         ctx.out("falta o contrário: mostre o cartão deste aparelho no outro, com ryx node card")
     return code
+
+
+def _invite(args: argparse.Namespace, ctx: Context) -> int:
+    """Mostra o código e pergunta por quem entrou. O sim é de quem está neste terminal."""
+    from ryx import invite, joining
+
+    decision = decide(Risk.SENSITIVE, args.apply, args.yes)
+    if not decision.execute:
+        ctx.out(f"[simulação] abrir um convite de 5 minutos na sua rede ({decision.reason})")
+        return 0
+    if not sys.stdin.isatty():
+        raise UserError("o convite pergunta quem pode entrar; rode num terminal ou use o app")
+    here = joining.Joining(ctx)
+    try:
+        now = here.show(args.host)
+        ctx.out(f"código: {now['code']}")
+        ctx.out("no outro aparelho: app Kraken, Rede, Juntar outro celular; ou ryx node enter")
+        asked = False
+        while now["state"] in (*joining.LIVE, joining.JOINING):
+            if now["state"] == invite.ASKED and not asked:
+                asked = True
+                again = " (já foi tirado desta rede antes)" if now["returning"] else ""
+                ctx.out(f"{now['name']}, em {now['from'] or 'só chama'}{again}, entra? [s/N]")
+                sys.stdout.flush()
+                typed = sys.stdin.readline()
+                here.answer("yes" if typed.strip().lower() in ("s", "sim") else "no")
+            time.sleep(0.3)
+            now = here.state()
+    finally:
+        here.close()
+    return _joined(ctx, now)
+
+
+def _enter(args: argparse.Namespace, ctx: Context) -> int:
+    from ryx import invite, joining
+
+    host, _port, _secret = invite.read_code(args.code)
+    decision = decide(Risk.SENSITIVE, args.apply, args.yes)
+    if not decision.execute:
+        ctx.out(f"[simulação] entrar na rede do aparelho em {host} ({decision.reason})")
+        return 0
+    here = joining.Joining(ctx)
+    try:
+        now = here.enter(args.code)
+        ctx.out("agora aceite este aparelho na tela do outro")
+        while now["state"] == joining.JOINING:
+            time.sleep(0.3)
+            now = here.state()
+    finally:
+        here.close()
+    return _joined(ctx, now)
+
+
+def _joined(ctx: Context, now: dict[str, Any]) -> int:
+    from ryx import invite, joining
+
+    if now["state"] == joining.JOINED:
+        ctx.out(f"{now['name']} está na rede, sem nenhuma permissão; dê com ryx node grant")
+        if now["detail"]:
+            ctx.out(f"aviso: {now['detail']}")
+        return 1 if now["detail"] else 0
+    if now["state"] == invite.DENIED:
+        ctx.out("recusado; nada mudou")
+        return 1
+    raise UserError(now["detail"] or "o convite fechou; nada mudou")
 
 
 def _fleet(args: argparse.Namespace, ctx: Context) -> int:
@@ -609,6 +679,12 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     card = actions.add_parser("card", help="cartão de uma linha, para parear outro aparelho")
     card.add_argument("--name", help="como este aparelho aparece no outro (padrão: marca e modelo)")
     card.add_argument("--host", help="endereço deste aparelho, se não for o do Wi-Fi")
+    shown = actions.add_parser("invite", help="mostra um código para outro aparelho entrar")
+    shown.add_argument("--host", help="endereço deste aparelho, se não for o do Wi-Fi")
+    add_apply_flags(shown)
+    enter = actions.add_parser("enter", help="entra na rede com o código da tela do outro")
+    enter.add_argument("code", help="as 24 letras e números")
+    add_apply_flags(enter)
     join = actions.add_parser("join", help="pareia com o cartão de outro aparelho")
     join.add_argument("card", help="a linha que começa com ryx1.")
     join.add_argument("--check", required=True, help="a conferência lida na tela do outro")
@@ -670,6 +746,8 @@ _HANDLERS = {
     "pair": _pair,
     "card": _card,
     "join": _join,
+    "invite": _invite,
+    "enter": _enter,
     "fleet": _fleet,
     "service": _service,
     "revoke": _revoke,

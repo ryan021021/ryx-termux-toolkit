@@ -62,6 +62,9 @@ ACTION_PATHS = (
     "/api/accounts/connect",
     "/api/accounts/login",
     "/api/bots/connect",
+    "/api/mesh/invite",
+    "/api/mesh/answer",
+    "/api/mesh/enter",
     "/api/files/save",
     "/api/files/make",
     "/api/files/move",
@@ -83,6 +86,7 @@ READ_PATHS = (
     "/api/store/updates",
     "/api/agents",
     "/api/bots",
+    "/api/mesh/join",
     "/api/accounts",
     "/api/files",
     "/api/files/list",
@@ -445,6 +449,7 @@ class PanelHandler(BaseHTTPRequestHandler):
             "/api/store/updates": service.store_updates,
             "/api/agents": service.agents_state,
             "/api/bots": service.bots_state,
+            "/api/mesh/join": service.mesh_join,
             "/api/accounts": service.accounts_state,
         }
         return reads[path]()
@@ -589,6 +594,10 @@ class PanelHandler(BaseHTTPRequestHandler):
         if path == "/api/bots/connect":
             data = self._read(body, "name", "token")
             return service.bots_connect(data["name"], data["token"])
+        if path == "/api/mesh/answer":
+            return service.mesh_answer(self._read(body, "answer")["answer"])
+        if path == "/api/mesh/enter":
+            return service.mesh_enter(self._read(body, "code")["code"][:60])
         if path == "/api/files/save":
             data = self._read(body, "shelf", "path", "text", "base")
             return service.files_save(data["shelf"], data["path"], data["text"], data["base"])
@@ -606,6 +615,8 @@ class PanelHandler(BaseHTTPRequestHandler):
             service.set_background(body)
             return {"done": True}
         self._read(body)
+        if path == "/api/mesh/invite":
+            return service.mesh_invite()
         if path == "/api/chat/clear":
             service.chat.clear()
             return service.conversation()

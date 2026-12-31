@@ -10,6 +10,7 @@ import contextlib
 import os
 import shutil
 import subprocess  # noqa: S404
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -19,6 +20,7 @@ from ryx import (
     agents,
     boot,
     bot,
+    fleet,
     guard,
     journal,
     panel_app,
@@ -30,6 +32,7 @@ from ryx import (
     upkeep,
 )
 from ryx.facts import measure_facts
+from ryx.mesh import MeshError
 from ryx.modules import OK, WARN, Check, UserError, server
 from ryx.modules.shell import write_atomic
 from ryx.permissions import inside
@@ -235,6 +238,23 @@ def eyes(ctx: Context) -> guard.Eyes:
         Telegram(saved["token"]).send(saved["owner"], f"Servidor\n\n{text}")
         return True
 
+    telling: list[threading.Thread] = []
+
+    def moved(now: float) -> None:
+        """Em outra linha: um par desligado não pode segurar a guarda."""
+        if telling and telling[0].is_alive():
+            return
+
+        def tell_peers() -> None:
+            try:
+                address, _mobile = server.network()
+                fleet.announce(ctx.paths, address, ctx.config.get("server", "ssh_port"), now)
+            except (UserError, MeshError, OSError) as exc:
+                ctx.logger.warning("mesh: não avisei o endereço novo (%s)", type(exc).__name__)
+
+        telling[:] = [threading.Thread(target=tell_peers, daemon=True)]
+        telling[0].start()
+
     started: list[subprocess.Popen[bytes]] = []
 
     def update() -> None:
@@ -263,6 +283,7 @@ def eyes(ctx: Context) -> guard.Eyes:
             ctx.paths, ctx.config.get("backup", "keep"), facts, now
         ),
         update=lambda facts, now: upkeep.run_update(ctx.paths, facts, now, update),
+        moved=moved,
     )
 
 

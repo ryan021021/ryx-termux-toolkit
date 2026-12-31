@@ -22,6 +22,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 - Vitrine com destaques e prateleiras que rolam de lado.
 - Loja com as fontes assinadas do Termux inteiras, por assunto: a principal, e a gráfica, a da comunidade (TUR) e a de root, que se
   ligam com um toque (ADR-0032).
+- Rede: juntar outro celular pelo app, sem comando: um mostra o código, o outro digita, a pessoa aprova (ADR-0033). Permissões viram
+  sim ou não no cartão de cada aparelho, tirar da rede vale nos dois lados, e a troca de endereço do Wi-Fi é avisada sozinha.
 - Servidor: memória e processador de cada serviço na tela, e o aviso de memória baixa diz quem mais usa.
 - Agentes (`ryx agents`): IAs que rodam no aparelho na hora marcada, com teto por dia, sem computador ligado.
 - Git pelo painel (`ryx projects search`, `get`, `pull`, `serve`, `drop`): achar no GitHub, baixar sem rodar nada e pôr no ar.

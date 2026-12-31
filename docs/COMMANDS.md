@@ -154,6 +154,8 @@ um `sshd` rodando; chamar precisa de `ssh`.
 | `ryx node init [--apply]` | reversível | gera a identidade do nó (chave ed25519 própria do ryx, separada da sua) |
 | `ryx node identity` | leitura | mostra `node_id`, chave, impressão digital e, se achar, a chave de host do `sshd` |
 | `ryx node pair ID NOME --pubkey LINHA --fingerprint SHA256:... [--host H --user U --host-key LINHA] [--call-only] [--accept-revoked-key] [--apply --yes]` | sensível | autoriza um par só se a impressão digital digitada bater com a da chave; escreve uma linha `restrict,command="... node rpc --peer ID --key SHA256:..."` num bloco gerenciado do `~/.ssh/authorized_keys`. Recusa se a chave já estiver fora do bloco. Chave de par revogado só volta com `--accept-revoked-key`, além de `--apply --yes`. Com `--call-only`, só este aparelho chama o outro, que não ganha entrada aqui; no Windows é sempre assim |
+| `ryx node invite [--host H] [--apply --yes]` | sensível | mostra um código de 5 minutos e pergunta por quem entrou (ADR-0033); também no painel, em Rede |
+| `ryx node enter CÓDIGO [--apply --yes]` | sensível | entra na rede de quem mostrou o código; os dois se registram, sem permissão nenhuma |
 | `ryx node card [--name N] [--host H]` | leitura | uma linha com tudo o que o outro aparelho precisa para parear, e a conferência; não leva segredo |
 | `ryx node join CARTÃO --check CONFERÊNCIA [--name N] [--call-only] [--apply --yes]` | sensível | `pair` a partir do cartão. A conferência é lida na tela do outro e cobre a chave, o endereço e a chave do `sshd` |
 | `ryx node fleet [--json]` | leitura | pergunta a todos os pares ao mesmo tempo: medidas e serviços. Quem não responde aparece fora do ar |

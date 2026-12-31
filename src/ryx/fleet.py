@@ -19,6 +19,7 @@ from ryx.guard import SERVICE as GUARD
 from ryx.mesh import MeshError
 from ryx.modules import UserError
 from ryx.paths import Paths
+from ryx.state import save_state
 from ryx.text import printable
 
 CARD = "ryx1."
@@ -27,6 +28,7 @@ FIELDS = {"id": str, "name": str, "key": str, "host": str, "port": int, "user": 
 ACTIONS = ("start", "stop", "restart")
 MAX_SERVICES = 60
 MAX_AT_ONCE = 6
+ANNOUNCE_S = 1800  # quem estava desligado é avisado na próxima meia hora
 STATES = (services.RUNNING, services.STOPPED, services.FAILING, services.UNKNOWN)
 
 # ---- cartão: tudo o que o outro aparelho precisa, numa linha ------------------------------------
@@ -104,7 +106,21 @@ def handlers(paths: Paths, unit: Callable[[], services.Runit]) -> dict[str, mesh
             raise MeshError(printable(str(exc), 200)) from exc
         return {"name": name, "state": state}
 
-    return {"services": on_services, "service": on_service}
+    def on_leave(peer_id: str, _peer: Mapping[str, Any], _body: object) -> dict[str, Any]:
+        """Quem saiu só tira a si mesmo: o id vem da chave que abriu a conexão."""
+        mesh_tasks.revoke(paths, paths.home, peer_id)
+        return {"left": True}
+
+    def on_moved(peer_id: str, _peer: Mapping[str, Any], body: Mapping[str, Any]) -> dict[str, Any]:
+        mesh.move(paths, peer_id, body["host"], body["port"])
+        return {"moved": True}
+
+    return {
+        "services": on_services,
+        "service": on_service,
+        "leave": on_leave,
+        "moved": on_moved,
+    }
 
 
 # ---- lado que chama ------------------------------------------------------------------------------
@@ -190,3 +206,47 @@ def order(
             "o outro aparelho respondeu algo que não entendi; confira com: ryx node fleet"
         )
     return state
+
+
+# ---- endereço que muda ---------------------------------------------------------------------------
+
+
+def announce(
+    paths: Paths,
+    host: str | None,
+    port: int,
+    now: float,
+    caller: Callable[..., dict[str, Any]] = mesh_tasks.contact,
+) -> int:
+    """O Wi-Fi trocou o endereço daqui: conta a cada par, pela chave de sempre. Devolve quantos."""
+    peers = {
+        peer_id: peer
+        for peer_id, peer in mesh.load_peers(paths).items()
+        if peer["state"] == "AUTHORIZED" and "endpoint" in peer and mesh.receives(peer)
+    }
+    if not mesh.nearby(host) or not peers:
+        return 0
+    file = mesh.mesh_files(paths).root / "address.json"
+    try:
+        old = json.loads(file.read_text(encoding="utf-8"))
+        same = old["host"] == host and old["port"] == port
+        told, wait = [str(item) for item in old["told"]], float(old["next"])
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        same, told, wait = False, [], 0.0
+    if not same:
+        told, wait = [], 0.0
+    missing = [peer_id for peer_id in peers if peer_id not in told]
+    if not missing or (now < wait <= now + ANNOUNCE_S):
+        return 0
+    done = []
+    for peer_id in missing:
+        try:
+            caller(paths, peer_id, "moved", body={"host": host, "port": port})
+        except mesh.RefusedError:
+            pass  # respondeu, mas é de uma versão que não conhece o aviso
+        except (MeshError, OSError):
+            continue
+        done.append(peer_id)
+    known = [peer_id for peer_id in told if peer_id in peers]
+    save_state(file, {"host": host, "port": port, "told": known + done, "next": now + ANNOUNCE_S})
+    return len(done)

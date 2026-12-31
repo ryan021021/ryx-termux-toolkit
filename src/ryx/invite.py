@@ -1,0 +1,253 @@
+"""Entrar na rede por código (ADR-0033): um celular mostra, o outro digita, a pessoa aprova.
+
+O código vale uma vez e por cinco minutos. Ele traz o endereço e um segredo sorteado de 64 bits; os
+dois cartões vão com HMAC-SHA256 desse segredo, então quem está na mesma rede não troca a chave no
+caminho nem entra sem ter visto a tela. O cartão não tem segredo nenhum. Depois disso tudo continua
+pelo OpenSSH, com a chave de cada um (ADR-0004), e quem entra não ganha permissão nenhuma.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import ipaddress
+import json
+import re
+import secrets
+import socket
+import threading
+import time
+from collections.abc import Callable
+from contextlib import suppress
+from typing import Any
+
+from ryx import fleet, mesh
+from ryx.mesh import MeshError
+
+WINDOW_S = 300
+AFTER_S = 60  # depois do sim, o tempo para o outro buscar a resposta
+WAIT_S = 5.0  # uma conexão que não fala não segura a porta
+MAX_LINE = 6 * 1024
+MAX_WRONG = 30
+POLL_S = 1.5
+ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"  # sem I, L, O e U, que se confundem
+CODE_BYTES = 15  # 4 do endereço, 2 da porta, 8 do segredo, 1 de conferência
+NONCE_RE = re.compile(r"[0-9a-f]{32}")
+MAC_RE = re.compile(r"[0-9a-f]{64}")
+
+WAITING, ASKED, ACCEPTED, DENIED, CLOSED = "WAITING", "ASKED", "ACCEPTED", "DENIED", "CLOSED"
+REFUSED = "REFUSED"  # o código está certo, mas o cartão não serve aqui
+
+
+def _check(data: bytes) -> int:
+    return hashlib.sha256(b"ryx-convite" + data).digest()[0]
+
+
+def make_code(host: str, port: int, secret: bytes) -> str:
+    data = ipaddress.IPv4Address(host).packed + port.to_bytes(2, "big") + secret
+    number = int.from_bytes(data + bytes([_check(data)]), "big")
+    text = "".join(ALPHABET[number >> shift & 31] for shift in range(115, -1, -5))
+    return "-".join(text[at : at + 4] for at in range(0, 24, 4))
+
+
+def read_code(typed: str, loopback: bool = False) -> tuple[str, int, bytes]:
+    text = re.sub(r"[\s-]", "", typed.upper()).translate(str.maketrans("OIL", "011"))
+    if len(text) != 24 or set(text) - set(ALPHABET):
+        raise MeshError("o código tem 24 letras e números; confira na tela do outro aparelho")
+    number = 0
+    for char in text:
+        number = number << 5 | ALPHABET.index(char)
+    data = number.to_bytes(CODE_BYTES, "big")
+    if _check(data[:-1]) != data[-1]:
+        raise MeshError("código com alguma letra trocada; confira na tela do outro aparelho")
+    host, port = ipaddress.IPv4Address(data[:4]), int.from_bytes(data[4:6], "big")
+    if port < 1024 or not (mesh.nearby(str(host)) or (loopback and host.is_loopback)):
+        raise MeshError("esse código aponta para fora da sua rede; não entro")
+    return str(host), port, data[6:14]
+
+
+def _seal(secret: bytes, *parts: str) -> str:
+    text = "\n".join(("ryx-convite-1", *parts)).encode()
+    return hmac.new(secret, text, hashlib.sha256).hexdigest()
+
+
+def _same(good: str, given: object) -> bool:
+    known = isinstance(given, str) and MAC_RE.fullmatch(given)
+    return bool(known) and hmac.compare_digest(good, str(given))
+
+
+def _read_line(sock: socket.socket) -> dict[str, Any]:
+    data, end = b"", time.monotonic() + WAIT_S
+    while not data.endswith(b"\n"):
+        left = end - time.monotonic()
+        if left <= 0 or len(data) > MAX_LINE:
+            raise MeshError("mensagem grande ou lenta demais")
+        sock.settimeout(left)
+        chunk = sock.recv(MAX_LINE + 1 - len(data))
+        if not chunk:
+            raise MeshError("a conexão fechou no meio")
+        data += chunk
+    try:
+        found = json.loads(data)
+    except (ValueError, RecursionError) as exc:
+        raise MeshError("mensagem estragada") from exc
+    if not isinstance(found, dict):
+        raise MeshError("mensagem estragada")
+    return found
+
+
+class Invite:
+    """O lado que mostra o código. Escuta só no endereço da rede e só enquanto o convite vale."""
+
+    def __init__(
+        self,
+        card: str,
+        host: str,
+        accept: Callable[[dict[str, Any]], None],
+        check: Callable[[dict[str, Any]], None] = lambda _found: None,
+        window_s: float = WINDOW_S,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._card, self._accept, self._check, self._clock = card, accept, check, clock
+        self._secret = secrets.token_bytes(8)
+        self._lock = threading.Lock()
+        self._sock = socket.create_server((host, 0), backlog=4)
+        self._sock.settimeout(0.5)
+        self.code = make_code(host, self._sock.getsockname()[1], self._secret)
+        self.state, self.detail = WAITING, ""
+        self.guest: dict[str, Any] | None = None
+        self._wrong = 0
+        self._until = clock() + window_s
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def view(self) -> dict[str, Any]:
+        with self._lock:
+            guest, live = self.guest, self.state in (WAITING, ASKED)
+            return {
+                "state": self.state,
+                "code": self.code if self.state == WAITING else None,
+                "name": guest["name"] if guest else None,
+                "from": guest["host"] if guest else None,
+                "seconds": max(0, round(self._until - self._clock())) if live else None,
+                "detail": self.detail,
+            }
+
+    def answer(self, allow: bool) -> None:
+        with self._lock:
+            if self.state != ASKED or self.guest is None:
+                raise MeshError("não tem ninguém esperando resposta neste convite")
+            if not allow:
+                self.state = DENIED
+            else:
+                self._accept(self.guest)  # erro aqui deixa o pedido em aberto, para repetir
+                self.state = ACCEPTED
+            self._until = self._clock() + AFTER_S
+
+    def close(self) -> None:
+        with self._lock:
+            if self.state in (WAITING, ASKED):
+                self.state = CLOSED
+            self._until = 0.0
+
+    def _serve(self) -> None:
+        with self._sock:
+            while self._clock() < self._until:
+                try:
+                    sock, _where = self._sock.accept()
+                except TimeoutError:
+                    continue
+                except OSError:
+                    break
+                with sock, suppress(OSError, MeshError, ValueError):
+                    reply = self._talk(_read_line(sock))
+                    sock.sendall(json.dumps(reply).encode() + b"\n")
+        with self._lock:
+            if self.state in (WAITING, ASKED):
+                self.state = CLOSED
+                self.detail = self.detail or "O código venceu. Mostre outro."
+
+    def _talk(self, asked: dict[str, Any]) -> dict[str, Any]:
+        card, nonce = asked.get("card"), asked.get("nonce")
+        # Só ASCII: um caractere partido ao meio não vira bytes e derrubaria o convite.
+        good = isinstance(card, str) and card.isascii()
+        good = good and isinstance(nonce, str) and bool(NONCE_RE.fullmatch(nonce))
+        with self._lock:
+            if not good or not _same(_seal(self._secret, "pedido", nonce, card), asked.get("mac")):
+                self._wrong += 1
+                if self._wrong >= MAX_WRONG:
+                    self.detail = "Muitas tentativas com código errado. Fechei o convite."
+                    self._until = 0.0
+                return {"state": "WRONG"}
+            state, mine = self.state, ""
+            if self.guest is None and self.state == WAITING:
+                try:
+                    found = fleet.read_card(card)
+                    self._check(found)
+                    self.guest, self.state = found, ASKED
+                    state = ASKED
+                except MeshError as exc:
+                    self.detail, state = str(exc), REFUSED
+            elif self.guest is None or self.guest["card"] != card:
+                state = "BUSY"
+            elif state == ACCEPTED:
+                mine = self._card
+            seal = _seal(self._secret, "resposta", nonce, state, mine)
+            return {"state": state, "card": mine, "mac": seal}
+
+
+def enter(
+    code: str,
+    card: str,
+    accept: Callable[[dict[str, Any]], None],
+    say: Callable[[str], None] = lambda _state: None,
+    stop: Callable[[], bool] = lambda: False,
+    loopback: bool = False,
+    window_s: float = WINDOW_S,
+) -> dict[str, Any]:
+    """O lado que digita. Só volta depois que a pessoa responde lá, com o cartão de lá aceito."""
+    host, port, secret = read_code(code, loopback)
+    end, reached = time.monotonic() + window_s, False
+    while time.monotonic() < end and not stop():
+        nonce = secrets.token_hex(16)
+        asked = {"card": card, "nonce": nonce, "mac": _seal(secret, "pedido", nonce, card)}
+        try:
+            with socket.create_connection((host, port), timeout=WAIT_S) as sock:
+                sock.sendall(json.dumps(asked).encode() + b"\n")
+                reply = _read_line(sock)
+        except (OSError, MeshError) as exc:
+            if reached and not isinstance(exc, ConnectionRefusedError):
+                time.sleep(POLL_S)  # o Wi-Fi piscou; o convite continua lá
+                continue
+            raise MeshError(
+                "não achei o outro aparelho. Os dois precisam estar no mesmo Wi-Fi, e o código "
+                "precisa estar na tela dele"
+            ) from exc
+        state, theirs = reply.get("state"), reply.get("card")
+        if state == "WRONG":
+            raise MeshError("o outro aparelho não aceitou esse código; veja se ele mostrou outro")
+        texts = isinstance(state, str) and isinstance(theirs, str)
+        if not texts or not (state + theirs).isascii():
+            raise MeshError("resposta estranha do outro aparelho; não entrei")
+        if not _same(_seal(secret, "resposta", nonce, state, theirs), reply.get("mac")):
+            raise MeshError("a resposta não veio do aparelho que mostrou o código; não entrei")
+        if state == ACCEPTED:
+            found = fleet.read_card(theirs)
+            accept(found)
+            return found
+        if state == DENIED:
+            raise MeshError("o outro aparelho disse não")
+        if state == REFUSED:
+            raise MeshError("o outro aparelho não pôde aceitar este; o motivo está na tela dele")
+        if state != ASKED:
+            raise MeshError("outro celular já usou esse código, ou ele venceu; mostre outro lá")
+        reached = True
+        say(state)
+        time.sleep(POLL_S)
+    raise MeshError("ninguém respondeu a tempo no outro aparelho")
+
+
+def endpoint(found: dict[str, Any]) -> mesh.Endpoint | None:
+    """O endereço do cartão; None quando quem entra só chama, como um PC sem servidor SSH."""
+    if not found["host"]:
+        return None
+    return mesh.make_endpoint(found["host"], found["port"], found["user"], found["hostkey"])

@@ -513,6 +513,7 @@ class ActionTest(PanelServerCase):
             "/api/store",
             "/api/agents",
             "/api/bots",
+            "/api/mesh/join",
         ):
             with self.subTest(path):
                 self.assertEqual(self.ask("GET", path)[0], 200)

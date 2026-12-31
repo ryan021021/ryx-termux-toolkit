@@ -353,6 +353,12 @@ details[open] > summary::before { content: "–"; }
 .peers { display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: 2rem; }
 .peers > li { display: grid; align-content: start; gap: .5rem; padding-top: 1rem; border-top: 2px solid var(--limb); }
 .peers > li > .what { font: 700 1.5rem/1.2 var(--tall); font-stretch: 75%; }
+.code { font: 700 1.5rem/1.5 var(--mono); letter-spacing: .04em; user-select: all; }
+.code span { display: inline-block; }
+.powers { display: grid; gap: .5rem; padding: 0; list-style: none; }
+.powers li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.powers button { flex: none; min-width: 4.5rem; }
+.powers button[aria-checked=true] { border-color: var(--accent); }
 .peers dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .125rem 1rem; font-size: .9375rem; }
 .peers dt { color: var(--text-quiet); }
 .peers dd { overflow-wrap: anywhere; }

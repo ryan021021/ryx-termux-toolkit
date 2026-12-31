@@ -583,6 +583,11 @@ def _setup(
     return 0
 
 
+def receive(ctx: Context) -> None:
+    """Quem acabou de aceitar um aparelho na rede já disse sim: SSH só com chave e sshd de pé."""
+    _setup(ctx, argparse.Namespace(apply=True, yes=True))
+
+
 def _boot(ctx: Context, args: argparse.Namespace) -> int:
     home = ctx.paths.home
     path, found = boot.boot_file(home, boot.SERVER), boot.inspect(home, boot.SERVER)

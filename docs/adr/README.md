@@ -37,3 +37,4 @@ Mudar uma decisão aceita exige ADR nova que aponte a antiga.
 | [0030](0030-dados-dos-apps.md) | Dados dos apps: cópia, volta e um toque só | ACEITA |
 | [0031](0031-programas-de-fora-do-termux.md) | Programas de fora do Termux na loja | ACEITA |
 | [0032](0032-fontes-inteiras-na-loja.md) | Fontes inteiras na loja | ACEITA |
+| [0033](0033-entrar-na-rede-por-codigo.md) | Entrar na rede por código | ACEITA |

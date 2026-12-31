@@ -76,6 +76,8 @@ do celular pessoal.
 | M10 | Par esgota ou trava o outro nó | B5 | resposta de até 64 KiB, cortada durante a leitura; 10 s para a mensagem chegar; 4 conexões por par. **Resta:** cada conexão custa um `sshd` e um Python; par lento atrasa o `sync` em até 10 s mais uma chamada; no Windows não há teto nem prazo na leitura | `ParHostilTest`, `test_conexoes_paradas_tem_teto_e_prazo_mesmo_depois_de_revogar` |
 | M11 | Par escreve no terminal do dono (sequências de escape) | B5 | texto de tarefa e de resposta limpo na saída; caminho não imprimível recusado no envio | `test_fila_gravada_com_escape_continua_legivel_e_sai_limpa` |
 | M12 | Chave privada do nó sai num backup | B2 | pulada dentro de pasta, com aviso; só entra se `--path` for o próprio arquivo | `test_backup.py::test_chave_privada_do_no_so_entra_pedida_pelo_nome`; mutante R18 morto |
+| M13 | Estranho no mesmo Wi-Fi entra pelo convite ou troca a chave no caminho | B5 | segredo de 64 bits só na tela, HMAC nos dois cartões, uso único, 5 minutos, e a pessoa aprova pelo nome (ADR-0033). **Resta:** ele consegue atrapalhar o convite | `test_invite.py::TalkTest` |
+| M14 | Par usa `leave` ou `moved` para mexer em outro, ou aponta o endereço para fora | B5 | o id vem da chave da conexão, nunca do corpo; só endereço da rede; a chave do sshd fica fixada | `test_invite.py::LeaveTest` |
 
 As correções da revisão de 26/12/2026 têm ainda 36 mutantes próprios (S1 a S36), todos mortos.
 

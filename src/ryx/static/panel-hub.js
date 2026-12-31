@@ -685,34 +685,93 @@ async function waitPairing() {
 
 // ---- mesh ---------------------------------------------------------------------------------------
 
+function openJoin() {
+  sheet("Juntar outro celular", el("p", { class: "say", text: "Os dois no mesmo Wi-Fi, com o Kraken aberto." }),
+    el("ol", { class: "steps" },
+      step(false, "Um mostra o código", "Vale uma vez e por cinco minutos.", el("div", { class: "orders" }, press("Mostrar o código aqui", showCode, "main"))),
+      step(false, "O outro digita", "Ele abre Rede, Juntar outro celular, e escolhe digitar.", el("div", { class: "orders" }, press("Digitar um código aqui", typeCode)))),
+    note("Quem entra não pode fazer nada até você dar permissão. Para um chegar no outro, o acesso por SSH fica ligado neste celular, só com chave e sem senha."));
+}
+
+async function showCode() {
+  try { waitJoin(await ask("/api/mesh/invite", {})); } catch (error) { notice(error.message, true); }
+}
+
+function typeCode() {
+  sheet("Digitar o código", note("São 24 letras e números. Maiúscula, traço e espaço não importam."),
+    form([{ name: "code", label: "Código que está na tela do outro", hint: "XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" }], "Entrar na rede", async (given) => waitJoin(await ask("/api/mesh/enter", given))));
+}
+
+async function answerJoin(answer) {
+  try { waitJoin(await ask("/api/mesh/answer", { answer })); } catch (error) { notice(error.message, true); }
+}
+
+const remaining = el("p", { class: "quiet" });
+const JOIN = {
+  WAITING: (now) => ["Digite no outro celular", el("p", { class: "code" }, el("span", { text: now.code.slice(0, 15) }), el("span", { text: now.code.slice(15) })), remaining, note("No outro: Kraken, Rede, Juntar outro celular, Digitar um código."), now.detail ? el("p", { class: "why bad", role: "alert", text: now.detail }) : null],
+  ASKED: (now) => [`${now.name} quer entrar`, el("p", { class: "say", text: "É o celular que está na sua mão?" }), note(now.from ? `Endereço ${now.from}.` : "Ele só vai chamar este; não recebe visitas."), now.returning ? el("p", { class: "why bad", text: "Você já tirou este aparelho da rede antes." }) : null,
+    el("div", { class: "orders" }, press("Sim, pode entrar", () => answerJoin("yes"), "main"), press("Não", () => answerJoin("no")))],
+  JOINING: (now) => ["Juntando", el("p", { class: "say", text: now.name ? `Testando a conexão com ${now.name}.` : "Agora aceite este celular na tela do outro." }), note("Pode levar um minuto.")],
+};
+
+let joining = 0;
+
+/** Uma espera por vez. Fechar a ficha com o código na tela fecha o convite. */
+async function waitJoin(first) {
+  const turn = ++joining;
+  let now = first, shown = "";
+  while (turn === joining && JOIN[now.state]) {
+    const look = [now.state, now.name, now.code, now.detail].join("|");
+    if (look !== shown) { sheet(...JOIN[now.state](now)); shown = look; }
+    if (known(now.seconds)) remaining.textContent = `Vale por mais ${span(now.seconds)}.`;
+    await new Promise((done) => setTimeout(done, 1500));
+    if (turn !== joining) return;
+    if (!$("ficha").open && now.state !== "JOINING") {
+      joining += 1;
+      try { await ask("/api/mesh/answer", { answer: now.state === "ASKED" ? "no" : "close" }); } catch { /* já tinha fechado */ }
+      return;
+    }
+    try { now = await ask("/api/mesh/join"); } catch (error) { notice(error.message, true); return; }
+  }
+  if (turn !== joining) return;
+  if ($("ficha").open) $("ficha").close();
+  const good = now.state === "JOINED";
+  notice(good ? `${now.name} entrou na rede.${now.detail ? ` Atenção: ${now.detail}` : " A conexão funcionou."}` : now.state === "DENIED" ? "Recusado. Nada mudou." : now.detail || "O convite fechou. Nada mudou.", !good || Boolean(now.detail));
+  refresh();
+  loadActions();
+}
+
 function drawFleet(mesh, node, helpers) {
-  if (!mesh.node_id) return [el("p", { class: "say", text: "Junte outros celulares a este servidor. Primeiro ele precisa de uma identidade." }), el("div", {}, doing("node.init", "Criar identidade", {}, "main"))];
   const active = mesh.peers.filter((peer) => peer.state === "AUTHORIZED");
   const total = helpers.reduce((sum, item) => sum + (item.models?.length || 0), 0);
   return [el("p", { class: "say", text: active.length ? `${plural(active.length + 1, "aparelho", "aparelhos")} trabalhando juntos.` : "Só este aparelho, por enquanto." }),
-    tiles([["Identidade", mesh.node_id], ["Memória daqui", known(node.mem_total_mb) ? size(node.mem_total_mb) : null, "cada um usa a sua"], ["Espaço livre", known(node.disk_free_mb) ? size(node.disk_free_mb) : null], ["Emprestando IA", number(helpers.length), total ? plural(total, "modelo", "modelos") : "nenhum outro aparelho"]]),
-    el("details", { "data-key": "juntar", open: !active.length }, el("summary", { id: "h-juntar", text: "Como juntar outro celular" }), el("ol", { class: "steps" },
-      step(false, "Instale o ryx nos dois", "O mesmo ryx, no Termux de cada um."),
+    el("div", { class: "orders" }, press("Juntar outro celular", openJoin, "main"), active.length ? doing("node.fleet", "Ver o que cada um tem no ar") : null),
+    mesh.node_id ? tiles([["Identidade", mesh.node_id], ["Memória daqui", known(node.mem_total_mb) ? size(node.mem_total_mb) : null, "cada um usa a sua"], ["Espaço livre", known(node.disk_free_mb) ? size(node.disk_free_mb) : null], ["Emprestando IA", number(helpers.length), total ? plural(total, "modelo", "modelos") : "nenhum outro aparelho"]]) : null,
+    mesh.node_id ? el("details", { "data-key": "juntar" }, el("summary", { id: "h-juntar", text: "Sem o mesmo Wi-Fi, ou pelo terminal" }), el("ol", { class: "steps" },
       step(false, "Mostre o cartão aqui", "Um código para copiar, com uma conferência de 16 letras.", doing("node.card", "Mostrar o cartão deste")),
       step(false, "Leia no outro", "No Termux dele, com o código e a conferência que você vê nesta tela:", copyable("ryx node join CARTÃO --check CONFERÊNCIA --apply --yes")),
-      step(false, "Faça o caminho de volta", "Mostre o cartão dele e leia aqui. Parear é no terminal porque dá entrada neste celular.")))];
+      step(false, "Faça o caminho de volta", "Mostre o cartão dele e leia aqui."))) : null];
 }
 
-const GRANT = { ia: "usar a IA daqui", servicos: "comandar serviços daqui" };
+const GRANT = { servicos: "comandar serviços daqui", responder: "responder perguntas daqui com a IA dele" };
 
 function drawPeers(mesh, helpers) {
-  if (!mesh.node_id) return [empty("Este aparelho ainda não tem identidade.")];
   const line = (name, value) => [el("dt", { text: name }), el("dd", {}, value)];
   const cards = mesh.peers.map((peer) => {
     const active = peer.state === "AUTHORIZED";
     const help = helpers.find((item) => item.peer === peer.id);
+    const has = { responder: peer.helps, servicos: peer.grants.includes("servicos") };
+    const rest = peer.grants.filter((name) => !GRANT[name]);
+    const toggle = (kind) => el("li", {}, el("span", { text: `Pode ${GRANT[kind]}` }),
+      el("button", { type: "button", role: "switch", "aria-checked": String(has[kind]), "aria-label": `Pode ${GRANT[kind]}`, text: has[kind] ? "Sim" : "Não", on: () => openAction(has[kind] ? "node.deny" : "node.grant", { peer: peer.id, kind }, true) }));
     return el("li", {}, el("p", { class: "what", text: peer.name }),
-      active ? status(PRESENCE[peer.presence] || ["unknown", "?", "presença desconhecida"]) : status(["off", "–", "Revogado, sem acesso"]),
-      active ? el("dl", {}, line("Pode aqui", [...peer.grants.map((name) => GRANT[name] || `rodar ${name}`), peer.helps ? "usar a IA daqui" : null].filter(Boolean).join(", ") || "nada"), help ? line("Empresta", help.models.join(", ") || "IA") : null,
-        line("Endereço", peer.address || "sem endereço"), line("Respondeu", known(peer.seen_seconds_ago) ? `há ${span(peer.seen_seconds_ago)}` : "nunca"), line("Id", el("code", { text: peer.id }))) : null,
-      active ? el("div", { class: "orders" }, doing("node.service", "Comandar serviço", { peer: peer.id }), doing("node.grant", "Dar permissão", { peer: peer.id }), doing("node.deny", "Tirar permissão", { peer: peer.id }), doing("node.diag", "Testar conexão", { peer: peer.id }), doing("node.revoke", "Revogar", { peer: peer.id }, "plain")) : null);
+      active ? status(PRESENCE[peer.presence] || ["unknown", "?", "presença desconhecida"]) : status(["off", "–", "Fora da rede, sem acesso"]),
+      active ? (peer.enters ? el("ul", { class: "powers" }, Object.keys(GRANT).map(toggle)) : note("Este celular chama ele; ele não entra aqui.")) : null,
+      active ? el("dl", {}, rest.length ? line("Também pode", rest.map((name) => `rodar ${name}`).join(", ")) : null, help ? line("Empresta", help.models.join(", ") || "IA") : null,
+        line("Endereço", peer.address || "só chama"), line("Respondeu", known(peer.seen_seconds_ago) ? `há ${span(peer.seen_seconds_ago)}` : "nunca"), line("Id", el("code", { text: peer.id }))) : null,
+      active ? el("div", { class: "orders" }, peer.address ? doing("node.service", "Comandar serviço", { peer: peer.id }) : null, peer.address ? doing("node.diag", "Testar conexão", { peer: peer.id }) : null, peer.enters ? doing("node.grant", "Outra permissão", { peer: peer.id }) : null, doing("node.revoke", "Tirar da rede", { peer: peer.id }, "plain")) : null);
   });
-  return [drawWaiting(mesh.waiting), cards.length ? el("div", {}, doing("node.fleet", "Ver o que cada um tem no ar")) : null, cards.length ? el("ul", { class: "peers" }, cards) : empty("Nenhum outro aparelho pareado.")];
+  return [drawWaiting(mesh.waiting), cards.length ? el("ul", { class: "peers" }, cards) : empty("Nenhum outro aparelho ainda.")];
 }
 
 // ---- app ----------------------------------------------------------------------------------------

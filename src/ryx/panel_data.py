@@ -41,6 +41,7 @@ from ryx import (
     colab,
     files,
     grok,
+    joining,
     journal,
     locks,
     logins,
@@ -577,6 +578,7 @@ class Service:
         self._entering = threading.Lock()
         self._login: tuple[accounts.Login, str, float, bool] | None = None
         self._pairing: Section | None = None
+        self._joining: joining.Joining | None = None
         self.lasting = False  # painel que fica no ar: a última medida sai já, a nova vem por trás
         self._behind: set[str] = set()
 
@@ -1144,6 +1146,26 @@ class Service:
 
         threading.Thread(target=pair, daemon=True).start()
         return clean(waiting)
+
+    def _join(self) -> joining.Joining:
+        ctx, _flags = self._module("node")
+        with self._entering:
+            if self._joining is None:
+                self._joining = joining.Joining(ctx)
+            return self._joining
+
+    def mesh_invite(self) -> Section:
+        """Abre um convite na rede. O código só existe na memória e só vai para esta sessão."""
+        return clean(self._join().show())
+
+    def mesh_answer(self, word: str) -> Section:
+        return clean(self._join().answer(word))
+
+    def mesh_enter(self, code: str) -> Section:
+        return clean(self._join().enter(code))
+
+    def mesh_join(self) -> Section:
+        return clean(self._join().state())
 
     def bots_state(self) -> Section:
         from ryx import bot, personas  # `bot` já importa este módulo

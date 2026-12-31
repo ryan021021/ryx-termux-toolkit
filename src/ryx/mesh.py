@@ -19,6 +19,7 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -27,6 +28,7 @@ import select
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
@@ -56,9 +58,13 @@ MESSAGE_BODY: dict[str, tuple[str, ...]] = {
     "submit": ("key", "kind", "args"),
     "take": ("models", "facts", "wait"),
     "done": ("key", "ok", "text", "model"),
+    "leave": (),
+    "moved": ("host", "port"),
 }
 MESSAGE_TYPES = tuple(MESSAGE_BODY)
-READ_TYPES = tuple(kind for kind, fields in MESSAGE_BODY.items() if not fields)
+# `leave` não leva campos, mas escreve: tira quem mandou do registro de quem recebe.
+READ_TYPES = tuple(kind for kind, fields in MESSAGE_BODY.items() if not fields and kind != "leave")
+VPN = ipaddress.ip_network("100.64.0.0/10")  # o endereço que as VPNs entre aparelhos usam
 KEY_TYPE = "ssh-ed25519"
 ED25519_KEY_BYTES = 32
 TRUST_STATES = ("AUTHORIZED", "REVOKED")
@@ -381,6 +387,16 @@ def make_endpoint(host: str, port: int, user: str, host_key: str) -> Endpoint:
     if not USER_RE.fullmatch(user):
         raise MeshError(f"usuário inválido: {user!r}")
     return Endpoint(host, port, user, parse_public_key(host_key))
+
+
+def nearby(host: object) -> bool:
+    """IPv4 da rede da casa ou da VPN. Nome, internet e o próprio aparelho não valem."""
+    try:
+        found = ipaddress.IPv4Address(host if isinstance(host, str) else "")
+    except ValueError:
+        return False
+    odd = found.is_loopback or found.is_unspecified or found.is_multicast or found.is_reserved
+    return (found.is_private or found in VPN) and not odd
 
 
 def _check_peer(peer_id: str, peer: Any) -> None:
@@ -797,6 +813,23 @@ def revoke(
         return backup
 
 
+def move(paths: Paths, peer_id: str, host: object, port: object) -> None:
+    """O próprio par diz onde está agora. A chave do sshd dele continua a fixada no pareamento."""
+    if not nearby(host) or type(port) is not int:
+        raise MeshError("endereço novo não aceito: precisa ser da sua rede")
+    files = mesh_files(paths)
+    with locked(files):
+        peers = load_peers(paths)
+        peer = peers.get(peer_id, {})
+        where = peer.get("endpoint")
+        if peer.get("state") != "AUTHORIZED" or not isinstance(where, dict):
+            raise MeshError("este par não tem endereço para trocar")
+        make_endpoint(str(host), port, where["user"], where["host_key"])
+        if (where["host"], where["port"]) != (host, port):
+            where["host"], where["port"] = host, port
+            save_peers(paths, peers)
+
+
 # ---------------------------------------------------------------- RPC (lado que recebe)
 
 
@@ -1078,3 +1111,32 @@ def call(
     if not isinstance(reply.get("ok"), bool):
         raise LinkError("resposta sem campo ok")
     return reply
+
+
+def farewell(paths: Paths, peer_id: str, runner: Runner = _exchange) -> Callable[[], bool]:
+    """Prepara o aviso de saída. Quem chama corta o acesso primeiro e só depois avisa."""
+    peer = load_peers(paths).get(peer_id, {})
+    where = peer.get("endpoint") if peer.get("state") == "AUTHORIZED" else None
+    if not isinstance(where, dict) or load_identity(paths) is None:
+        return lambda: False
+    endpoint = dict(where)
+
+    def tell() -> bool:
+        message = new_message("leave")
+        with tempfile.TemporaryDirectory(prefix="ryx-", ignore_cleanup_errors=True) as folder:
+            # A revogação já tirou o par do known_hosts: a chave dele vai à parte, só para isto.
+            known = Path(folder) / "known_hosts"
+            save_text_private(known, f"{host_alias(peer_id)} {endpoint['host_key']}\n")
+            name = "UserKnownHostsFile="
+            argv = [
+                f"{name}{_ssh_path(known)}" if arg.startswith(name) else arg
+                for arg in ssh_argv(paths, endpoint, peer_id)
+            ]
+            try:
+                done = runner(argv, input=json.dumps(message), timeout=CALL_TIMEOUT_S)
+                reply = _parse_reply(done.stdout)
+            except (OSError, subprocess.TimeoutExpired, MeshError):
+                return False
+        return bool(reply and reply.get("id") == message["id"] and reply.get("ok") is True)
+
+    return tell

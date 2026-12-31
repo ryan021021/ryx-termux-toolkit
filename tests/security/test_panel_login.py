@@ -9,10 +9,13 @@ from dataclasses import replace
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
-from ryx import accounts, bot, personas
+from ryx import accounts, bot, joining, mesh, personas
+from ryx.invite import make_code
+from ryx.modules import server as server_module
 from ryx.telegram import TelegramError
 from tests.security.test_panel_http import PanelServerCase
 from tests.unit.test_accounts import KEY, MODELS
+from tests.unit.test_invite import card
 from tests.unit.test_providers import FakeServer
 
 TOKEN = "123456789:" + "A" * 35
@@ -145,6 +148,9 @@ class AccountLoginTest(LoginCase):
             ("/api/accounts/login", {"provider": "openrouter", "name": ""}),
             ("/api/accounts/connect", dict.fromkeys(fields, "x")),
             ("/api/bots/connect", {"name": "a", "token": TOKEN}),
+            ("/api/mesh/invite", {}),
+            ("/api/mesh/answer", {"answer": "yes"}),
+            ("/api/mesh/enter", {"code": "x"}),
         ):  # fmt: skip
             with self.subTest(path):
                 self.assertEqual(self.order(path, data, session=False)[0], 401)
@@ -153,6 +159,42 @@ class AccountLoginTest(LoginCase):
                     self.order(path, data, headers={"Origin": "https://x.com"})[0], 403
                 )
                 self.assertEqual(self.order(path, {**data, "extra": "1"})[0], 400)
+
+
+class MeshJoinTest(LoginCase):
+    """O convite pelo painel: o código só aparece para quem tem a sessão, e o sim é um pedido."""
+
+    def tearDown(self):
+        joined = self.server.service._joining
+        if joined is not None:
+            joined.close()
+
+    def show(self, network=("127.0.0.1", False)):
+        with (
+            mock.patch.object(server_module, "network", return_value=network),
+            mock.patch.object(mesh, "nearby", return_value=True),
+            mock.patch.object(joining, "own_card", return_value=card("casa")),
+        ):
+            return self.order("/api/mesh/invite", {})
+
+    def test_mostra_o_codigo_e_fecha_quando_a_pessoa_sai(self):
+        status, body = self.show()
+        self.assertEqual((status, body["state"]), (200, "WAITING"), body)
+        self.assertRegex(body["code"], r"^([0-9A-Z]{4}-){5}[0-9A-Z]{4}$")
+        _, _, now = self.ask("GET", "/api/mesh/join")
+        self.assertEqual(json.loads(now)["code"], body["code"])
+        self.assertEqual(self.ask("GET", "/api/mesh/join", session=False)[0], 401)
+        self.assertEqual(self.order("/api/mesh/answer", {"answer": "yes"})[0], 409)
+        self.assertEqual(self.order("/api/mesh/answer", {"answer": "close"})[1]["state"], "CLOSED")
+
+    def test_sem_wifi_e_codigo_ruim_dizem_o_porque(self):
+        status, body = self.show((None, False))
+        self.assertEqual(status, 409)
+        self.assertIn("Wi-Fi", body["error"])
+        for code in ("", "x" * 500, make_code("8.8.8.8", 4000, b"12345678")):
+            with self.subTest(code[:9]):
+                self.assertEqual(self.order("/api/mesh/enter", {"code": code})[0], 409)
+        self.assertEqual(json.loads(self.ask("GET", "/api/mesh/join")[2])["state"], "IDLE")
 
 
 class FakeTelegram:
