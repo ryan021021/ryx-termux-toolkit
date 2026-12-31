@@ -24,6 +24,7 @@ from ryx.state import save_state
 DAY_S = 24 * 3600
 RETRY_S = 3600
 MIN_BATTERY = 40
+BACKUP, UPDATE = "backup-diario", "atualizacao-diaria"
 END_WAIT_S = 5.0
 # Encerrar estes derruba o servidor inteiro ou a sessão de quem pediu.
 KEEP_ALIVE = ("runsvdir", "runsv", "svlogd", "sshd", "sshd-session", "com.termux", "init", "zygote")
@@ -91,13 +92,13 @@ def clean(paths: Paths, prefix: Path | None, apply: bool) -> list[tuple[str, int
 # ---- backup de todo dia -------------------------------------------------------------------------
 
 
-def nightly_path(paths: Paths) -> Path:
-    return paths.state_dir / "backup-diario.json"
+def nightly_path(paths: Paths, job: str = BACKUP) -> Path:
+    return paths.state_dir / f"{job}.json"
 
 
-def nightly(paths: Paths) -> dict[str, Any]:
+def nightly(paths: Paths, job: str = BACKUP) -> dict[str, Any]:
     try:
-        data = json.loads(nightly_path(paths).read_text(encoding="utf-8"))
+        data = json.loads(nightly_path(paths, job).read_text(encoding="utf-8"))
         if (
             isinstance(data["on"], bool)
             and type(data["tried"]) is int
@@ -109,13 +110,13 @@ def nightly(paths: Paths) -> dict[str, Any]:
     return {"on": False, "tried": 0, "last": 0}
 
 
-def set_nightly(paths: Paths, on: bool) -> None:
-    save_state(nightly_path(paths), {**nightly(paths), "on": on, "tried": 0})
+def set_nightly(paths: Paths, on: bool, job: str = BACKUP) -> None:
+    save_state(nightly_path(paths, job), {**nightly(paths, job), "on": on, "tried": 0})
 
 
-def nightly_due(paths: Paths, facts: Facts, now: float) -> bool:
+def nightly_due(paths: Paths, facts: Facts, now: float, job: str = BACKUP) -> bool:
     """Um por dia, com o aparelho na tomada ou com bateria de sobra."""
-    saved = nightly(paths)
+    saved = nightly(paths, job)
     if not saved["on"] or now - saved["last"] < DAY_S or now - saved["tried"] < RETRY_S:
         return False
     level = facts.battery_percent
@@ -134,6 +135,25 @@ def run_nightly(paths: Paths, keep: int, facts: Facts, now: float) -> str | None
         return f"O backup do dia não deu certo: {exc}"
     save_state(nightly_path(paths), {**nightly(paths), "last": int(now)})
     return f"Backup do dia feito: {made.archive.name}."
+
+
+def run_update(
+    paths: Paths, facts: Facts, now: float, start: Callable[[], object]
+) -> str | None:  # fmt: skip
+    """Começa a atualização do dia. Fora da tomada não: bateria no fim estraga pacote pela metade.
+
+    Ela roda à parte, porque demora, e anota sozinha como terminou.
+    """
+    if facts.charging is False or not nightly_due(paths, facts, now, UPDATE):
+        return None
+    saved = {**nightly(paths, UPDATE), "tried": int(now)}
+    save_state(nightly_path(paths, UPDATE), saved)
+    try:
+        start()
+    except OSError as exc:
+        return f"A atualização do dia não deu certo: {exc.strerror or type(exc).__name__}"
+    save_state(nightly_path(paths, UPDATE), {**saved, "last": int(now)})
+    return "A atualização dos apps começou."
 
 
 # ---- encerrar um processo -----------------------------------------------------------------------

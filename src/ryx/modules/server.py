@@ -19,7 +19,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import ryx
-from ryx import boot, services
+from ryx import boot, phones, services
 from ryx.locks import LockBusy, exclusive
 from ryx.logger import redact
 from ryx.modules import FAIL, OK, WARN, Check, UserError, add_apply_flags, report
@@ -698,6 +698,24 @@ def _clean(ctx: Context, args: argparse.Namespace) -> int:
     return 0
 
 
+def _phone(ctx: Context, _args: argparse.Namespace) -> int:
+    if not ctx.platform.is_termux:
+        raise UserError("isto é para o celular: rode no Termux")
+    found = phones.look(ctx.platform)
+    ram = f"{found.ram_mb / 1024:.1f} GB" if found.ram_mb else None
+    rows = (
+        ("aparelho", " ".join(x for x in (found.brand, found.model) if x)),
+        ("processador", " ".join(x for x in (found.chip, found.abi) if x)),
+        ("núcleos", found.cores),
+        ("memória", ram),
+        ("Android", found.android),
+        ("Termux", found.termux),
+    )
+    for name, value in rows:
+        ctx.out(f"{name}: {value or 'não medido'}")
+    return report(ctx, phones.checks(found))
+
+
 def _nightly(ctx: Context, args: argparse.Namespace) -> int:
     from ryx import upkeep
 
@@ -728,27 +746,11 @@ def _end(ctx: Context, args: argparse.Namespace) -> int:
 
 # ---- visão geral --------------------------------------------------------------------------------
 
+
 # Economia de bateria muda de nome por fabricante. É orientação, não medida.
-VENDOR_TIPS = {
-    "samsung": "em Bateria, tire o Termux de 'Apps em suspensão'",
-    "xiaomi": "ligue 'Início automático' para o Termux",
-    "redmi": "ligue 'Início automático' para o Termux",
-    "poco": "ligue 'Início automático' para o Termux",
-    "huawei": "em 'Inicialização de apps', passe o Termux para manual",
-    "honor": "em 'Inicialização de apps', passe o Termux para manual",
-    "oppo": "permita 'Início automático' e atividade em segundo plano",
-    "realme": "permita 'Início automático' e atividade em segundo plano",
-    "oneplus": "permita 'Início automático' e atividade em segundo plano",
-    "vivo": "permita 'Início automático' e consumo alto em segundo plano",
-}
-ANY_TIP = "nas configurações do app Termux, em Bateria, escolha 'Sem restrições'"
-
-
 @functools.lru_cache(maxsize=8)  # o fabricante não muda, e cada consulta abre um processo
 def battery_tip(runner: Callable[[list[str]], str | None] = run_text) -> str:
-    maker = (runner(["getprop", "ro.product.manufacturer"]) or "").strip().lower()
-    extra = VENDOR_TIPS.get(maker)
-    return f"{ANY_TIP}; e {extra}" if extra else ANY_TIP
+    return phones.tip(runner(["getprop", "ro.product.manufacturer"]))
 
 
 # O Android nega a lista de interfaces a um app, mas responde o endereço de um nome conhecido.
@@ -876,6 +878,7 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     events.add_argument("--lines", type=int, default=30, choices=range(1, 501), metavar="1-500")
     actions.add_parser("space", help="o que ocupa o armazenamento")
     add_apply_flags(actions.add_parser("clean", help="apaga sobras que se baixam de novo"))
+    actions.add_parser("phone", help="o que é este celular e o que pode derrubar o servidor nele")
     nightly = actions.add_parser("nightly", help="liga ou desliga o backup de todo dia")
     nightly.add_argument("power", choices=("on", "off"))
     add_apply_flags(nightly)
@@ -936,6 +939,7 @@ def run(args: argparse.Namespace, ctx: Context) -> int:
         "space": _space,
         "clean": _clean,
         "nightly": _nightly,
+        "phone": _phone,
         "end": _end,
     }
     return handlers[args.action](ctx, args)

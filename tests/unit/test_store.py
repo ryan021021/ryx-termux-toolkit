@@ -23,6 +23,19 @@ Conf dufs (0.43.0 Termux [aarch64])
 """
 
 
+INFO = """Package: nginx
+Installed-Size: 1628
+Version: 1.31.10
+Depends: libandroid-glob, pcre2 (>= 10)
+Size: 452516
+Description: Lightweight HTTP server
+Homepage: https://www.nginx.org
+
+Package: nginx
+Version: 1.0
+"""
+
+
 class FakeApt:
     """No lugar de `run_status`: guarda o que foi pedido e responde por programa."""
 
@@ -58,6 +71,44 @@ class CatalogueTest(unittest.TestCase):
                 command = " ".join(store.command(app, Path("/home")))
                 self.assertNotIn("0.0.0.0", command)  # noqa: S104 - é o que não pode aparecer
                 self.assertNotRegex(command, r"[{}]")
+
+    def test_conjuntos_so_tem_app_da_vitrine(self):
+        for kit in store.KITS.values():
+            with self.subTest(kit.id):
+                self.assertEqual(set(kit.apps) - set(store.CATALOGUE), set())
+                self.assertEqual(len(set(kit.apps)), len(kit.apps))
+        rows = {row["id"]: row for row in store.kits({"ollama"})}
+        self.assertEqual((rows["ia"]["missing"], store.kits(None)[0]["missing"]), (1, None))
+
+    def test_so_app_com_pagina_ganha_endereco_de_abrir(self):
+        rows = {row["id"]: row for row in store.overview(set(), {})}
+        self.assertIsNone(rows["postgresql"]["url"])
+        self.assertEqual(rows["postgresql"]["address"], "127.0.0.1:5432")
+        self.assertTrue(rows["gitea"]["url"])
+
+    def test_primeira_vez_cria_config_e_senha_e_nunca_mexe_de_novo(self):
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw)
+            for app in (x for x in store.APPS if x.web):
+                with self.subTest(app.id):
+                    store.prepare(app, home)
+                    for name, _ in app.web.files:
+                        path = store.data_dir(app, home) / name
+                        text = path.read_text(encoding="utf-8")
+                        self.assertNotRegex(text, r"[{}]")
+                        self.assertNotIn("0.0.0.0", text)  # noqa: S104
+                        if not IS_WINDOWS:
+                            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                        store.prepare(app, home)
+                        self.assertEqual(path.read_text(encoding="utf-8"), text)
+            secret = (home / "ryx-apps" / "gotify" / store.SECRET).read_text(encoding="utf-8")
+            self.assertGreaterEqual(len(secret), 20)
+            base = store.CATALOGUE["postgresql"]
+            self.assertEqual(store.prepare(base, home)[0], "initdb")
+            made = store.data_dir(base, home) / base.web.made
+            made.parent.mkdir()
+            made.touch()
+            self.assertIsNone(store.prepare(base, home))
 
     def test_nome_de_fora_nunca_vira_opcao(self):
         for bad in ("--reinstall", "-y", "a b", "a;id", "../x", "", "A", "a\n", "a" * 65):
@@ -103,6 +154,25 @@ class PlanTest(unittest.TestCase):
         with self.assertRaisesRegex(UserError, "só funciona no Termux"):
             shop(FakeApt(), {"pkg"}).change("install", "dufs")
 
+    def test_atualizacao_diz_de_qual_para_qual_e_protege_o_servidor(self):
+        found = shop(FakeApt()).updates()
+        self.assertEqual(found.versions, (("libuv", "1.50.0", "1.51.0"),))
+        with self.assertRaisesRegex(UserError, "openssh"):
+            shop(FakeApt((0, "Remv openssh [1]\n"))).updates()
+        with self.assertRaisesRegex(UserError, "pkg update"):
+            shop(FakeApt((100, ""))).updates()
+
+    def test_ficha_do_pacote(self):
+        apt = FakeApt()
+        apt.found = (0, INFO)
+        found = shop(apt).info("nginx")
+        self.assertEqual((found["version"], found["mb"], found["download_mb"]), ("1.31.10", 1, 1))
+        self.assertEqual(found["depends"], ["libandroid-glob", "pcre2"])
+        self.assertEqual(store.read_info("Homepage: javascript:x\nSize: ??\n")["site"], None)
+        apt.found = (100, "")
+        with self.assertRaisesRegex(UserError, "não está no repositório"):
+            shop(apt).info("nada")
+
     def test_busca_poe_o_nome_exato_primeiro_e_ignora_linha_estranha(self):
         apt = FakeApt()
         apt.found = (0, "libgit - x\ngit-lfs - y\ngit - controle\n--mau - z\n")
@@ -140,6 +210,57 @@ class CommandTest(unittest.TestCase):
         _, out = self.ryx("install", "dufs", True, True)
         self.assertEqual(self.ran, [["pkg", "install", "-y", "dufs"]])
         self.assertIn("ryx store serve dufs", out)
+
+    def test_conjunto_instala_so_o_que_falta(self):
+        self.apt.packages += "ii |ollama\n"
+        args = argparse.Namespace(action="kit", kit="ia", apply=False, yes=False)
+        cli.run(args, self.ctx)
+        self.assertEqual(self.ran, [])
+        args.apply = args.yes = True
+        cli.run(args, self.ctx)
+        self.assertEqual(self.ran, [["pkg", "install", "-y", "aichat"]])
+
+    def test_atualizar_confere_de_novo_com_a_lista_nova(self):
+        def update(action="update", go=True):
+            args = argparse.Namespace(action=action, apply=go, yes=go)
+            return cli.run(args, self.ctx)
+
+        update("updates", False)
+        update(go=False)
+        self.assertEqual(self.ran, [])
+        with mock.patch.object(cli, "_refresh", return_value=[]) as refresh:
+            self.assertEqual(update(), 0)
+        refresh.assert_called_once_with(self.ctx, {"libuv"})
+        self.assertEqual([x[1] for x in self.ran], ["update", "upgrade"])
+        self.ran.clear()
+        self.apt.plan = (0, "Remv python [3.13]\n")  # a lista nova tiraria o python
+        with self.assertRaisesRegex(UserError, "não tiro python"):
+            update()
+        self.assertEqual([x[1] for x in self.ran], ["update"])
+
+    def test_atualizacao_diaria_so_liga_com_as_duas_confirmacoes(self):
+        args = argparse.Namespace(action="auto", power="on", apply=True, yes=False)
+        cli.run(args, self.ctx)
+        self.assertFalse(cli.upkeep.nightly(self.ctx.paths, cli.upkeep.UPDATE)["on"])
+        args.yes = True
+        cli.run(args, self.ctx)
+        self.assertTrue(cli.upkeep.nightly(self.ctx.paths, cli.upkeep.UPDATE)["on"])
+
+    def test_preparo_que_falha_fica_de_lado(self):
+        folder = self.ctx.paths.home / "app"
+        (folder / "banco").mkdir(parents=True)
+        with (
+            mock.patch.object(cli.subprocess, "run", return_value=mock.Mock(returncode=1)),
+            self.assertRaisesRegex(UserError, "banco-incompleto"),
+        ):
+            cli._first_time(["initdb"], folder, "banco")
+        self.assertFalse((folder / "banco").exists())
+
+    def test_banco_conta_como_vivo_quando_a_porta_aceita(self):
+        base = store.CATALOGUE["valkey"]
+        with mock.patch.object(server, "port_open", side_effect=[True, False]):
+            self.assertTrue(cli.healthy(base, 0))
+            self.assertFalse(cli.healthy(base, 0))
 
     def test_instalado_nao_repete_e_ausente_nao_sai(self):
         self.assertIn("já está instalado", self.ryx("install", "nano", True, True)[1])
@@ -179,6 +300,16 @@ class ServeTest(RunitCase):
         self.assertIn("respondeu", out)
         with self.assertRaisesRegex(UserError, "cadastrado como serviço"):
             self.serve("dufs", action="remove")
+
+    def test_atualizado_so_religa_o_que_estava_no_ar(self):
+        self.serve("dufs")
+        before = self.unit.info("dufs").pid
+        self.assertEqual(cli._refresh(self.ctx, {"syncthing"}), [])
+        self.assertEqual(self.unit.info("dufs").pid, before)
+        self.assertEqual(cli._refresh(self.ctx, {"dufs"}), [])
+        self.assertNotEqual(self.unit.info("dufs").pid, before)
+        self.answer = False
+        self.assertEqual(cli._refresh(self.ctx, {"dufs"}), ["Dufs"])
 
     def test_no_ar_sem_responder_nao_vira_sucesso(self):
         self.answer = False

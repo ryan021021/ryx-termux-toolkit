@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import os
 import shutil
+import subprocess  # noqa: S404
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -232,6 +233,23 @@ def eyes(ctx: Context) -> guard.Eyes:
         Telegram(saved["token"]).send(saved["owner"], f"Servidor\n\n{text}")
         return True
 
+    started: list[subprocess.Popen[bytes]] = []
+
+    def update() -> None:
+        """Em outra sessão: a guarda pode reiniciar sem cortar o apt no meio."""
+        started[:] = [child for child in started if child.poll() is None]
+        if not started:
+            command = server.own_command("store", "update", "--apply", "--yes")
+            started.append(
+                subprocess.Popen(  # noqa: S603 — comando escrito aqui
+                    command,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+            )
+
     return guard.Eyes(
         services=unit.list,
         revive=lambda name: unit.act(name, "restart"),
@@ -241,6 +259,7 @@ def eyes(ctx: Context) -> guard.Eyes:
         backup=lambda facts, now: upkeep.run_nightly(
             ctx.paths, ctx.config.get("backup", "keep"), facts, now
         ),
+        update=lambda facts, now: upkeep.run_update(ctx.paths, facts, now, update),
     )
 
 

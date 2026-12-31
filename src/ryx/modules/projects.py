@@ -127,7 +127,11 @@ def _env(ctx: Context, args: argparse.Namespace) -> int:
         return 0
     value = None
     if not args.unset:
-        value = getpass.getpass("valor (não aparece): ") if sys.stdin.isatty() else input()
+        value = (
+            getpass.getpass("valor (não aparece): ")
+            if sys.stdin.isatty()
+            else (sys.stdin.readline().rstrip("\r\n"))
+        )
     projects.set_variable(ctx.paths, args.name, args.key, value)
     ctx.out("feito; vale quando ele religar: "
             f"ryx server restart {projects.service_name(args.name)} --apply --yes")  # fmt: skip

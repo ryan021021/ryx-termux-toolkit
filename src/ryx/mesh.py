@@ -51,6 +51,8 @@ MESSAGE_BODY: dict[str, tuple[str, ...]] = {
     "ping": (),
     "status": (),
     "capabilities": (),
+    "services": (),
+    "service": ("name", "action"),
     "submit": ("key", "kind", "args"),
     "take": ("models", "facts", "wait"),
     "done": ("key", "ok", "text", "model"),

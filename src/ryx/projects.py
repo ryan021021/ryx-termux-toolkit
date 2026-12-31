@@ -96,11 +96,24 @@ def _good(pair: tuple[str, Any]) -> bool:
     name, item = pair
     return bool(
         NAME_RE.fullmatch(name)
-        and isinstance(item["source"], str)
+        and all(isinstance(item[key], str) for key in ("source", "from"))
         and type(item["port"]) is int
         and isinstance(item["versions"], list)
-        and all(re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{4}", v["id"]) for v in item["versions"])
+        and all(map(_good_version, item["versions"]))
         and item["current"] in [None, *(v["id"] for v in item["versions"])]
+    )
+
+
+def _good_version(item: dict[str, Any]) -> bool:
+    command = item["command"]
+    return bool(
+        re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{4}", item["id"])
+        and type(item["at"]) is int
+        and isinstance(item["title"], str)
+        and isinstance(item["web"], bool | None)
+        and isinstance(command, list)
+        and command
+        and all(isinstance(part, str) for part in command)
     )
 
 

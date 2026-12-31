@@ -89,6 +89,16 @@ class MakeTest(AgentCase):
         with self.assertRaisesRegex(UserError, "formato inválido"):
             agents.load(self.paths)
 
+    def test_agente_com_campo_faltando_ou_torto_nao_derruba_a_lista(self):
+        good = agents.make("vigia", "llama", 60, task="oi", heavy=True)
+        path = agents.path_of(self.paths)
+        lost = {key: value for key, value in good.items() if key != "last_run"}
+        write(path, json.dumps({"version": agents.VERSION, "agents": [lost]}))
+        self.assertIsNone(agents.overview(self.paths)[0]["last_run"])  # é quem nunca rodou
+        write(path, json.dumps({"version": agents.VERSION, "agents": [{**good, "template": []}]}))
+        with self.assertRaisesRegex(UserError, "formato inválido"):
+            agents.overview(self.paths)
+
     def test_modelo_pronto_que_precisa_de_fonte_cobra(self):
         for name, item in agents.TEMPLATES.items():
             value = {"pagina": "https://exemplo.com/", "arquivo": "a.txt", "registro": "sshd",

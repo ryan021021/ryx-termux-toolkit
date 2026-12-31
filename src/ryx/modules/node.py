@@ -15,7 +15,17 @@ import time
 from pathlib import Path
 from typing import Any
 
-from ryx import __version__, accounts, brains, mesh, mesh_diag, mesh_help, mesh_tasks
+from ryx import (
+    __version__,
+    accounts,
+    brains,
+    fleet,
+    mesh,
+    mesh_diag,
+    mesh_help,
+    mesh_tasks,
+    phones,
+)
 from ryx.facts import measure_facts
 from ryx.mesh import MeshError
 from ryx.modules import UserError, add_apply_flags, report
@@ -29,6 +39,12 @@ from ryx.text import printable
 SPEC = ModuleSpec("node", "mesh pelo OpenSSH: identidade, pareamento, RPC tipado e tarefa remota")
 
 MODEL_TTL_S = 60.0
+FLEET_FACTS = (
+    ("battery_percent", "bateria", "%"),
+    ("temperature_c", "temperatura", " °C"),
+    ("mem_available_mb", "memória livre", " MB"),
+    ("disk_free_mb", "espaço livre", " MB"),
+)
 
 # Onde o sshd costuma guardar a chave de host ed25519 (Linux e Termux).
 HOST_KEY_CANDIDATES = ("/etc/ssh/ssh_host_ed25519_key.pub", "etc/ssh/ssh_host_ed25519_key.pub")
@@ -40,6 +56,15 @@ def _host_key_files(ctx: Context) -> list[Path]:
     if prefix:
         found.insert(0, Path(prefix) / HOST_KEY_CANDIDATES[1])
     return found
+
+
+def _host_key(ctx: Context) -> mesh.PublicKey | None:
+    for path in _host_key_files(ctx):
+        try:
+            return mesh.parse_public_key(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, MeshError):
+            continue
+    return None
 
 
 def _read_line(path: str, what: str) -> str:
@@ -74,14 +99,10 @@ def _identity(_args: argparse.Namespace, ctx: Context) -> int:
     ctx.out(f"node_id: {identity.node_id}")
     ctx.out(f"chave: {identity.key.line}")
     ctx.out(f"impressão digital: {identity.key.fingerprint}")
-    for path in _host_key_files(ctx):
-        try:
-            host_key = mesh.parse_public_key(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, MeshError):
-            continue
-        ctx.out(f"chave do sshd: {host_key.line} (de {path})")
+    host_key = _host_key(ctx)
+    if host_key is not None:
+        ctx.out(f"chave do sshd: {host_key.line}")
         ctx.out(f"impressão digital do sshd: {host_key.fingerprint}")
-        break
     else:
         ctx.out("chave do sshd: não encontrada (sem sshd, este nó só chama; não recebe)")
     return 0
@@ -164,6 +185,88 @@ def _revoke(args: argparse.Namespace, ctx: Context) -> int:
     return 0
 
 
+def _card(args: argparse.Namespace, ctx: Context) -> int:
+    from ryx.modules import server
+
+    identity = mesh.load_identity(ctx.paths)
+    if identity is None:
+        raise UserError("este nó ainda não tem identidade: rode ryx node init --apply")
+    host_key = _host_key(ctx)
+    address, mobile_only = server.network()
+    user = server.login_name()
+    if host_key is None or user is None:
+        raise UserError("sem sshd este aparelho não recebe; rode antes: ryx server setup")
+    if args.host is None and (address is None or mobile_only):
+        raise UserError("fora do Wi-Fi não há endereço para os outros; entre na mesma rede, ou "
+                        "diga o da sua VPN com --host")  # fmt: skip
+    name = args.name or phones.slug(phones.look(ctx.platform))
+    port = ctx.config.get("server", "ssh_port")
+    where = mesh.make_endpoint(args.host or str(address), port, user, host_key.line)
+    card = fleet.make_card(
+        {"id": identity.node_id, "name": name, "key": identity.key.line, "host": where.host,
+         "port": port, "user": user, "hostkey": host_key.line}
+    )  # fmt: skip
+    ctx.out(card)
+    ctx.out(f"conferência: {fleet.check_code(card)}")
+    ctx.out("no outro aparelho: ryx node join CARTÃO --check CONFERÊNCIA --apply --yes")
+    ctx.out("mande o cartão por onde quiser; leia a conferência nesta tela, não na mensagem")
+    return 0
+
+
+def _join(args: argparse.Namespace, ctx: Context) -> int:
+    """`pair` com os dados do cartão. A conferência cobre a chave, o endereço e a chave do sshd."""
+    found = fleet.read_card(args.card)
+    if not fleet.same_code(found["card"], args.check):
+        raise UserError("a conferência não bate com o cartão. Não pareie: copie o cartão de novo e "
+                        "leia a conferência na tela do outro aparelho")  # fmt: skip
+    asked = argparse.Namespace(
+        peer_id=found["id"], name=args.name or found["name"], pubkey=found["key"],
+        pubkey_file=None, fingerprint=mesh.parse_public_key(found["key"]).fingerprint,
+        host=found["host"], port=found["port"], user=found["user"], host_key=found["hostkey"],
+        host_key_file=None, call_only=args.call_only, accept_revoked_key=args.accept_revoked_key,
+        apply=args.apply, yes=args.yes,
+    )  # fmt: skip
+    code = _pair(asked, ctx)
+    if args.apply and args.yes and not args.call_only:
+        ctx.out("falta o contrário: mostre o cartão deste aparelho no outro, com ryx node card")
+    return code
+
+
+def _fleet(args: argparse.Namespace, ctx: Context) -> int:
+    found = fleet.look(ctx.paths)
+    if args.json:
+        ctx.out(json.dumps(found, ensure_ascii=False, sort_keys=True))
+        return 0
+    if not found:
+        ctx.out("nenhum outro aparelho com endereço; comece com: ryx node card")
+    for item in found:
+        ctx.out(f"{item['name']}: {'no ar' if item['online'] else 'fora do ar'}")
+        facts = item["facts"]
+        for key, title, unit in FLEET_FACTS:
+            if facts.get(key) is not None:
+                ctx.out(f"  {title}: {facts[key]}{unit}")
+        for service in item["services"] or []:
+            ctx.out(f"  serviço {service['name']}: {service['state']}")
+        if item["detail"]:
+            ctx.out(f"  {item['detail']}")
+    return 0 if all(item["online"] for item in found) else 1
+
+
+def _service(args: argparse.Namespace, ctx: Context) -> int:
+    peer = mesh.load_peers(ctx.paths).get(args.peer_id)
+    if peer is None or peer["state"] != "AUTHORIZED":
+        raise UserError(f"par não autorizado: {args.peer_id}")
+    decision = decide(Risk.SENSITIVE, args.apply, args.yes)
+    what = f"{args.order} {printable(args.name, 60)} em {peer['name']}"
+    if not decision.execute:
+        ctx.out(f"[simulação] {what} ({decision.reason})")
+        return 0
+    state = fleet.order(ctx.paths, args.peer_id, args.name, args.order)
+    ctx.logger.info("frota: %s", what)
+    ctx.out(f"{args.name} em {peer['name']}: {state}")
+    return 0
+
+
 def _presence(ctx: Context, peer_id: str) -> str:
     state, age = mesh_tasks.presence(ctx.paths, peer_id)
     return f"{state} (última resposta: {'nunca' if age is None else f'há {age} s'})"
@@ -186,6 +289,8 @@ def _list(_args: argparse.Namespace, ctx: Context) -> int:
             line += " só este aparelho chama"
         if mesh_tasks.may_help(peer_id, peer):
             line += " pode responder por este nó"
+        if mesh_tasks.may_control(peer_id, peer):
+            line += " pode comandar serviços daqui"
         ctx.out(line)
         if endpoint:
             ctx.out(f"  {_presence(ctx, peer_id)}")
@@ -198,6 +303,8 @@ def _rpc(args: argparse.Namespace, ctx: Context) -> int:
     O par só vê a resposta em JSON. O motivo completo vai para o log deste nó, nunca para o stderr
     da conexão.
     """
+    from ryx.modules import server
+
     caught: list[Exception] = []
     try:
         if args.key is None:
@@ -210,6 +317,7 @@ def _rpc(args: argparse.Namespace, ctx: Context) -> int:
                 ctx.paths, __version__, ctx.platform.is_termux, ctx.config.get("worker", "profile")
             )
             handlers |= mesh_help.handlers(ctx.paths)
+            handlers |= fleet.handlers(ctx.paths, lambda: server.runit(ctx))
             reply = mesh.handle_rpc(
                 ctx.paths, args.peer, raw, __version__,
                 handlers=handlers, key=args.key, on_error=caught.append,
@@ -265,6 +373,14 @@ def _grant(args: argparse.Namespace, ctx: Context) -> int:
         mesh_tasks.grant(ctx.paths, args.peer_id, args.kind)
         ctx.out(f"{peer['name']} ({args.peer_id}) pode responder por este nó")
         ctx.out("nele, rode: ryx node assist")
+        return 0
+    if args.kind == mesh_tasks.SERVICES:
+        if not decision.execute:
+            ctx.out(f"[simulação] deixar {peer['name']} ({args.peer_id}) ver os serviços daqui e "
+                    f"ligar, parar ou religar os criados pelo ryx ({decision.reason})")  # fmt: skip
+            return 0
+        mesh_tasks.grant(ctx.paths, args.peer_id, args.kind)
+        ctx.out(f"{peer['name']} ({args.peer_id}) pode comandar os serviços do ryx neste nó")
         return 0
     if not decision.execute:
         ctx.out(
@@ -490,6 +606,23 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     host_keys.add_argument("--host-key", help="chave de host do sshd do par")
     host_keys.add_argument("--host-key-file", help="arquivo com a chave de host do sshd do par")
     add_apply_flags(pair)
+    card = actions.add_parser("card", help="cartão de uma linha, para parear outro aparelho")
+    card.add_argument("--name", help="como este aparelho aparece no outro (padrão: marca e modelo)")
+    card.add_argument("--host", help="endereço deste aparelho, se não for o do Wi-Fi")
+    join = actions.add_parser("join", help="pareia com o cartão de outro aparelho")
+    join.add_argument("card", help="a linha que começa com ryx1.")
+    join.add_argument("--check", required=True, help="a conferência lida na tela do outro")
+    join.add_argument("--name", help="outro apelido para ele aqui")
+    join.add_argument("--call-only", action="store_true", help="ele não ganha entrada aqui")
+    join.add_argument("--accept-revoked-key", action="store_true", help="aceita par já revogado")
+    add_apply_flags(join)
+    view = actions.add_parser("fleet", help="todos os aparelhos de uma vez: medidas e serviços")
+    view.add_argument("--json", action="store_true")
+    service = actions.add_parser("service", help="liga, para ou religa um serviço de outro")
+    service.add_argument("peer_id")
+    service.add_argument("order", choices=fleet.ACTIONS)
+    service.add_argument("name")
+    add_apply_flags(service)
     revoke = actions.add_parser("revoke", help="revoga um par e tira a chave dele")
     revoke.add_argument("peer_id")
     add_apply_flags(revoke)
@@ -535,6 +668,10 @@ _HANDLERS = {
     "init": _init,
     "identity": _identity,
     "pair": _pair,
+    "card": _card,
+    "join": _join,
+    "fleet": _fleet,
+    "service": _service,
     "revoke": _revoke,
     "list": _list,
     "rpc": _rpc,

@@ -75,6 +75,16 @@ class ShelfTest(FilesCase):
         with self.assertRaises(UserError):
             files.read_text(self.paths, "arquivos", "f")
 
+    def test_pasta_no_lugar_do_texto_e_recusada(self):
+        (self.box / "casa").mkdir()
+        for work in (
+            lambda: files.read_text(self.paths, "arquivos", "casa"),
+            lambda: files.save_text(self.paths, "arquivos", "casa", "oi", ""),
+        ):
+            with self.assertRaises(UserError):
+                work()
+        self.assertEqual([x.name for x in self.box.iterdir()], ["casa"])
+
     def test_so_grava_onde_nao_ha_programa(self):
         for shelf in ("projetos", "apps", "respostas"):
             with self.subTest(shelf), self.assertRaisesRegex(UserError, "só para ver"):
@@ -86,7 +96,7 @@ class ShelfTest(FilesCase):
     def test_envio_que_para_no_meio_nao_deixa_nada(self):
         with self.assertRaisesRegex(UserError, "parou no meio"):
             files.receive(self.paths, "arquivos", "x", 100, io.BytesIO(b"abc").read)
-        with self.assertRaises(UserError):
+        with self.assertRaises(ConnectionError):
             files.receive(
                 self.paths, "arquivos", "x", 9, mock.Mock(side_effect=ConnectionError("caiu"))
             )
@@ -185,6 +195,21 @@ class UpkeepTest(FilesCase):
             self.assertIn("não deu certo", upkeep.run_nightly(self.paths, 3, facts, now))
             self.assertIsNone(upkeep.run_nightly(self.paths, 3, facts, now + 60))
         self.assertEqual(upkeep.nightly(self.paths)["last"], 0)
+
+    def test_atualizacao_diaria_so_quando_a_pessoa_liga_e_longe_da_bateria(self):
+        now, start = 10_000_000, mock.Mock()
+        plugged, away = Facts(charging=True), Facts(charging=False, battery_percent=90)
+        self.assertIsNone(upkeep.run_update(self.paths, plugged, now, start))
+        upkeep.set_nightly(self.paths, True, upkeep.UPDATE)
+        self.assertFalse(upkeep.nightly(self.paths)["on"])  # um não liga o outro
+        self.assertIsNone(upkeep.run_update(self.paths, away, now, start))
+        start.assert_not_called()
+        self.assertIn("começou", upkeep.run_update(self.paths, plugged, now, start))
+        self.assertIsNone(upkeep.run_update(self.paths, plugged, now + 3600 * 2, start))
+        start.assert_called_once()
+        start.side_effect = OSError("sem processo")
+        later = now + upkeep.DAY_S
+        self.assertIn("não deu certo", upkeep.run_update(self.paths, plugged, later, start))
 
     @unittest.skipIf(IS_WINDOWS, "precisa de /proc")
     def test_encerra_so_o_que_pode(self):

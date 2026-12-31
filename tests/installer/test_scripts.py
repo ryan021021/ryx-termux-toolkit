@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from importlib.util import find_spec
 from pathlib import Path
 
 from ryx import boot
@@ -97,6 +98,7 @@ class ScriptTestCase(unittest.TestCase):
 
 
 class InstallTest(ScriptTestCase):
+    @unittest.skipUnless(find_spec("pip"), "este Python veio sem pip, e o instalador precisa dele")
     def test_dry_run_nao_grava_nada(self):
         code, out, _ = self.sh("install.sh", "--dry-run")
         self.assertEqual(code, 0)

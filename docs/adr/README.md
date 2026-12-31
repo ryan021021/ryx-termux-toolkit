@@ -31,3 +31,4 @@ Mudar uma decisão aceita exige ADR nova que aponte a antiga.
 | [0024](0024-servidor-sempre-ligado.md) | Servidor sempre ligado, com uma guarda | ACEITA (reinício real pendente) |
 | [0025](0025-arquivos-do-servidor.md) | Arquivos do servidor, em prateleiras | ACEITA |
 | [0026](0026-projetos-no-ar.md) | Projetos seus no ar, com volta automática | ACEITA (npm e git no aparelho pendentes) |
+| [0027](0027-varios-celulares-um-servidor.md) | Vários celulares, um servidor | ACEITA (dois celulares reais pendentes) |

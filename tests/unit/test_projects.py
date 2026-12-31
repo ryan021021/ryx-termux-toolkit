@@ -75,6 +75,20 @@ class PublishTest(ProjectsCase):
         with self.assertRaisesRegex(UserError, "anterior guardada"):
             projects.rollback(self.paths, "site", self.hands)
 
+    def test_registro_sem_um_campo_e_recusado_em_vez_de_quebrar_a_tela(self):
+        write(self.source / "index.html", "um")
+        self.deploy()
+        path = projects.state_path(self.paths)
+        good = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(len(projects.overview(self.paths)), 1)
+        for key in ("from", "title", "web", "at", "command"):
+            bad = json.loads(json.dumps(good))
+            item = bad["projects"]["site"]
+            (item if key in item else item["versions"][0]).pop(key)
+            write(path, json.dumps(bad))
+            with self.subTest(key), self.assertRaisesRegex(UserError, "formato inválido"):
+                projects.overview(self.paths)
+
     def test_versao_quebrada_nao_derruba_a_que_funciona(self):
         write(self.source / "index.html", "bom")
         port = self.deploy()["port"]

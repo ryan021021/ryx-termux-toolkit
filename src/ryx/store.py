@@ -9,7 +9,9 @@
 
 from __future__ import annotations
 
+import os
 import re
+import secrets
 import shutil
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -17,10 +19,11 @@ from pathlib import Path
 
 from ryx.modules import UserError
 from ryx.platform import run_status
+from ryx.text import printable
 
 PACKAGE_RE = re.compile(r"[a-z0-9][a-z0-9+.-]{0,63}")
 QUERY_RE = re.compile(r"[\w][\w +.-]{0,59}")
-LINE_RE = re.compile(r"(Inst|Remv) (\S+)(?: \[([^\]]*)\])?")
+LINE_RE = re.compile(r"(Inst|Remv) (\S+)(?: \[([^\]]*)\])?(?: \((\S+))?")
 READ_TIMEOUT_S = 60.0
 MAX_FOUND = 60
 MAX_SAID = 12  # nomes por linha do plano
@@ -36,12 +39,17 @@ Status = Callable[..., "tuple[int, str] | None"]
 
 @dataclass(frozen=True)
 class Web:
-    """Como o app fica no ar. `{home}` e `{data}` viram pastas deste aparelho."""
+    """Como o app fica no ar. `{home}`, `{data}` e `{prefix}` viram pastas deste aparelho."""
 
     port: int
     argv: tuple[str, ...]
     health: str = "/"
     note: str = ""
+    page: bool = True  # False: banco ou fila, que outro programa usa pela porta
+    folders: tuple[str, ...] = ()
+    files: tuple[tuple[str, str], ...] = ()  # escritos só na primeira vez; `{secret}` é sorteado
+    setup: tuple[str, ...] = ()  # roda uma vez, antes de abrir
+    made: str = ""  # o que `setup` deixa pronto; se já existe, ele não roda
 
 
 @dataclass(frozen=True)
@@ -63,14 +71,32 @@ AI, WEB, FILES = "Inteligência artificial", "Servidores e páginas", "Arquivos 
 CODE, DATA, NET = "Programar", "Bancos de dados", "Rede"
 SHELL, FUN = "Terminal melhor", "Jogos e diversão"
 
+SECRET = "senha.txt"  # noqa: S105 — nome do arquivo, dentro da pasta do app
+
+
+def _forge(port: int) -> str:
+    """Config do Gitea e do Forgejo. O primeiro que se cadastra vira o administrador."""
+    return (
+        "RUN_MODE = prod\nWORK_PATH = {data}\n\n[server]\nPROTOCOL = http\nHTTP_ADDR = 127.0.0.1\n"
+        f"HTTP_PORT = {port}\nROOT_URL = http://localhost:{port}/\nDISABLE_SSH = true\n"
+        "OFFLINE_MODE = true\n\n[database]\nDB_TYPE = sqlite3\nPATH = {data}/banco.db\n\n"
+        "[security]\nINSTALL_LOCK = true\nSECRET_KEY = {secret}\n"
+    )
+
+
+FORGE_NOTE = "O primeiro cadastro vira o administrador: faça o seu assim que abrir."
+OPEN_NOTE = "Sem senha: qualquer app deste celular alcança. Não ponha na internet."
+
 APPS = (
     App("ollama", "Ollama", AI, "Baixa e roda modelos de IA no próprio celular.", 62,
         start="ollama run qwen3:0.6b", web=Web(11434, ("env", "OLLAMA_HOST=127.0.0.1:11434",
         "ollama", "serve"), note="Modelo grande esquenta o celular e gasta memória.")),
-    App("llama-cpp", "llama.cpp", AI, "Motor leve para modelos GGUF, com o llama-server.", 23,
+    App("llama-cpp", "llama.cpp", AI, "Motor leve para modelos GGUF, com o llama-server.", 30,
         start="llama-server --help"),
     App("codex", "Codex CLI", AI, "Agente de programação da OpenAI. Usa a sua conta.", 361,
         start="codex"),
+    App("opencode", "OpenCode", AI, "Agente de programação aberto, com a IA que você quiser.", 109,
+        start="opencode"),
     App("aichat", "AIChat", AI, "Conversa no terminal com muitos provedores de IA.", 11,
         start="aichat"),
     App("dufs", "Dufs", WEB, "Manda e baixa arquivos do celular pelo navegador.", 4,
@@ -88,15 +114,40 @@ APPS = (
     App("darkhttpd", "darkhttpd", WEB, "O menor servidor de páginas que existe.", 1,
         web=Web(8086, ("darkhttpd", "{data}", "--port", "8086", "--addr", "127.0.0.1"))),
     App("nginx", "nginx", WEB, "Servidor web e porta de entrada para outros.", 2),
-    App("gitea", "Gitea", WEB, "Seu próprio GitHub, no celular.", 124, start="gitea web"),
+    App("gitea", "Gitea", WEB, "Seu próprio GitHub, no celular.", 128,
+        web=Web(3001, ("gitea", "web", "--config", "{data}/app.ini"), "/api/healthz", FORGE_NOTE,
+        files=(("app.ini", _forge(3001)),))),
     App("forgejo", "Forgejo", WEB, "Seu próprio GitHub, mantido pela comunidade.", 123,
-        start="forgejo web"),
+        web=Web(3002, ("forgejo", "web", "--config", "{data}/app.ini"), "/api/healthz", FORGE_NOTE,
+        files=(("app.ini", _forge(3002)),))),
+    App("gotify", "Gotify", WEB, "Central de avisos: seus programas mandam, você recebe.", 66,
+        web=Web(8091, ("env", "GOTIFY_SERVER_LISTENADDR=127.0.0.1", "GOTIFY_SERVER_PORT=8091",
+        "GOTIFY_DEFAULTUSER_PASS_FILE={data}/senha.txt", "gotify"), "/health",
+        "Entre com admin e a senha que está em ryx-apps/gotify/senha.txt.", folders=("data",),
+        files=((SECRET, "{secret}"),))),
+    App("mailpit", "Mailpit", WEB, "Caixa de e-mail de mentira, para testar os seus programas.", 26,
+        web=Web(8025, ("mailpit", "--listen", "127.0.0.1:8025", "--smtp", "127.0.0.1:1025",
+        "--database", "{data}/mailpit.db", "--disable-version-check"), "/livez", OPEN_NOTE)),
+    App("grafana", "Grafana", WEB, "Gráficos e painéis de qualquer medida.", 734,
+        web=Web(3003, ("grafana", "server", "--homepath", "{prefix}/share/grafana",
+        "cfg:server.http_addr=127.0.0.1", "cfg:server.http_port=3003",
+        "cfg:paths.data={data}/dados",
+        "cfg:paths.logs={data}/registros", "cfg:paths.plugins={data}/extras",
+        "cfg:analytics.reporting_enabled=false", "cfg:analytics.check_for_updates=false"),
+        "/api/health", "Entre com admin e admin; ele pede uma senha nova na hora.")),
+    App("lighttpd", "lighttpd", WEB, "Servidor de páginas leve.", 1),
+    App("haproxy", "HAProxy", WEB, "Divide as visitas entre vários servidores.", 6),
+    App("goaccess", "GoAccess", WEB, "Lê o registro do seu site e mostra as visitas.", 2,
+        start="goaccess --help"),
+    App("zola", "Zola", WEB, "Gera sites rápidos a partir de texto.", 43, start="zola --help"),
+    App("mdbook", "mdBook", WEB, "Transforma textos num livro com página.", 11,
+        start="mdbook --help"),
     App("miniflux", "Miniflux", WEB, "Leitor de notícias. Precisa do PostgreSQL.", 24),
     App("hugo", "Hugo", WEB, "Gera sites completos a partir de texto.", 63, start="hugo help"),
     App("navidrome", "Navidrome", FILES, "O seu Spotify, com as suas músicas.", 70,
         web=Web(4533, ("navidrome", "--address", "127.0.0.1", "--port", "4533", "--musicfolder",
         "{data}/musicas", "--datafolder", "{data}/dados"), "/ping",
-        "Ponha as músicas em ryx-apps/navidrome/musicas.")),
+        "Ponha as músicas em ryx-apps/navidrome/musicas.", folders=("musicas", "dados"))),
     App("jellyfin-server", "Jellyfin", FILES, "O seu Netflix, com os seus vídeos.", 110),
     App("ffmpeg", "FFmpeg", FILES, "Converte e corta qualquer vídeo ou áudio.", 38,
         start="ffmpeg -help"),
@@ -106,7 +157,23 @@ APPS = (
     App("restic", "restic", FILES, "Backup criptografado e rápido.", 51, start="restic help"),
     App("aria2", "aria2", FILES, "Baixador com várias conexões e torrent.", 3,
         start="aria2c --help"),
-    App("transmission", "Transmission", FILES, "Cliente de torrent.", 13),
+    App("transmission", "Transmission", FILES, "Baixa torrent e mostra tudo numa página.", 13,
+        web=Web(9091, ("transmission-daemon", "--foreground", "--config-dir", "{data}/config",
+        "--download-dir", "{data}/baixados", "--port", "9091", "--rpc-bind-address", "127.0.0.1",
+        "--allowed", "127.0.0.1"), "/transmission/web/",
+        "Os arquivos ficam em ryx-apps/transmission/baixados. Troca dados com outras pessoas.",
+        folders=("config", "baixados"))),
+    App("borgbackup", "Borg", FILES, "Backup que só guarda o que mudou.", 2, start="borg --help"),
+    App("rsync", "rsync", FILES, "Copia pastas entre aparelhos, só o que mudou.", 1,
+        start="rsync --help"),
+    App("pandoc", "Pandoc", FILES, "Converte documento de um formato para outro.", 272,
+        start="pandoc --help"),
+    App("imagemagick", "ImageMagick", FILES, "Converte e edita imagens em lote.", 18,
+        start="magick -help"),
+    App("tesseract", "Tesseract", FILES, "Lê o texto que está dentro de uma foto.", 28,
+        start="tesseract --help"),
+    App("mc", "Midnight Commander", FILES, "Dois painéis para mover e copiar arquivos.", 3,
+        start="mc"),
     App("croc", "croc", FILES, "Manda arquivo de um aparelho para outro com um código.", 22,
         start="croc --help"),
     App("yazi", "Yazi", FILES, "Gerenciador de arquivos em tela cheia.", 31, start="yazi"),
@@ -122,28 +189,74 @@ APPS = (
     App("rust", "Rust", CODE, "Linguagem Rust e o cargo.", 572, start="cargo --version"),
     App("ruby", "Ruby", CODE, "Linguagem Ruby.", 45, start="irb"),
     App("php", "PHP", CODE, "Linguagem PHP, para sites.", 80, start="php -v"),
+    App("nodejs-lts", "Node.js", CODE, "JavaScript no servidor, versão estável.", 46,
+        start="node --version"),
+    App("bun", "Bun", CODE, "JavaScript rápido, com tudo incluído.", 131, start="bun --help"),
+    App("deno", "Deno", CODE, "JavaScript e TypeScript com permissões.", 96, start="deno --help"),
+    App("openjdk-21", "Java 21", CODE, "Java, para programas e servidores de jogo.", 243,
+        start="java --version"),
+    App("helix", "Helix", CODE, "Editor moderno, pronto para usar.", 35, start="hx"),
+    App("gitui", "GitUI", CODE, "Git em tela cheia, muito leve.", 7, start="gitui"),
+    App("just", "just", CODE, "Guarda os comandos do seu projeto.", 5, start="just --help"),
     App("uv", "uv", CODE, "Projetos e pacotes Python em segundos.", 34, start="uv --help"),
     App("proot-distro", "Linux completo", CODE, "Instala Debian ou Ubuntu dentro do Termux.", 2,
         start="proot-distro list"),
     App("postgresql", "PostgreSQL", DATA, "Banco de dados completo.", 30,
-        start="initdb --help"),
-    App("mariadb", "MariaDB", DATA, "Banco compatível com o MySQL.", 193),
+        web=Web(5432, ("postgres", "-D", "{data}/banco", "-h", "127.0.0.1", "-p", "5432", "-k",
+        "{data}"), note="Usuário ryx, senha em ryx-apps/postgresql/senha.txt.", page=False,
+        files=((SECRET, "{secret}"),),
+        setup=("initdb", "-D", "{data}/banco", "--username=ryx", "--auth-local=trust",
+        "--auth-host=scram-sha-256", "--pwfile={data}/senha.txt", "--encoding=UTF8", "--locale=C"),
+        made="banco/PG_VERSION")),
+    App("mariadb", "MariaDB", DATA, "Banco compatível com o MySQL.", 193,
+        web=Web(3306, ("mariadbd", "--datadir={data}/banco", "--bind-address=127.0.0.1",
+        "--port=3306", "--socket={data}/mariadb.sock"), page=False,
+        note="Para entrar: mariadb --socket ~/ryx-apps/mariadb/mariadb.sock",
+        setup=("mariadb-install-db", "--datadir={data}/banco", "--skip-test-db"),
+        made="banco/mysql")),
     App("sqlite", "SQLite", DATA, "Banco num arquivo só.", 2, start="sqlite3 --help"),
+    App("duckdb", "DuckDB", DATA, "Consulta planilha e arquivo grande como banco.", 51,
+        start="duckdb --help"),
     App("redis", "Redis", DATA, "Memória rápida para filas e cache.", 4,
-        start="redis-server --bind 127.0.0.1"),
+        web=Web(6380, ("redis-server", "--bind", "127.0.0.1", "--port", "6380", "--dir", "{data}",
+        "--appendonly", "yes"), note=OPEN_NOTE, page=False)),
     App("valkey", "Valkey", DATA, "Continuação livre do Redis.", 5,
-        start="valkey-server --bind 127.0.0.1"),
+        web=Web(6379, ("valkey-server", "--bind", "127.0.0.1", "--port", "6379", "--dir", "{data}",
+        "--appendonly", "yes"), note=OPEN_NOTE, page=False)),
+    App("memcached", "Memcached", DATA, "Cache simples na memória.", 1,
+        web=Web(11211, ("memcached", "-l", "127.0.0.1", "-p", "11211", "-U", "0"), note=OPEN_NOTE,
+        page=False)),
     App("mosquitto", "Mosquitto", NET, "Central de mensagens para casa inteligente.", 1,
-        start="mosquitto -p 1883"),
+        web=Web(1883, ("mosquitto", "-p", "1883"), page=False,
+        note="Assim só atende este celular. Para a casa toda, precisa de config com senha.")),
+    App("frp", "frp", NET, "Leva um servidor seu para fora, pela sua própria máquina.", 38,
+        start="frpc --help"),
     App("cloudflared", "cloudflared", NET, "Túnel da Cloudflare. Põe na internet o que você abrir.",
         28, start="cloudflared tunnel --help"),
     App("wireguard-tools", "WireGuard", NET, "Ferramentas de VPN. O túnel usa o app do Android.", 1,
         start="wg help"),
-    App("tor", "Tor", NET, "Rede anônima.", 29, start="tor --help"),
+    App("tor", "Tor", NET, "Rede anônima, pela porta 9050.", 29,
+        web=Web(9050, ("tor", "--SocksPort", "127.0.0.1:9050", "--DataDirectory", "{data}/tor"),
+        note="Aponte o programa para o SOCKS em 127.0.0.1:9050.", page=False)),
+    App("speedtest-go", "Teste de velocidade", NET, "Mede a sua internet no terminal.", 9,
+        start="speedtest-go"),
+    App("gping", "gping", NET, "Ping com gráfico.", 2, start="gping 1.1.1.1"),
+    App("httpie", "HTTPie", NET, "Testa API com comandos simples.", 1, start="http --help"),
+    App("websocat", "websocat", NET, "Conversa com WebSocket pelo terminal.", 3,
+        start="websocat --help"),
     App("nmap", "Nmap", NET, "Mostra o que está ligado na sua rede.", 27, start="nmap --help"),
     App("mosh", "Mosh", NET, "SSH que aguenta sinal ruim.", 1, start="mosh --help"),
     App("tmux", "tmux", SHELL, "Várias janelas que continuam abertas.", 1, start="tmux"),
     App("zellij", "Zellij", SHELL, "Janelas com atalhos na tela.", 52, start="zellij"),
+    App("htop", "htop", SHELL, "O que está rodando, ao vivo.", 1, start="htop"),
+    App("ripgrep", "ripgrep", SHELL, "Acha texto em milhares de arquivos na hora.", 4,
+        start="rg --help"),
+    App("fd", "fd", SHELL, "Acha arquivo pelo nome, rápido.", 3, start="fd --help"),
+    App("eza", "eza", SHELL, "Lista de arquivos com cores e ícones.", 2, start="eza"),
+    App("duf", "duf", SHELL, "Espaço livre em tabela.", 4, start="duf"),
+    App("jq", "jq", SHELL, "Lê e transforma JSON.", 1, start="jq --help"),
+    App("atuin", "Atuin", SHELL, "Histórico do terminal com busca.", 68, start="atuin --help"),
+    App("nushell", "Nushell", SHELL, "Terminal que entende tabelas.", 67, start="nu"),
     App("fish", "fish", SHELL, "Terminal que completa sozinho.", 34, start="fish"),
     App("starship", "Starship", SHELL, "Linha de comando bonita e informativa.", 9,
         start="starship --help"),
@@ -164,6 +277,37 @@ APPS = (
     App("bsd-games", "Jogos clássicos", FUN, "Dezenas de jogos de texto do Unix.", 1),
 )  # fmt: skip
 CATALOGUE = {app.id: app for app in APPS}
+
+
+@dataclass(frozen=True)
+class Kit:
+    """Vários apps de uma vez, para um objetivo."""
+
+    id: str
+    name: str
+    about: str
+    apps: tuple[str, ...]
+
+
+KITS = {
+    kit.id: kit
+    for kit in (
+        Kit("ia", "IA no celular", "Modelos rodando aqui dentro e conversa no terminal.",
+            ("ollama", "aichat")),
+        Kit("site", "Site no ar", "Páginas, banco com login e a saída para a internet.",
+            ("caddy", "pocketbase", "cloudflared")),
+        Kit("programar", "Programar", "Editor, Git em tela cheia, GitHub e JavaScript.",
+            ("neovim", "lazygit", "gh", "nodejs-lts", "ripgrep", "fd")),
+        Kit("midia", "Música e vídeo", "O seu Spotify, conversor e downloads.",
+            ("navidrome", "ffmpeg", "transmission")),
+        Kit("casa", "Casa e avisos", "Mensagens da casa, avisos e pastas sincronizadas.",
+            ("mosquitto", "gotify", "syncthing")),
+        Kit("dados", "Bancos de dados", "Banco completo, cache e consultas.",
+            ("postgresql", "valkey", "sqlite", "duckdb")),
+        Kit("terminal", "Terminal turbinado", "Janelas, busca, cores e linha de comando bonita.",
+            ("tmux", "fish", "starship", "fzf", "bat", "zoxide", "eza", "htop")),
+    )
+}  # fmt: skip
 
 
 def find(app_id: str) -> App:
@@ -188,6 +332,7 @@ class Change:
     adds: tuple[str, ...]
     updates: tuple[str, ...]
     drops: tuple[str, ...]
+    versions: tuple[tuple[str, str, str], ...] = ()  # (pacote, de, para) do que atualiza
 
     def lines(self) -> list[str]:
         parts = (("entra", self.adds), ("atualiza", self.updates), ("sai", self.drops))
@@ -200,13 +345,40 @@ class Change:
 
 
 def read_change(out: str) -> Change:
-    adds, updates, drops = [], [], []
+    adds, updates, drops, versions = [], [], [], []
     for line in out.splitlines():
         match = LINE_RE.match(line)
         if match:
-            kind, name, old = match.groups()
+            kind, name, old, new = match.groups()
             (drops if kind == "Remv" else updates if old is not None else adds).append(name)
-    return Change(tuple(adds), tuple(updates), tuple(drops))
+            if kind == "Inst" and old is not None:
+                versions.append((name, old, new or ""))
+    return Change(tuple(adds), tuple(updates), tuple(drops), tuple(versions))
+
+
+INFO = {"Version": "version", "Homepage": "site", "Depends": "depends", "Maintainer": "keeper",
+        "Description": "about", "Installed-Size": "size", "Size": "download"}  # fmt: skip
+
+
+def read_info(out: str) -> dict[str, object]:
+    """A primeira ficha do `apt-cache show`: a versão que seria instalada."""
+    found: dict[str, object] = {}
+    for line in out.partition("\n\n")[0].splitlines():
+        key, colon, value = line.partition(":")
+        if colon and key in INFO:
+            found[INFO[key]] = printable(value.strip(), 400)
+    size, download = str(found.get("size", "")), str(found.get("download", ""))
+    depends = [part.split()[0] for part in str(found.get("depends", "")).split(",") if part.strip()]
+    site = str(found.get("site", ""))
+    return {
+        "version": found.get("version"),
+        "about": found.get("about"),
+        "keeper": found.get("keeper"),
+        "site": site if site.startswith(("https://", "http://")) else None,
+        "mb": max(1, int(size) // 1024) if size.isdecimal() else None,
+        "download_mb": max(1, int(download) // 1024**2) if download.isdecimal() else None,
+        "depends": depends[:40],
+    }
 
 
 class Store:
@@ -237,10 +409,36 @@ class Store:
         rows = (line.partition("|") for line in found[1].splitlines())
         return {name.strip() for state, _, name in rows if state.startswith("ii")}
 
-    def change(self, verb: str, package: str) -> Change:
+    def info(self, package: str) -> dict[str, object]:
+        """A ficha do pacote na lista que o aparelho já baixou."""
+        if self._which("apt-cache") is None:
+            raise UserError("a loja só funciona no Termux, com o pkg")
+        code, out = self._read("apt-cache", "show", "--", package)
+        if code != 0 or not out:
+            raise UserError(f"{package} não está no repositório do Termux")
+        return read_info(out)
+
+    def updates(self) -> Change:
+        """O que uma atualização faria, com a lista que o aparelho já baixou."""
+        self.require()
+        code, out = self._read("apt-get", "-s", "-q", "dist-upgrade")
+        if code != 0:
+            raise UserError("o apt não conseguiu montar a atualização; confira com: pkg update")
+        found = read_change(out)
+        self._keep(found)
+        return found
+
+    @staticmethod
+    def _keep(found: Change) -> None:
+        locked = sorted(PROTECTED & set(found.drops))
+        if locked:
+            raise UserError(f"não tiro {', '.join(locked)}: o servidor depende disso")
+
+    def change(self, verb: str, *packages: str) -> Change:
         """Pergunta ao apt, sem baixar nem gravar nada."""
         self.require()
-        code, out = self._read("apt-get", "-s", "-q", verb, package)
+        package = ", ".join(packages)
+        code, out = self._read("apt-get", "-s", "-q", verb, *packages)
         if code != 0:
             raise UserError(
                 f"o Termux não tem como fazer isso com {package}; confira o nome na busca, ou "
@@ -251,9 +449,7 @@ class Store:
             raise UserError(
                 f"instalar {package} apagaria {', '.join(found.drops[:5])}; não faço isso sozinho"
             )
-        locked = sorted(PROTECTED & set(found.drops))
-        if locked:
-            raise UserError(f"não tiro {', '.join(locked)}: o servidor depende disso")
+        self._keep(found)
         return found
 
     def search(self, text: str) -> list[tuple[str, str]]:
@@ -275,11 +471,44 @@ def data_dir(app: App, home: Path) -> Path:
     return home / "ryx-apps" / app.id
 
 
+def _fill(app: App, home: Path, parts: tuple[str, ...]) -> list[str]:
+    places = {
+        "data": str(data_dir(app, home)),
+        "home": str(home),
+        "prefix": os.environ.get("PREFIX", "/data/data/com.termux/files/usr"),
+    }
+    return [part.format_map(places) if "{" in part else part for part in parts]
+
+
 def command(app: App, home: Path) -> list[str]:
     if app.web is None:
         raise UserError(f"{app.name} não tem página própria; abra pelo terminal")
-    places = {"data": str(data_dir(app, home)), "home": str(home)}
-    return [part.format_map(places) if "{" in part else part for part in app.web.argv]
+    return _fill(app, home, app.web.argv)
+
+
+def prepare(app: App, home: Path) -> list[str] | None:
+    """Cria a pasta e os arquivos da primeira vez, sem tocar nos que já existem.
+
+    Devolve o comando que ainda falta rodar antes de abrir, se houver.
+    """
+    if app.web is None:
+        return None
+    folder = data_dir(app, home)
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    for name in app.web.folders:
+        (folder / name).mkdir(exist_ok=True, mode=0o700)
+    for name, text in app.web.files:
+        body = text.replace("{data}", str(folder)).replace("{secret}", secrets.token_urlsafe(18))
+        flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+        try:
+            fd = os.open(folder / name, flags, 0o600)
+        except FileExistsError:
+            continue
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            handle.write(body)
+    if app.web.setup and not (folder / app.web.made).exists():
+        return _fill(app, home, app.web.setup)
+    return None
 
 
 def manifest(app: App) -> dict[str, object]:
@@ -304,6 +533,22 @@ def manifest(app: App) -> dict[str, object]:
     }
 
 
+def kits(installed: set[str] | None) -> list[dict[str, object]]:
+    return [
+        {
+            "id": kit.id,
+            "name": kit.name,
+            "about": kit.about,
+            "apps": [CATALOGUE[name].name for name in kit.apps],
+            "mb": sum(CATALOGUE[name].mb for name in kit.apps),
+            "missing": None
+            if installed is None
+            else sum(CATALOGUE[name].package not in installed for name in kit.apps),
+        }
+        for kit in KITS.values()
+    ]
+
+
 def overview(installed: set[str] | None, services: Mapping[str, str]) -> list[dict[str, object]]:
     """A vitrine com o estado de cada app. `installed` None vira desconhecido, nunca "não".
 
@@ -318,7 +563,10 @@ def overview(installed: set[str] | None, services: Mapping[str, str]) -> list[di
             "mb": app.mb,
             "installed": None if installed is None else app.package in installed,
             "start": app.start or None,
-            "url": f"http://localhost:{app.web.port}" if app.web else None,
+            "url": f"http://localhost:{app.web.port}" if app.web and app.web.page else None,
+            "address": f"127.0.0.1:{app.web.port}" if app.web else None,
+            "serves": app.web is not None,
+            "package": app.package,
             "note": app.web.note if app.web else "",
             "service": services.get(app.id),
         }

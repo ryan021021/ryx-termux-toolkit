@@ -210,7 +210,7 @@ def _valid(agent: object) -> bool:
         and all(isinstance(item, str) for item in agent["sources"])
         and MIN_EVERY <= agent["every"] <= MAX_EVERY
         and 1 <= agent["daily"] <= MAX_DAILY
-        and (agent.get("last_run") is None or isinstance(agent["last_run"], str))
+        and all(isinstance(agent.get(key), str | None) for key in ("last_run", "template"))
         and isinstance(agent.get("history"), list)
         and all(isinstance(item, dict) for item in agent["history"])
     )
@@ -224,7 +224,7 @@ def load(paths: Paths) -> dict[str, dict[str, Any]]:
         data = json.loads(path.read_text(encoding="utf-8"))
         found = data["agents"] if data["version"] in (1, VERSION) else None
         if isinstance(found, list):
-            found = [{**deepcopy(NEW_FIELDS), **agent} for agent in found]
+            found = [{**deepcopy(NEW_FIELDS), "last_run": None, **agent} for agent in found]
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         found = None
     if not isinstance(found, list) or not all(map(_valid, found)):

@@ -80,6 +80,7 @@ Measure = Callable[[int], scheduler.Facts]
 
 
 HELP = "responder"  # o par pega perguntas deste nó e responde com o modelo dele
+SERVICES = "servicos"  # o par vê os serviços daqui e liga, para ou religa os criados pelo ryx
 
 
 def remote_kinds() -> list[str]:
@@ -87,8 +88,8 @@ def remote_kinds() -> list[str]:
 
 
 def grantable() -> list[str]:
-    """O que o dono pode liberar a um par: rodar tarefa aqui, ou pensar por este nó."""
-    return [*remote_kinds(), HELP]
+    """O que o dono pode liberar a um par: tarefa, serviços, ou pensar por este nó."""
+    return [*remote_kinds(), HELP, SERVICES]
 
 
 def _grant_plan(peer_id: str, peer: Mapping[str, Any], kind: str) -> Plan:
@@ -183,6 +184,10 @@ def _allowed(peer_id: str, peer: Mapping[str, Any], kind: str) -> bool:
 
 def may_help(peer_id: str, peer: Mapping[str, Any]) -> bool:
     return peer["state"] == "AUTHORIZED" and _allowed(peer_id, peer, HELP)
+
+
+def may_control(peer_id: str, peer: Mapping[str, Any]) -> bool:
+    return peer["state"] == "AUTHORIZED" and _allowed(peer_id, peer, SERVICES)
 
 
 def granted(peer_id: str, peer: Mapping[str, Any]) -> list[str]:

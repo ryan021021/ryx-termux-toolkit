@@ -85,6 +85,7 @@ class Eyes:
     tell: Callable[[str], bool]  # avisa a pessoa; True se foi
     boot: Callable[[], str | None] = boot_id
     backup: Callable[[Facts, float], str | None] = lambda _facts, _now: None
+    update: Callable[[Facts, float], str | None] = lambda _facts, _now: None
 
 
 class Guard:
@@ -242,10 +243,11 @@ class Guard:
         for kind, text in LEVELS.items():
             if kind in active:
                 self._note(kind, journal.WARN, text, gap=REPEAT_S)
-        done = self.eyes.backup(facts, now)
-        if done:
-            bad = "não deu certo" in done
-            self._note("backup", journal.WARN if bad else journal.INFO, done)
+        for kind, job in (("backup", self.eyes.backup), ("atualização", self.eyes.update)):
+            done = job(facts, now)
+            if done:
+                bad = "não deu certo" in done
+                self._note(kind, journal.WARN if bad else journal.INFO, done)
 
     # ---- avisos --------------------------------------------------------------------------------
 

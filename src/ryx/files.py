@@ -164,11 +164,10 @@ def _open(path: Path) -> IO[bytes]:
         )
     except OSError as exc:
         raise UserError(f"não consegui abrir: {exc.strerror}") from exc
-    handle = os.fdopen(fd, "rb")
-    if not stat.S_ISREG(os.fstat(fd).st_mode):
-        handle.close()
+    if not stat.S_ISREG(os.fstat(fd).st_mode):  # antes do `fdopen`, que recusa pasta com outro erro
+        os.close(fd)
         raise UserError("isso não é um arquivo comum")
-    return handle
+    return os.fdopen(fd, "rb")
 
 
 def digest(data: bytes) -> str:
@@ -261,6 +260,8 @@ def receive(
             os.replace(draft, path)
         else:
             path = _place(draft, path)
+    except (ConnectionError, TimeoutError):
+        raise  # quem mandava caiu; não é erro de gravação, e não há a quem responder
     except OSError as exc:
         raise UserError(f"não consegui gravar: {exc.strerror or type(exc).__name__}") from exc
     finally:
