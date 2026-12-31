@@ -31,6 +31,7 @@ import ryx
 from ryx import (
     accounts,
     agents,
+    appdata,
     brains,
     dispatch,
     mesh,
@@ -71,6 +72,7 @@ SHAPES = {
     "package": store.PACKAGE_RE,
     "repo": web.URL_RE,
     "service_name": services.NAME_RE,
+    "copy": appdata.NAME_RE,
 }
 ON_OFF = [("on", "Ligado"), ("off", "Desligado")]
 YES_NO = [("nao", "Não"), ("sim", "Sim, libero")]
@@ -358,6 +360,18 @@ _ALL = (
     Action("store.install", "Loja", "store", "Instalar um app",
            "Da vitrine ou qualquer pacote do Termux.", ("store", "install", "{app}"),
            (Field("app", "Nome do app ou pacote", "package"),), writes=True, timeout_s=1900),
+    Action("store.start", "Loja", "store", "Instalar e pôr no ar",
+           "De uma vez: baixa, instala e deixa aberto só neste aparelho.",
+           ("store", "install", "{app}", "--serve"), (Field("app", "App", "web"),), writes=True,
+           timeout_s=1900),
+    Action("store.copy", "Loja", "store", "Copiar os dados de um app",
+           "Guarda tudo o que ele gravou. Se estiver no ar, para e volta.",
+           ("store", "copy", "{app}"), (Field("app", "App", "web"),), writes=True, timeout_s=1800),
+    Action("store.restore", "Loja", "store", "Voltar uma cópia dos dados",
+           "Os dados de agora viram uma cópia antes, para dar para desfazer.",
+           ("store", "restore", "{app}", "{copy}"),
+           (Field("app", "App", "web"), Field("copy", "Cópia", "copy")), writes=True, danger=True,
+           listed=False, timeout_s=1800),
     Action("store.kit", "Loja", "store", "Instalar um conjunto",
            "Vários apps de uma vez, para um objetivo.", ("store", "kit", "{kit}"),
            (Field("kit", "Conjunto", "kits"),), writes=True, timeout_s=1900),

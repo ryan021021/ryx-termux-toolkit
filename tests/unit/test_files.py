@@ -86,7 +86,7 @@ class ShelfTest(FilesCase):
         self.assertEqual([x.name for x in self.box.iterdir()], ["casa"])
 
     def test_so_grava_onde_nao_ha_programa(self):
-        for shelf in ("projetos", "apps", "respostas"):
+        for shelf in ("projetos", "apps", "copias", "respostas"):
             with self.subTest(shelf), self.assertRaisesRegex(UserError, "só para ver"):
                 files.receive(self.paths, shelf, "x", 1, io.BytesIO(b"x").read)
             with self.assertRaises(UserError):

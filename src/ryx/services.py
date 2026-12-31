@@ -198,6 +198,11 @@ class Runit:
     def list(self) -> list[ServiceInfo]:
         return [self.info(name) for name in self.names()]
 
+    def pids(self) -> dict[str, int]:
+        """Só quem está no ar, lendo o arquivo do runsv: barato o bastante para poucos segundos."""
+        seen = {name: peek(self.root / name) for name in self.names()}
+        return {name: x[1] for name, x in seen.items() if x and x[0] == RUNNING and x[1]}
+
     def tail(self, name: str, lines: int) -> list[str] | None:
         """Fim do registro do serviço; None se ele nunca gravou nada."""
         return tail_file(self.logs / self.folder(name).name / "current", name, lines)

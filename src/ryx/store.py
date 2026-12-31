@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import secrets
@@ -84,6 +85,29 @@ def _forge(port: int) -> str:
     )
 
 
+def _drive(port: int) -> str:
+    """Config do SFTPGo: só a página, com o SFTP dele desligado."""
+    share = "{prefix}/share/sftpgo"
+    return json.dumps(
+        {
+            "sftpd": {"bindings": [{"port": 0}]},
+            "data_provider": {
+                "driver": "sqlite",
+                "name": "{data}/banco.db",
+                "users_base_dir": "{data}/arquivos",
+            },
+            "smtp": {"templates_path": f"{share}/templates"},
+            "httpd": {
+                "templates_path": f"{share}/templates",
+                "static_files_path": f"{share}/static",
+                "openapi_path": f"{share}/openapi",
+                "bindings": [{"port": port, "address": "127.0.0.1"}],
+            },
+        },
+        indent=2,
+    )
+
+
 FORGE_NOTE = "O primeiro cadastro vira o administrador: faça o seu assim que abrir."
 OPEN_NOTE = "Sem senha: qualquer app deste celular alcança. Não ponha na internet."
 
@@ -135,6 +159,14 @@ APPS = (
         "cfg:paths.logs={data}/registros", "cfg:paths.plugins={data}/extras",
         "cfg:analytics.reporting_enabled=false", "cfg:analytics.check_for_updates=false"),
         "/api/health", "Entre com admin e admin; ele pede uma senha nova na hora.")),
+    App("sftpgo", "SFTPGo", WEB, "O seu Google Drive: arquivos por pessoa, com senha.", 85,
+        web=Web(8092, ("sftpgo", "serve", "-c", "{data}", "--log-file-path="), "/healthz",
+        "Ao abrir, crie o administrador; depois, em Users, crie quem vai guardar arquivos.",
+        folders=("arquivos",), files=(("sftpgo.json", _drive(8092)),))),
+    App("shiori", "Shiori", WEB, "Guarda links e páginas para ler depois.", 41,
+        web=Web(8093, ("shiori", "--storage-directory", "{data}", "server", "--address",
+        "127.0.0.1", "--port", "8093"), note="Entre com shiori e a senha gopher, e troque a senha "
+        "em Settings.")),
     App("lighttpd", "lighttpd", WEB, "Servidor de páginas leve.", 1),
     App("haproxy", "HAProxy", WEB, "Divide as visitas entre vários servidores.", 6),
     App("goaccess", "GoAccess", WEB, "Lê o registro do seu site e mostra as visitas.", 2,
@@ -155,6 +187,11 @@ APPS = (
     App("rclone", "rclone", FILES, "Liga o celular a Google Drive, S3 e outros.", 86,
         start="rclone config"),
     App("restic", "restic", FILES, "Backup criptografado e rápido.", 51, start="restic help"),
+    App("yt-dlp", "yt-dlp", FILES, "Baixa vídeo e áudio de páginas da internet.", 11,
+        "python-yt-dlp", "yt-dlp --help"),
+    App("kiwix", "Kiwix", FILES, "Lê a Wikipédia inteira sem internet.", 1, "kiwix-tools",
+        "kiwix-serve --help"),
+    App("espeak", "eSpeak", FILES, "Lê texto em voz alta.", 25, start="espeak --help"),
     App("aria2", "aria2", FILES, "Baixador com várias conexões e torrent.", 3,
         start="aria2c --help"),
     App("transmission", "Transmission", FILES, "Baixa torrent e mostra tudo numa página.", 13,
@@ -199,6 +236,12 @@ APPS = (
     App("gitui", "GitUI", CODE, "Git em tela cheia, muito leve.", 7, start="gitui"),
     App("just", "just", CODE, "Guarda os comandos do seu projeto.", 5, start="just --help"),
     App("uv", "uv", CODE, "Projetos e pacotes Python em segundos.", 34, start="uv --help"),
+    App("kubectl", "kubectl", CODE, "Comanda servidores Kubernetes.", 58, start="kubectl --help"),
+    App("k9s", "K9s", CODE, "Kubernetes em tela cheia.", 138, start="k9s"),
+    App("opentofu", "OpenTofu", CODE, "Cria servidores a partir de um arquivo.", 110,
+        start="tofu --help"),
+    App("qemu", "QEMU", CODE, "Máquina virtual de PC, sem tela. É lenta no celular.", 25,
+        "qemu-system-x86-64-headless", "qemu-system-x86_64 --help"),
     App("proot-distro", "Linux completo", CODE, "Instala Debian ou Ubuntu dentro do Termux.", 2,
         start="proot-distro list"),
     App("postgresql", "PostgreSQL", DATA, "Banco de dados completo.", 30,
@@ -217,6 +260,7 @@ APPS = (
     App("sqlite", "SQLite", DATA, "Banco num arquivo só.", 2, start="sqlite3 --help"),
     App("duckdb", "DuckDB", DATA, "Consulta planilha e arquivo grande como banco.", 51,
         start="duckdb --help"),
+    App("usql", "usql", DATA, "Um terminal só para todo tipo de banco.", 66, start="usql --help"),
     App("redis", "Redis", DATA, "Memória rápida para filas e cache.", 4,
         web=Web(6380, ("redis-server", "--bind", "127.0.0.1", "--port", "6380", "--dir", "{data}",
         "--appendonly", "yes"), note=OPEN_NOTE, page=False)),
@@ -308,6 +352,10 @@ KITS = {
             ("tmux", "fish", "starship", "fzf", "bat", "zoxide", "eza", "htop")),
     )
 }  # fmt: skip
+
+
+def by_package(package: str) -> App | None:
+    return next((app for app in APPS if app.package == package), None)
 
 
 def find(app_id: str) -> App:
@@ -418,6 +466,28 @@ class Store:
             raise UserError(f"{package} não está no repositório do Termux")
         return read_info(out)
 
+    def weigh(self, found: Change) -> tuple[int, int] | None:
+        """(baixa, ocupa) em bytes, com as dependências. None se o apt não souber dizer."""
+        names = [*found.adds, *found.updates]
+        if not names or self._which("apt-cache") is None:
+            return None
+        code, out = self._read("apt-cache", "show", "--no-all-versions", "--", *names)
+        if code != 0:
+            return None
+        download = grows = 0
+        seen = set()
+        for sheet in out.split("\n\n"):
+            rows = dict(line.split(": ", 1) for line in sheet.splitlines() if ": " in line)
+            name, size = rows.get("Package", ""), rows.get("Size", "")
+            if name not in names or name in seen or not size.isdecimal():
+                continue
+            seen.add(name)
+            download += int(size)
+            kept = rows.get("Installed-Size", "")
+            if name in found.adds and kept.isdecimal():
+                grows += int(kept) * 1024
+        return (download, grows) if len(seen) == len(set(names)) else None
+
     def updates(self) -> Change:
         """O que uma atualização faria, com a lista que o aparelho já baixou."""
         self.require()
@@ -471,11 +541,15 @@ def data_dir(app: App, home: Path) -> Path:
     return home / "ryx-apps" / app.id
 
 
+def _prefix() -> str:
+    return os.environ.get("PREFIX", "/data/data/com.termux/files/usr")
+
+
 def _fill(app: App, home: Path, parts: tuple[str, ...]) -> list[str]:
     places = {
         "data": str(data_dir(app, home)),
         "home": str(home),
-        "prefix": os.environ.get("PREFIX", "/data/data/com.termux/files/usr"),
+        "prefix": _prefix(),
     }
     return [part.format_map(places) if "{" in part else part for part in parts]
 
@@ -499,6 +573,7 @@ def prepare(app: App, home: Path) -> list[str] | None:
         (folder / name).mkdir(exist_ok=True, mode=0o700)
     for name, text in app.web.files:
         body = text.replace("{data}", str(folder)).replace("{secret}", secrets.token_urlsafe(18))
+        body = body.replace("{prefix}", _prefix())
         flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
         try:
             fd = os.open(folder / name, flags, 0o600)

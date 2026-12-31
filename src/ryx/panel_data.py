@@ -34,6 +34,7 @@ from ryx import (
     __version__,
     accounts,
     agents,
+    appdata,
     boot,
     brains,
     capabilities,
@@ -698,6 +699,7 @@ class Service:
                 for item in found or []
             ]
             items.sort(key=lambda item: (-(item["cpu_percent"] or 0), -item["memory_mb"]))
+            uses = self._service_use(items)
             self._last = (now, found or [])
             self._pulse = clean(
                 {
@@ -705,9 +707,26 @@ class Service:
                     "only_termux": self.ctx.platform.is_termux,
                     "processes": None if found is None else items[:TOP_PROCESSES],
                     "process_count": None if found is None else len(items),
+                    "services": uses,
                 }
             )
             return self._pulse
+
+    def _service_use(self, items: list[Section]) -> Section:
+        """Memória e processador de cada serviço, com tudo o que ele abriu."""
+        prefix = self.ctx.platform.prefix
+        if not (self.ctx.platform.is_termux and prefix and items):
+            return {}
+        each = {item["pid"]: item for item in items}
+        found = processes.trees(items, services.Runit(Path(prefix)).pids())
+        return {
+            name: {
+                "memory_mb": round(sum(each[pid]["memory_mb"] for pid in pids), 1),
+                "cpu_percent": round(sum(each[pid]["cpu_percent"] or 0 for pid in pids), 1),
+            }
+            for name, pids in found.items()
+            if pids
+        }
 
     def history(self) -> list[Section]:
         with self._pulsing:
@@ -796,8 +815,15 @@ class Service:
         )
 
     def store_info(self, name: str) -> Section:
-        self._module("store")
-        return clean(store.Store().info(store.package_name(name)))
+        ctx, _flags = self._module("store")
+        found = store.Store().info(store.package_name(name))
+        app = store.CATALOGUE.get(name) or store.by_package(name)
+        if app is not None and app.web is not None:
+            found["data"] = {
+                **appdata.overview(ctx.paths, app.id),
+                "secret": (appdata.data(ctx.paths, app.id) / store.SECRET).is_file(),
+            }
+        return clean(found)
 
     def store_updates(self) -> Section:
         """Monta a atualização sem baixar nada. Fica guardada um tempo: o apt demora no celular."""

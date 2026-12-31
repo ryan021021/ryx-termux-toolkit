@@ -353,6 +353,13 @@ function drawAfloat(server) {
   }))];
 }
 
+/** Quanto o serviço usa agora. Muda a cada pulso, sem redesenhar a lista. */
+const using = (name) => {
+  const found = pulse?.services?.[name];
+  return found ? ` · ${size(found.memory_mb)} de memória, ${number(found.cpu_percent, 1)}% do processador` : "";
+};
+const uses = (name) => el("span", { "data-uses": name, text: using(name) });
+
 function drawServices(server) {
   if (!server.supported) return [empty("Nenhum serviço: este sistema não tem o supervisor do Termux.")];
   if (!server.installed) return [empty("Os serviços aparecem aqui depois de instalar o supervisor.")];
@@ -362,7 +369,7 @@ function drawServices(server) {
     const next = item.enabled ? "disable" : "enable";
     return el("li", {},
       el("div", { class: "body" }, el("p", { class: "what", text: item.name }),
-        el("p", { class: "meta" }, status(SERVICE[item.state] || UNKNOWN), ` ${[time, item.managed ? "criado pelo ryx" : null, item.detail].filter(Boolean).join(" · ")}`)),
+        el("p", { class: "meta" }, status(SERVICE[item.state] || UNKNOWN), ` ${[time, item.managed ? "criado pelo ryx" : null, item.detail].filter(Boolean).join(" · ")}`, uses(item.name))),
       el("button", { type: "button", role: "switch", class: "switch", id: `s-${item.name}-auto`, "aria-checked": String(item.enabled), "aria-label": `Ligar ${item.name} sozinho`, text: "Liga sozinho", on: () => orderService(item, next) }),
       el("div", { class: "do" },
         el("button", { type: "button", class: "plain", text: "Registro", "aria-label": `Registro de ${item.name}`, on: () => openLog(item.name) }),
@@ -655,7 +662,8 @@ function paintAction() {
   const stick = !old || old.scrollTop + old.clientHeight >= old.scrollHeight - 8;
   const output = el("pre", { tabindex: "0", "aria-label": "Saída" }, el("code", { text: (job.lines || []).join("\n") || (running ? "…" : "Sem saída.") }));
   const kept = old?.scrollTop || 0;
-  body.replaceChildren(said, output, el("p", { class: "meta" }, "O mesmo que ", command(`${job.command}${job.mode === "read" ? "" : " --apply --yes"}`)));
+  const opened = job.mode === "apply" && job.state === "DONE" && ["store.start", "store.serve"].includes(item.id) && appLink(act.given.app);
+  body.replaceChildren(said, ...(opened ? [opened] : []), output, el("p", { class: "meta" }, "O mesmo que ", command(`${job.command}${job.mode === "read" ? "" : " --apply --yes"}`)));
   output.scrollTop = stick ? output.scrollHeight : kept;
 }
 
@@ -951,6 +959,7 @@ function paintPulse() {
   if (!pulse) return;
   const last = pulses[pulses.length - 1];
   draw("vivo", [{ ...last, free: pulse.memory_free_mb, total: pulse.memory_total_mb, only: pulse.only_termux }], drawLive);
+  for (const box of document.querySelectorAll("[data-uses]")) box.textContent = using(box.dataset.uses);
   const { processes, process_count, only_termux } = pulse;
   draw("topo", [{ processes, process_count, only_termux }], (now) => drawProcesses(now, false));
   if (!$("v-processos").hidden) draw("processos", [{ processes, process_count, only_termux }], (now) => drawProcesses(now, true));

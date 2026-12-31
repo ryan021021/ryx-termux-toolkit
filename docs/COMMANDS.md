@@ -239,7 +239,7 @@ A loja: apps do repositório do Termux (ADR-0017).
 |---|---|---|
 | `ryx store list` | leitura | a vitrine e o que já está instalado |
 | `ryx store search TEXTO` | leitura | procura em todos os pacotes |
-| `ryx store install APP` | sensível | mostra o plano do apt e, com `--apply --yes`, instala |
+| `ryx store install APP [--serve]` | sensível | mostra o plano do apt e o peso e, com `--apply --yes`, instala; `--serve` já deixa no ar |
 | `ryx store info APP` | leitura | a ficha: versão, tamanho, site e do que ele depende |
 | `ryx store updates` | leitura | o que tem versão nova |
 | `ryx store update` | sensível | atualiza tudo junto: no Termux, atualizar um pacote só pode quebrar os outros |
@@ -247,7 +247,10 @@ A loja: apps do repositório do Termux (ADR-0017).
 | `ryx store kits` | leitura | conjuntos prontos de apps |
 | `ryx store kit CONJUNTO` | sensível | instala o conjunto de uma vez |
 | `ryx store serve APP` | sensível | deixa o app no ar, só neste aparelho |
-| `ryx store remove APP` | sensível | desinstala; os dados ficam |
+| `ryx store remove APP` | sensível | tira do ar e desinstala; os dados ficam |
+| `ryx store copy APP` | sensível | copia os dados do app; se estiver no ar, ele para e volta |
+| `ryx store copies APP` | leitura | as cópias que existem |
+| `ryx store restore APP CÓPIA` | sensível | volta uma cópia; os dados de agora viram outra antes |
 
 ## `agents`
 

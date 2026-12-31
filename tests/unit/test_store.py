@@ -95,7 +95,7 @@ class CatalogueTest(unittest.TestCase):
                     for name, _ in app.web.files:
                         path = store.data_dir(app, home) / name
                         text = path.read_text(encoding="utf-8")
-                        self.assertNotRegex(text, r"[{}]")
+                        self.assertNotRegex(text, r"\{\w+\}")  # todo lugar foi preenchido
                         self.assertNotIn("0.0.0.0", text)  # noqa: S104
                         if not IS_WINDOWS:
                             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
@@ -162,6 +162,15 @@ class PlanTest(unittest.TestCase):
         with self.assertRaisesRegex(UserError, "pkg update"):
             shop(FakeApt((100, ""))).updates()
 
+    def test_peso_soma_as_dependencias_e_nao_inventa(self):
+        apt = FakeApt()
+        change = store.read_change(PLAN)
+        sheet = "Package: {}\nInstalled-Size: {}\nSize: {}\nDescription: a: b\n"
+        apt.found = (0, sheet.format("dufs", 4096, 1000) + "\n" + sheet.format("libuv", 900, 500))
+        self.assertEqual(shop(apt).weigh(change), (1500, 4096 * 1024))  # atualizar não soma
+        apt.found = (0, sheet.format("dufs", 4096, 1000))
+        self.assertIsNone(shop(apt).weigh(change))  # falta um: não digo meia conta
+
     def test_ficha_do_pacote(self):
         apt = FakeApt()
         apt.found = (0, INFO)
@@ -210,6 +219,18 @@ class CommandTest(unittest.TestCase):
         _, out = self.ryx("install", "dufs", True, True)
         self.assertEqual(self.ran, [["pkg", "install", "-y", "dufs"]])
         self.assertIn("ryx store serve dufs", out)
+
+    def test_sem_espaco_nao_baixa(self):
+        self.apt.found = (0, "\n\n".join(
+            f"Package: {name}\nInstalled-Size: 4000000\nSize: 9" for name in ("dufs", "libuv")
+        ))  # fmt: skip
+        full = mock.Mock(free=3 * 1024**3)
+        with (
+            mock.patch.object(cli.appdata.shutil, "disk_usage", return_value=full),
+            self.assertRaisesRegex(UserError, "falta espaço"),
+        ):
+            self.ryx("install", "dufs", True, True)
+        self.assertEqual(self.ran, [])
 
     def test_conjunto_instala_so_o_que_falta(self):
         self.apt.packages += "ii |ollama\n"
@@ -273,8 +294,8 @@ class ServeTest(RunitCase):
     def setUp(self):
         super().setUp()
         self.ctx, self.lines = make_ctx(self.root, termux=True)
-        apt, real = FakeApt(packages="ii |dufs\n"), store.Store
-        self.answer = True
+        self.apt = apt = FakeApt(packages="ii |dufs\n")
+        real, self.answer = store.Store, True
         for patch in (
             mock.patch.object(server, "runit", lambda _c, _s=None: self.unit),
             mock.patch.object(cli.store, "Store", lambda: real(apt, lambda n: f"/bin/{n}")),
@@ -298,8 +319,83 @@ class ServeTest(RunitCase):
         self.assertEqual((code, self.unit.info("dufs").state), (0, "RUNNING"))
         self.assertTrue(self.unit.info("dufs").enabled)
         self.assertIn("respondeu", out)
-        with self.assertRaisesRegex(UserError, "cadastrado como serviço"):
+
+    def test_desinstalar_tira_do_ar_antes_e_guarda_os_dados(self):
+        self.serve("dufs")
+        folder = self.ctx.paths.home / "ryx-apps" / "dufs"
+        (folder / "foto.jpg").write_text("x")
+        self.apt.plan = (0, "Remv dufs [0.43.0]\n")
+        with mock.patch.object(cli, "_pkg") as pkg:
+            self.assertIn("sai do ar primeiro", self.serve("dufs", yes=False, action="remove")[1])
+            self.assertEqual((self.unit.names(), pkg.called), (["dufs"], False))
+            self.assertEqual(self.serve("dufs", action="remove")[0], 0)
+            pkg.assert_called_once_with(self.ctx, "uninstall", "-y", "dufs")
+        self.assertEqual(self.unit.names(), [])
+        self.assertTrue((folder / "foto.jpg").exists())
+
+    def test_servico_que_a_pessoa_mudou_nao_sai_junto(self):
+        self.serve("dufs")
+        run = self.unit.root / "dufs" / "run"
+        run.write_text(run.read_text() + "# meu\n")
+        with mock.patch.object(cli, "_pkg") as pkg, self.assertRaisesRegex(UserError, "mudou"):
             self.serve("dufs", action="remove")
+        pkg.assert_not_called()
+
+    def test_instala_e_poe_no_ar_de_uma_vez(self):
+        self.apt.packages = "ii |bash\n"
+
+        def pkg(_ctx, *_command):
+            self.apt.packages += "ii |dufs\n"
+
+        def install(app, yes=True):
+            self.lines.clear()
+            args = argparse.Namespace(action="install", app=app, serve=True, apply=True, yes=yes)
+            return cli.run(args, self.ctx), "\n".join(self.lines)
+
+        with mock.patch.object(cli, "_pkg", side_effect=pkg) as run:
+            self.assertIn("depois sobe em 127.0.0.1:5001", install("dufs", yes=False)[1])
+            self.busy = True
+            with self.assertRaisesRegex(UserError, "já está em uso"):  # antes de baixar
+                install("dufs")
+            self.busy = False
+            with self.assertRaisesRegex(UserError, "não tem página"):
+                install("micro")
+            run.assert_not_called()
+            self.assertEqual((install("dufs")[0], run.call_count), (0, 1))
+            self.assertEqual(self.unit.info("dufs").state, "RUNNING")
+            self.assertEqual((install("dufs")[0], run.call_count), (0, 1))  # já estava
+
+    def test_copia_e_volta_param_e_ligam_o_app(self):
+        def ask(action, **more):
+            self.lines.clear()
+            args = argparse.Namespace(action=action, app="dufs", apply=True, yes=True, **more)
+            return cli.run(args, self.ctx), "\n".join(self.lines)
+
+        self.serve("dufs")
+        file = self.ctx.paths.home / "ryx-apps" / "dufs" / "nota.txt"
+        file.write_text("antes")
+        before = self.unit.info("dufs").pid
+        self.assertEqual(ask("copy")[0], 0)
+        self.assertNotEqual(self.unit.info("dufs").pid, before)
+        self.assertEqual(self.unit.info("dufs").state, "RUNNING")
+        (first,) = cli.appdata.copies(self.ctx.paths, "dufs")
+        file.write_text("depois")
+        self.assertEqual(ask("restore", copy=first.name)[0], 0)
+        self.assertEqual(file.read_text(), "antes")
+        self.assertEqual(self.unit.info("dufs").state, "RUNNING")
+        undo = cli.appdata.copies(self.ctx.paths, "dufs")[0]
+        ask("restore", copy=undo.name)
+        self.assertEqual(file.read_text(), "depois")
+        self.assertIn(first.name, ask("copies")[1])
+
+    def test_copia_que_falha_nao_deixa_o_app_parado(self):
+        self.serve("dufs")
+        with (
+            mock.patch.object(cli.appdata, "save", side_effect=UserError("disco")),
+            self.assertRaisesRegex(UserError, "disco"),
+        ):
+            cli.run(argparse.Namespace(action="copy", app="dufs", apply=True, yes=True), self.ctx)
+        self.assertEqual(self.unit.info("dufs").state, "RUNNING")
 
     def test_atualizado_so_religa_o_que_estava_no_ar(self):
         self.serve("dufs")
@@ -333,8 +429,8 @@ class ManifestTest(unittest.TestCase):
         path = Path(cli.__file__).parents[1] / "static" / "app.webmanifest"
         data = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual((data["start_url"], data["display"]), (panel.HOME, "standalone"))
-        # O Android entrega ao ícone todo http://127.0.0.1 dentro do alcance, em qualquer porta: com a
-        # raiz, a volta do login do Codex abria duas vezes, e a segunda mostrava erro.
+        # O Android entrega ao ícone todo http://127.0.0.1 dentro do alcance, em qualquer porta: com
+        # a raiz, a volta do login do Codex abria duas vezes, e a segunda mostrava erro.
         self.assertEqual(data["scope"], panel.HOME)
         self.assertTrue(all(x["url"].startswith(panel.HOME + "#") for x in data["shortcuts"]))
         self.assertNotIn("http", json.dumps(data))

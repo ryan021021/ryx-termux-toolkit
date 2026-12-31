@@ -14,7 +14,10 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
   Um app mais novo atualiza o servidor e volta para a versão anterior se a nova não subir (ainda não provado no aparelho).
 - Login direto no Kilo e na Pollinations, com renovação sozinha, e um toque no app para entrar no Claude Code, Codex e outros.
 - No celular, as janelas do painel ocupam a tela inteira, com os botões presos embaixo; endereço comprido não alarga mais a página.
-- Loja (`ryx store`): vitrine de 65 apps do Termux e busca nos demais pacotes, com o plano do apt antes de instalar.
+- Loja (`ryx store`): vitrine de apps do Termux e busca nos demais pacotes, com o plano do apt antes de instalar.
+- Loja: um toque instala e põe no ar, o peso inclui as dependências, desinstalar tira do ar antes, e os dados de cada app têm
+  cópia e volta (`store copy`, `copies`, `restore`, ADR-0030). Entram SFTPGo, Shiori e outros oito.
+- Servidor: memória e processador de cada serviço na tela, e o aviso de memória baixa diz quem mais usa.
 - Agentes (`ryx agents`): IAs que rodam no aparelho na hora marcada, com teto por dia, sem computador ligado.
 - Git pelo painel (`ryx projects search`, `get`, `pull`, `serve`, `drop`): achar no GitHub, baixar sem rodar nada e pôr no ar.
 - Grok (`ryx ai grok-set`): chave própria da xAI, com teto diário. Testado só com servidor falso.
@@ -26,6 +29,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
   mesmo Wi-Fi, com um cartão para trocar as chaves e um `sshd` temporário. Em aparelho, ainda NOT RUN.
 
 ### Corrigido
+- O ícone do painel, criado pelo Chrome, abria a página de volta do login de outros programas, e o Codex mostrava erro mesmo ligado.
 - O painel abria com "Sessão inválida" no Chrome do Android quando chamado pelo Termux ou pelo ícone. Visto no Galaxy A15.
 - O painel oferecia o endereço da operadora como se fosse da rede de casa; agora pede para ligar o Wi-Fi.
 - `scripts/mutar.py` confundia dois mutantes gravados no mesmo segundo.

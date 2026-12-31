@@ -23,6 +23,7 @@ from ryx import (
     journal,
     panel_app,
     personas,
+    processes,
     projects,
     services,
     store,
@@ -252,6 +253,7 @@ def eyes(ctx: Context) -> guard.Eyes:
 
     return guard.Eyes(
         services=unit.list,
+        heavy=lambda: processes.heaviest(processes.read() or [], unit.pids()),
         revive=lambda name: unit.act(name, "restart"),
         probe=lambda name: probe(ctx, name, unit),
         measure=measure,

@@ -15,6 +15,7 @@ import ipaddress
 import json
 import os
 import random
+import shutil
 import socket
 import socketserver
 import stat
@@ -36,6 +37,7 @@ from unittest import mock
 from ryx import (
     accounts,
     agents,
+    appdata,
     backup,
     files,
     grok,
@@ -1287,6 +1289,83 @@ class Logins(Area):
         return swap(accounts, "renewed", lambda *_a: None)
 
 
+class Copias(Area):
+    about = "cópia dos dados de um app volta igual, e a forjada não escreve fora nem deixa atalho"
+    total = 1500
+
+    def prepare(self) -> None:
+        self.data = appdata.data(self.paths, "dufs")
+        self.shelf = appdata.shelf(self.paths, "dufs")
+        self.shelf.mkdir(parents=True)
+
+    def tree(self) -> dict[str, bytes | None]:
+        return {
+            path.relative_to(self.data).as_posix(): path.read_bytes() if path.is_file() else None
+            for path in self.data.rglob("*")
+        }
+
+    def fill(self, rng: random.Random) -> None:
+        shutil.rmtree(self.data, ignore_errors=True)
+        self.data.mkdir(parents=True)
+        for number in range(rng.randrange(1, 6)):
+            folder = self.data.joinpath(*[f"p{rng.randrange(3)}" for _ in range(rng.randrange(3))])
+            folder.mkdir(parents=True, exist_ok=True)
+            if rng.random() < 0.8:
+                (folder / f"f{number}").write_bytes(rng.randbytes(rng.randrange(400)))
+
+    def case(self, rng: random.Random) -> None:
+        self.fill(rng)
+        before = self.tree()
+        if rng.random() < 0.5:
+            path, _skipped = appdata.save(self.paths, "dufs")
+            self.fill(rng)
+            if rng.random() < 0.4:
+                now, raw = self.tree(), path.read_bytes()
+                path.write_bytes(spoil_bytes(rng, raw))
+                if path.read_bytes() != raw:
+                    with contextlib.suppress(UserError):
+                        appdata.check(self.paths, "dufs", path.name)
+                        need(False, "aceitou cópia estragada")
+                    need(self.tree() == now, "mexeu nos dados com uma cópia estragada")
+            else:
+                found = appdata.check(self.paths, "dufs", path.name)
+                box = appdata.unpack(self.paths, "dufs", found)
+                appdata.swap(self.paths, "dufs", box)
+                need(self.tree() == before, "voltou diferente do que era")
+        else:
+            self.forged(rng)
+            need(self.tree() == before, "a cópia forjada mexeu nos dados")
+        need([x.name for x in self.data.parent.iterdir()] == ["dufs"], "deixou sobra ou saiu")
+
+    def forged(self, rng: random.Random) -> None:
+        names = ["dufs/a", "dufs/../../fora", "../fora", "/etc/x", "dufs/a/b", "outro", "dufs",
+                 "dufs/" + noise(rng, 12)]  # fmt: skip
+        kinds = [tarfile.REGTYPE] * 6 + [tarfile.DIRTYPE] * 3
+        kinds += [tarfile.SYMTYPE, tarfile.LNKTYPE, tarfile.FIFOTYPE, tarfile.CHRTYPE]
+        path = self.shelf / "20260101-000000.tar.gz"
+        with tarfile.open(path, "w:gz") as tar:
+            for _ in range(rng.randrange(1, 5)):
+                info = tarfile.TarInfo(rng.choice(names).encode("utf-8", "ignore").decode())
+                info.type, info.mode = rng.choice(kinds), rng.randrange(0o10000)
+                if info.type in (tarfile.SYMTYPE, tarfile.LNKTYPE):
+                    info.linkname = rng.choice(["/etc/passwd", "../../fora", "dufs/a"])
+                info.size = 3 if info.isfile() else 0
+                tar.addfile(info, io.BytesIO(b"mal"))
+        try:
+            box = appdata.unpack(self.paths, "dufs", path)
+        except UserError:
+            return
+        finally:
+            path.unlink()
+        for item in box.rglob("*"):
+            need(not item.is_symlink() and (item.is_file() or item.is_dir()), f"abriu {item}")
+        shutil.rmtree(box)
+
+    @staticmethod
+    def sabotage() -> AbstractContextManager[Any]:
+        return swap(appdata, "check", lambda paths, app, name: appdata.shelf(paths, app) / name)
+
+
 AREAS: dict[str, type[Area]] = {
     "config": Config,
     "estragados": Estragados,
@@ -1307,4 +1386,5 @@ AREAS: dict[str, type[Area]] = {
     "tela": Tela,
     "acoes": Acoes,
     "logins": Logins,
+    "copias": Copias,
 }

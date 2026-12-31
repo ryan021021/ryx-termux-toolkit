@@ -399,6 +399,8 @@ dialog::backdrop { background: color-mix(in srgb, var(--obsidian) 78%, transpare
 #acao { width: min(48rem, calc(100vw - 2rem)); }
 #ficha { width: min(46rem, calc(100vw - 2rem)); }
 #corpo-ficha { display: grid; gap: 1rem; padding: 1rem 0 1.5rem; }
+#corpo-ficha section { display: grid; gap: .625rem; }
+#corpo-ficha section:empty { display: none; }
 #corpo-ficha .tile { display: none; }
 #acao pre { max-height: 46dvh; }
 .once { padding: .75rem 1rem; background: var(--bg); font: 600 2rem/1.2 var(--mono); letter-spacing: .06em; user-select: all; }

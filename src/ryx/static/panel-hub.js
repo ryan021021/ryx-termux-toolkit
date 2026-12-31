@@ -306,12 +306,36 @@ async function sendFiles(list) {
 const TONES = ["ok", "info", "warn", "text", "bad"];
 const tile = (name, at) => el("span", { class: `tile ${TONES[at % TONES.length]}`, "aria-hidden": "true", text: name.replace(/[^\p{L}\p{N}]/gu, "").slice(0, 2) });
 
-function appOrders(item) {
+/** `open`: já estamos na página do app, onde o resto dos botões fica embaixo. */
+function appOrders(item, open) {
   if (!shop.ready) return [];
-  if (!item.installed) return [doing("store.install", "Instalar", { app: item.package })];
+  if (!item.installed) return [item.serves ? doing("store.start", "Instalar e pôr no ar", { app: item.id }) : doing("store.install", "Instalar", { app: item.package })];
   const up = item.service === "RUNNING";
   return [up && item.url ? out(item.url, "Abrir", "main") : null, item.serves && !up ? doing("store.serve", "Pôr no ar", { app: item.id }, "main") : null,
-    item.service ? press("Registro", () => openLog(item.id), "plain") : doing("store.remove", "Desinstalar", { app: item.package }, "plain")];
+    item.serves ? (open ? null : press("Cuidar", () => openApp(item.id), "plain")) : doing("store.remove", "Desinstalar", { app: item.package }, "plain")];
+}
+
+const appLink = (id) => {
+  const url = shop?.items?.find((one) => one.id === id)?.url;
+  return url ? out(url, "Abrir o app", "main") : null;
+};
+
+/** O que dá para fazer com um app instalado que fica no ar. */
+function careApp(item) {
+  if (!shop.ready || !item.installed || !item.serves) return null;
+  const service = (latest?.server?.services || []).find((one) => one.name === item.id);
+  const order = (action) => press(ORDER[action].button, () => { $("ficha").close(); orderService(service, action); }, null);
+  return el("section", {}, service ? el("p", { class: "meta" }, status(SERVICE[service.state] || UNKNOWN), uses(item.id)) : null, el("div", { class: "orders" }, service ? (service.state === "STOPPED" ? order("start") : [order("restart"), order("stop")]) : null,
+    service ? press("Registro", () => { $("ficha").close(); openLog(item.id); }, "plain") : null, doing("store.remove", "Desinstalar", { app: item.package }, "plain")));
+}
+
+/** Os dados do app: quanto ocupam, a senha da primeira vez e as cópias. */
+function appData(item, data) {
+  if (!data || !known(data.bytes)) return [];
+  const secret = data.secret && press("Ver a senha", () => { where = { shelf: "apps", path: item.id }; editText(`${item.id}/senha.txt`); }, null);
+  return [el("h3", { text: "Dados" }), note(`Ocupam ${bytes(data.bytes)} neste celular.`),
+    el("div", { class: "orders" }, secret || null, doing("store.copy", "Fazer uma cópia", { app: item.id })),
+    data.copies.length ? lines(data.copies.map((copy) => el("li", {}, el("p", { class: "what" }, when(copy.at, true)), note(bytes(copy.bytes)), doing("store.restore", "Voltar para esta", { app: item.id, copy: copy.name }, "plain")))) : note("Nenhuma cópia ainda.")];
 }
 
 function appCard(item, at) {
@@ -327,14 +351,16 @@ async function openApp(id) {
   if (!shop) { location.hash = "loja"; await loadHub(); }
   const item = shop?.items?.find((one) => one.id === id);
   if (!item) return;
-  const more = el("div", {}, el("p", { class: "quiet", text: "Lendo a ficha do pacote…" }));
+  const more = el("section", {}, el("p", { class: "quiet", text: "Lendo a ficha do pacote…" }));
+  const kept = el("section", {});
   sheet(item.name, el("p", { class: "say", text: item.about }), item.note ? el("p", { class: "why", text: item.note }) : null,
     item.start ? el("div", {}, note("Para abrir no terminal:"), copyable(item.start)) : null,
     item.serves ? note(item.url ? `Abre no navegador, em ${item.address}, só neste celular.` : `Atende outros programas em ${item.address}, só neste celular.`) : null,
-    more, el("div", { class: "orders" }, appOrders(item)));
+    el("div", { class: "orders" }, appOrders(item, true)), careApp(item), kept, more);
   try {
     const found = await ask(`/api/store/info?name=${encodeURIComponent(item.package)}`);
-    more.replaceChildren(tiles([["Versão", found.version], ["Ocupa", known(found.mb) ? size(found.mb) : null], ["Baixa", known(found.download_mb) ? size(found.download_mb) : null]]),
+    kept.replaceChildren(...appData(item, found.data));
+    more.replaceChildren(el("h3", { text: "Pacote" }), tiles([["Versão", found.version], ["Ocupa", known(found.mb) ? size(found.mb) : null], ["Baixa", known(found.download_mb) ? size(found.download_mb) : null]]),
       ...[found.depends.length ? note(`Precisa de: ${found.depends.join(", ")}`) : null, found.keeper ? note(`Empacotado por ${found.keeper}`) : null,
         web(found.site) ? el("p", {}, el("a", { href: found.site, target: "_blank", rel: "noreferrer", text: "Site do programa" })) : null].filter(Boolean));
   } catch (error) {

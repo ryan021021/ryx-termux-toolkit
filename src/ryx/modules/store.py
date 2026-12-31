@@ -5,11 +5,13 @@ from __future__ import annotations
 import argparse
 import http.client
 import os
+import shutil
 import subprocess  # noqa: S404
 import time
+from collections.abc import Callable
 from pathlib import Path
 
-from ryx import journal, services, store, upkeep
+from ryx import appdata, journal, services, store, upkeep
 from ryx.modules import UserError, add_apply_flags, server
 from ryx.permissions import Risk, decide
 from ryx.registry import Context, ModuleSpec
@@ -44,7 +46,17 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     for name, text in texts.items():
         item = actions.add_parser(name, help=text)
         item.add_argument("app")
+        if name == "install":
+            item.add_argument("--serve", action="store_true", help="e já deixa o app no ar")
         add_apply_flags(item)
+    copy = actions.add_parser("copy", help="copia os dados de um app; ele para e volta")
+    copy.add_argument("app")
+    add_apply_flags(copy)
+    actions.add_parser("copies", help="as cópias dos dados de um app").add_argument("app")
+    restore = actions.add_parser("restore", help="volta uma cópia dos dados de um app")
+    restore.add_argument("app")
+    restore.add_argument("copy")
+    add_apply_flags(restore)
 
 
 def _list(ctx: Context) -> int:
@@ -178,7 +190,9 @@ def _kit(ctx: Context, args: argparse.Namespace) -> int:
         ctx.out(f"[simulação] instalar {kit.name} ({decision.reason}):")
         for line in change.lines():
             ctx.out(line)
+        _room(ctx, shop, change)
         return 0
+    _room(ctx, shop, change)
     _pkg(ctx, "install", "-y", *missing)
     ctx.out(f"{kit.name}: instalado")
     for name in kit.apps:
@@ -206,20 +220,44 @@ def _pkg(ctx: Context, verb: str, *options: str) -> None:
     ctx.logger.info("loja: pkg %s %s", verb, " ".join(options))
 
 
+def _room(ctx: Context, shop: store.Store, change: store.Change) -> None:
+    """Diz o peso com as dependências, e recusa o que encheria o celular."""
+    weight = shop.weigh(change)
+    if weight is None:
+        ctx.out("  tamanho: o apt não soube dizer")
+        return
+    download, grows = weight
+    ctx.out(f"  baixa {_mb(download)} MB e ocupa {_mb(grows)} MB")
+    appdata.room(ctx.paths.home, download + grows)
+
+
+def _mb(size: int) -> int:
+    return max(1, round(size / 1024**2))
+
+
 def _change(ctx: Context, args: argparse.Namespace) -> int:
     package = store.package_name(args.app)
-    shop = store.Store()
+    shop, app = store.Store(), store.by_package(store.package_name(args.app))
     shop.require()
     installed = shop.installed() or set()
     install = args.action == "install"
+    serve = install and getattr(args, "serve", False)
+    if serve:
+        if app is None or app.web is None:
+            raise UserError(f"{package} não tem página própria; instale sem o --serve")
+        args.app = app.id
+        server.runit(ctx).require()
+        if package in installed:
+            return _serve(ctx, args)
+        if server.port_open(app.web.port):  # antes de baixar, e não depois
+            raise UserError(f"a porta {app.web.port} já está em uso; o {app.name} não abriria")
     if install and package in installed:
         ctx.out(f"{package} já está instalado")
         return 0
     if not install and package not in installed:
         ctx.out(f"{package} não está instalado")
         return 0
-    if not install and package in store.CATALOGUE:
-        _refuse_running(ctx, package)
+    hosted = not install and app is not None and _hosted(ctx, app)
     change = shop.change(args.action, package)
     decision = decide(Risk.SENSITIVE, args.apply, args.yes)
     if not decision.execute:
@@ -228,13 +266,27 @@ def _change(ctx: Context, args: argparse.Namespace) -> int:
         for line in change.lines():
             ctx.out(line)
         if install:
+            _room(ctx, shop, change)
             ctx.out("  vem do repositório do Termux e roda com as mesmas permissões que ele")
         else:
+            if hosted:
+                ctx.out("  sai do ar primeiro, e o serviço dele é apagado")
             ctx.out("  os dados que o app gravou ficam onde estão")
+        if serve and app and app.web:
+            ctx.out(f"  depois sobe em 127.0.0.1:{app.web.port}, só neste aparelho, "
+                    "e volta sozinho se cair")  # fmt: skip
+            if app.web.note:
+                ctx.out(f"  {app.web.note}")
         return 0
+    if install:
+        _room(ctx, shop, change)
+    if hosted and app:
+        server.runit(ctx).remove(app.id)
+        ctx.out(f"{app.name}: fora do ar")
     _pkg(ctx, "install" if install else "uninstall", "-y", package)
     ctx.out(f"{package}: {'instalado' if install else 'desinstalado'}")
-    app = store.CATALOGUE.get(args.app)
+    if serve:
+        return _serve(ctx, args)
     if install and app and app.web:
         ctx.out(f"para deixar no ar: ryx store serve {app.id} --apply --yes")
     elif install and app and app.start:
@@ -242,12 +294,103 @@ def _change(ctx: Context, args: argparse.Namespace) -> int:
     return 0
 
 
-def _refuse_running(ctx: Context, name: str) -> None:
+def _hosted(ctx: Context, app: store.App) -> bool:
+    """O app é um serviço que dá para apagar? Um que a pessoa mudou não é tocado."""
     unit = server.runit(ctx)
-    if name in unit.names():
-        raise UserError(
-            f"{name} está cadastrado como serviço; tire antes com: ryx server remove {name}"
-        )
+    if app.id not in unit.names():
+        return False
+    unit.check_removable(app.id)
+    return True
+
+
+# ---- cópia dos dados ----------------------------------------------------------------------------
+
+
+def _copies(ctx: Context, name: str) -> int:
+    app = _with_data(name)
+    found = appdata.overview(ctx.paths, app.id)["copies"]
+    for item in found:
+        when = time.strftime("%d/%m/%Y %H:%M", time.localtime(item["at"]))
+        ctx.out(f"{item['name']}: {when}, {_mb(item['bytes'])} MB")
+    if not found:
+        ctx.out(f"nenhuma cópia; faça uma com: ryx store copy {app.id} --apply --yes")
+    return 0
+
+
+def _with_data(name: str) -> store.App:
+    app = store.find(name)
+    if app.web is None:
+        raise UserError(f"{app.name} não guarda dados pela loja")
+    return app
+
+
+def _paused(ctx: Context, app: store.App, work: Callable[[], None]) -> bool:
+    """Para o app, faz e liga de novo, mesmo que o meio falhe. True se ele está de pé no fim."""
+    unit = server.runit(ctx)
+    up = app.id in unit.names() and unit.info(app.id).state == services.RUNNING
+    if not up:
+        if app.web and server.port_open(app.web.port):
+            raise UserError(f"o {app.name} parece aberto fora dos serviços; feche antes")
+        work()
+        return True
+    unit.act(app.id, "stop")
+    try:
+        work()
+    finally:
+        unit.act(app.id, "start")
+    return healthy(app)
+
+
+def _copy(ctx: Context, args: argparse.Namespace) -> int:
+    app = _with_data(args.app)
+    decision = decide(Risk.SENSITIVE, args.apply, args.yes)
+    if not decision.execute:
+        size = appdata.overview(ctx.paths, app.id)["bytes"]
+        if size is None:
+            raise UserError(f"{app.name} ainda não gravou nada neste aparelho")
+        ctx.out(f"[simulação] copiar os dados do {app.name}, {_mb(size)} MB ({decision.reason})")
+        ctx.out("  se estiver no ar, ele para e volta quando a cópia terminar")
+        ctx.out(f"  ficam as {appdata.KEEP} cópias mais novas; as mais velhas são apagadas")
+        return 0
+
+    def work() -> None:
+        path, skipped = appdata.save(ctx.paths, app.id)
+        ctx.out(f"cópia pronta: {path.name}, {_mb(path.stat().st_size)} MB")
+        if skipped:
+            ctx.out(f"  {skipped} atalhos ou soquetes ficaram de fora")
+
+    return _told(ctx, app, _paused(ctx, app, work))
+
+
+def _told(ctx: Context, app: store.App, fine: bool) -> int:
+    if not fine:
+        ctx.out(f"{app.name} não voltou a responder; veja: ryx server logs {app.id}")
+    return 0 if fine else 1
+
+
+def _restore(ctx: Context, args: argparse.Namespace) -> int:
+    app = _with_data(args.app)
+    path = appdata.check(ctx.paths, app.id, args.copy)
+    decision = decide(Risk.SENSITIVE, args.apply, args.yes)
+    if not decision.execute:
+        ctx.out(f"[simulação] voltar os dados do {app.name} para {path.name} ({decision.reason})")
+        ctx.out("  os dados de agora viram uma cópia antes, para dar para desfazer")
+        return 0
+    box = appdata.unpack(ctx.paths, app.id, path)
+
+    def work() -> None:
+        if appdata.data(ctx.paths, app.id).is_dir():
+            now, _skipped = appdata.save(ctx.paths, app.id, spare=path.name)
+            ctx.out(f"os dados de agora ficaram em {now.name}")
+        appdata.swap(ctx.paths, app.id, box)
+        ctx.out(f"{app.name}: dados de {path.name} de volta")
+
+    try:
+        fine = _paused(ctx, app, work)
+    finally:
+        if not (box / appdata.BEFORE).exists():  # troca pela metade: ali estão os dados de antes
+            shutil.rmtree(box, ignore_errors=True)
+    return _told(ctx, app, fine)
 
 
 def healthy(app: store.App, wait_s: float = HEALTH_WAIT_S) -> bool:
@@ -339,6 +482,12 @@ def run(args: argparse.Namespace, ctx: Context) -> int:
         return _kit(ctx, args)
     if args.action == "list":
         return _list(ctx)
+    if args.action == "copies":
+        return _copies(ctx, args.app)
+    if args.action == "copy":
+        return _copy(ctx, args)
+    if args.action == "restore":
+        return _restore(ctx, args)
     if args.action == "search":
         return _search(ctx, " ".join(args.text))
     return _serve(ctx, args) if args.action == "serve" else _change(ctx, args)

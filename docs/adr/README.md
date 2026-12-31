@@ -34,3 +34,4 @@ Mudar uma decisão aceita exige ADR nova que aponte a antiga.
 | [0027](0027-varios-celulares-um-servidor.md) | Vários celulares, um servidor | ACEITA (dois celulares reais pendentes) |
 | [0028](0028-git-pelo-painel.md) | Baixar do Git e pôr no ar pelo painel | ACEITA |
 | [0029](0029-app-android.md) | Um app que prepara tudo e abre o painel | ACEITA (celular sem Termux pendente) |
+| [0030](0030-dados-dos-apps.md) | Dados dos apps: cópia, volta e um toque só | ACEITA |

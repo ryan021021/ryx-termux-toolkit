@@ -86,6 +86,7 @@ class Eyes:
     boot: Callable[[], str | None] = boot_id
     backup: Callable[[Facts, float], str | None] = lambda _facts, _now: None
     update: Callable[[Facts, float], str | None] = lambda _facts, _now: None
+    heavy: Callable[[], str | None] = lambda: None  # quem mais ocupa memória
 
 
 class Guard:
@@ -242,6 +243,8 @@ class Guard:
         active = agents.active_events(facts, False)
         for kind, text in LEVELS.items():
             if kind in active:
+                who = self.eyes.heavy() if kind == "memoria" else None
+                text += f" Quem mais usa: {who}." if who else ""
                 self._note(kind, journal.WARN, text, gap=REPEAT_S)
         for kind, job in (("backup", self.eyes.backup), ("atualização", self.eyes.update)):
             done = job(facts, now)

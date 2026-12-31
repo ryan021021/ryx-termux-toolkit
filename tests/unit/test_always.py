@@ -123,6 +123,16 @@ class GuardTest(RunitCase):
         self.walk(watcher, 60)
         self.assertEqual(self.told[1:], ["site voltou e está de pé."])
 
+    def test_memoria_baixa_diz_quem_mais_usa(self):
+        self.facts = Facts(mem_available_mb=100, mem_total_mb=4000)
+        for heavy, end in ((lambda: "ollama, com 2100 MB", " Quem mais usa: ollama, com 2100 MB."),
+                           (lambda: None, "")):  # fmt: skip
+            self.told.clear()
+            watcher = self.make()
+            watcher.eyes.heavy = heavy
+            watcher.look()
+            self.assertEqual(self.told, [guard.LEVELS["memoria"] + end])
+
     def test_queda_em_laco_vira_aviso_grave(self):
         watcher = self.make()
         for pid in range(10, 16):
