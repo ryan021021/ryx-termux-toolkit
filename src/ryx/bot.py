@@ -20,7 +20,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from ryx import brains
+from ryx import brains, guard
 from ryx.capabilities import utcnow
 from ryx.logger import redact
 from ryx.modules import UserError, ai
@@ -246,6 +246,8 @@ class Bot:
         if self._next_watch is not None and now < self._next_watch:
             return
         self._next_watch = now + WATCH_S
+        if guard.alive(self.service.ctx.paths):
+            return  # a guarda já avisa, com mais contexto; dois avisos iguais cansam
         try:
             items = self.service.service_states()
             for item in items:

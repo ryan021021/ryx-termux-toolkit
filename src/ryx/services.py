@@ -27,6 +27,7 @@ STATUS_RE = re.compile(r"(run|down|finish): [^:]+: (?:\(pid (\d+)\) )?(\d+)s")
 RUNNING, STOPPED, FAILING, UNKNOWN = "RUNNING", "STOPPED", "FAILING", "UNKNOWN"
 ACTIONS = ("start", "stop", "restart", "enable", "disable")
 SEAL = "# ryx-sha256: "
+TAI64_UNIX = 2**62 + 10  # como o runit conta: o segundo zero do Unix em TAI64
 SV_TIMEOUT_S = 20.0
 SETTLE_S = 2.0  # programa que morre ao abrir morre antes disso
 RETRY_PAUSE_S = 10  # sem a pausa, o runit religa a cada segundo e gasta a bateria
@@ -60,8 +61,64 @@ def check_name(name: str) -> str:
     return name
 
 
+def check_command(
+    command: list[str], folder: Path, which: Callable[[str], str | None] = shutil.which
+) -> list[str]:
+    """O comando da pessoa conferido, com o caminho completo do programa."""
+    if not command:
+        raise UserError("diga o programa depois de --exec, por exemplo: --exec python app.py")
+    if len(command) > MAX_ARGS or any(len(arg) > MAX_ARG_CHARS for arg in command):
+        raise UserError("comando grande demais; ponha num arquivo e cadastre o arquivo")
+    for text in (*command, str(folder)):
+        if text != printable(text, MAX_ARG_CHARS):
+            raise UserError("o comando tem caractere de controle ou quebra de linha")
+    if not folder.is_dir():
+        raise UserError(f"a pasta não existe: {folder}")
+    given = command[0]
+    path = which(str(folder / given) if os.path.dirname(given) else given)
+    if path is None:
+        raise UserError(f"programa não encontrado, ou sem permissão de execução: {given}")
+    return [os.path.abspath(path), *command[1:]]
+
+
+def tail_file(path: Path, name: str, lines: int) -> list[str] | None:
+    """As últimas linhas de um registro; None se ele nunca foi escrito."""
+    try:
+        with path.open("rb") as handle:
+            start = max(0, handle.seek(0, os.SEEK_END) - LOG_TAIL_BYTES)
+            handle.seek(start)
+            found = handle.read(LOG_TAIL_BYTES).decode("utf-8", "replace").splitlines()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise UserError(f"não consegui ler o registro de {name}: {exc.strerror}") from exc
+    # Com o arquivo cortado, a primeira linha veio pela metade e podia esconder um segredo.
+    return found[1 if start else 0 :][-lines:]
+
+
 def _digest(body: str) -> str:
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
+def peek(folder: Path, now: Callable[[], float] = time.time) -> tuple[str, int | None, int] | None:
+    """(estado, pid, segundos) direto do arquivo que o runsv mantém, sem abrir o `sv`.
+
+    Abrir um processo por serviço a cada olhada gasta bateria. O formato é o que o próprio `sv` lê:
+    20 bytes, com a hora em TAI64N, o pid e a fase. None se algo não bater: aí vale o `sv`.
+    """
+    supervise = folder / "supervise"
+    try:
+        # Sem ninguém lendo o FIFO `ok`, o runsv morreu e o arquivo é velho.
+        os.close(os.open(supervise / "ok", os.O_WRONLY | getattr(os, "O_NONBLOCK", 0)))
+        raw = (supervise / "status").read_bytes()
+    except OSError:
+        return None
+    if len(raw) != 20 or raw[19] not in (0, 1, 2):
+        return None
+    pid = int.from_bytes(raw[12:16], "little")
+    since = int.from_bytes(raw[:8], "big") - TAI64_UNIX
+    state = (STOPPED, RUNNING, FAILING)[raw[19]]
+    return state, pid or None, max(0, int(now()) - since)
 
 
 class Runit:
@@ -106,6 +163,8 @@ class Runit:
         names = self.names()
         if not names:
             return None
+        if any(peek(self.root / name) for name in names):
+            return True
         return any(STATUS_RE.match(self._sv("status", name)[1]) for name in names)
 
     def folder(self, name: str) -> Path:
@@ -116,6 +175,11 @@ class Runit:
 
     def info(self, name: str) -> ServiceInfo:
         path = self.folder(name)
+        seen = peek(path)
+        if seen is not None:
+            state, pid, seconds = seen
+            enabled = not (path / "down").exists()
+            return ServiceInfo(name, state, enabled, pid, seconds, self.managed(name), "")
         out = self._sv("status", name)[1]
         match = STATUS_RE.match(out)
         state = UNKNOWN
@@ -136,18 +200,7 @@ class Runit:
 
     def tail(self, name: str, lines: int) -> list[str] | None:
         """Fim do registro do serviço; None se ele nunca gravou nada."""
-        path = self.logs / self.folder(name).name / "current"
-        try:
-            with path.open("rb") as handle:
-                start = max(0, handle.seek(0, os.SEEK_END) - LOG_TAIL_BYTES)
-                handle.seek(start)
-                found = handle.read(LOG_TAIL_BYTES).decode("utf-8", "replace").splitlines()
-        except FileNotFoundError:
-            return None
-        except OSError as exc:
-            raise UserError(f"não consegui ler o registro de {name}: {exc.strerror}") from exc
-        # Com o arquivo cortado, a primeira linha veio pela metade e podia esconder um segredo.
-        return found[1 if start else 0 :][-lines:]
+        return tail_file(self.logs / self.folder(name).name / "current", name, lines)
 
     # ---- ações ---------------------------------------------------------------------------------
 
@@ -235,20 +288,7 @@ class Runit:
         check_name(name)
         if (self.root / name).exists() or (self.root / name).is_symlink():
             raise UserError(f"já existe um serviço chamado {name}")
-        if not command:
-            raise UserError("diga o programa depois de --exec, por exemplo: --exec python app.py")
-        if len(command) > MAX_ARGS or any(len(arg) > MAX_ARG_CHARS for arg in command):
-            raise UserError("comando grande demais; ponha num arquivo e cadastre o arquivo")
-        for text in (*command, str(folder)):
-            if text != printable(text, MAX_ARG_CHARS):
-                raise UserError("o comando tem caractere de controle ou quebra de linha")
-        if not folder.is_dir():
-            raise UserError(f"a pasta não existe: {folder}")
-        given = command[0]
-        path = self._which(str(folder / given) if "/" in given else given)
-        if path is None:
-            raise UserError(f"programa não encontrado, ou sem permissão de execução: {given}")
-        return [os.path.abspath(path), *command[1:]]
+        return check_command(command, folder, self._which)
 
     def create(self, name: str, command: list[str], folder: Path) -> None:
         """Monta ao lado e troca de nome: o supervisor nunca vê um serviço pela metade.

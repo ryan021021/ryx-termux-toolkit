@@ -28,6 +28,8 @@ MODULE_NAMES = [
     "agents",
     "app",
     "accounts",
+    "files",
+    "projects",
 ]
 
 

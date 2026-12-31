@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shlex
 from collections.abc import Mapping
 from pathlib import Path
@@ -60,6 +61,29 @@ def render_server(prefix: str) -> str:
             "exec service-daemon start",
         ],
     )
+
+
+# O que, num script da pessoa, também acorda o supervisor. Carregar o profile é a receita do Termux.
+STARTS_RE = re.compile(r"\brunsvdir\b|service-daemon\s+start|start-services|/etc/profile(?![\w./])")
+
+
+def starter(home: Path) -> Path | None:
+    """O script que liga os serviços no boot, seja do ryx ou da pessoa; None se nenhum liga."""
+    folder = home / ".termux" / "boot"
+    try:
+        scripts = sorted(p for p in folder.iterdir() if p.is_file() and not p.name.startswith("."))
+    except OSError:
+        return None
+    for path in scripts:
+        try:
+            with path.open("rb") as handle:
+                text = handle.read(MAX_BYTES).decode("utf-8", "replace")
+        except OSError:
+            continue
+        code = (line for line in text.splitlines() if not line.lstrip().startswith("#"))
+        if any(STARTS_RE.search(line) for line in code):
+            return path
+    return None
 
 
 def _seal(prefix: str, lines: list[str]) -> str:

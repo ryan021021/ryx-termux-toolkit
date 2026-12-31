@@ -16,6 +16,8 @@ Todos os módulos estão em estágio **experimental** na `0.1.0`. `config/module
 | `scheduler` | escolhe em que nó rodar uma tarefa portátil e explica a escolha (ADR-0008) | só com `--apply`; conteúdo só sai do nó com `--share` | só `validate-config`; limites não calibrados em aparelho; sem processo em segundo plano |
 | `panel` | painel local no navegador e em tela cheia no terminal (ADR-0012 e 0019) | só ação da lista, com simulação e confirmação | só em `127.0.0.1`; segredo, programa novo e pareamento ficam na CLI; navegador do Android não testado |
 | `accounts` | contas de IA, com login direto ou chave (ADR-0020) | só com `--apply --yes`; `state/contas.json`, 0600, fora do backup | não testado com conta real |
+| `files` | arquivos do servidor em cinco pastas, com envio, download e lixeira | sim, com `--apply` | só grava em `arquivos` e `agentes`; não segue atalho |
+| `projects` | seus programas no ar, com versões e volta automática | sim, com `--apply --yes` | roda código do projeto, sem isolamento; só no Termux |
 | `bot` | bots do Telegram: um de controle, só do dono (ADR-0015), e vários de IA com convidados (ADR-0023) | tudo com `--apply --yes`; pelo Telegram, o de controle liga, para e religa serviço já cadastrado, com confirmação | as conversas passam pelo Telegram e pela IA escolhida; não testado com o Telegram real nem em aparelho |
 | `store` | loja: apps do Termux para instalar e deixar no ar (ADR-0017) | só com `--apply --yes`, pelo `pkg` | não isola os apps; instalar em aparelho não testado |
 | `agents` | agentes de IA por hora, horário ou acontecimento, com fontes escolhidas (ADR-0018 e ADR-0022) | só com `--apply --yes`; `state/agentes.json` e a pasta `agentes` | só escrevem texto; param se o Android fechar o Termux |

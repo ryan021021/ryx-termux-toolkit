@@ -20,6 +20,7 @@ from pathlib import Path
 
 import ryx
 from ryx import boot, services
+from ryx.locks import LockBusy, exclusive
 from ryx.logger import redact
 from ryx.modules import FAIL, OK, WARN, Check, UserError, add_apply_flags, report
 from ryx.modules.shell import write_atomic
@@ -626,6 +627,105 @@ def _boot(ctx: Context, args: argparse.Namespace) -> int:
     return 0
 
 
+def _always(ctx: Context, args: argparse.Namespace) -> int:
+    """Pedir este comando já é dizer que o aparelho é um servidor: vale em qualquer perfil."""
+    from ryx import always
+
+    unit = runit(ctx)
+    app = always.boot_app()
+    found = always.checks(ctx, unit, app)
+    if not args.apply:
+        report(ctx, found)
+        ctx.out("para arrumar o que dá: ryx server always --apply --yes")
+        return 0
+    decision = decide(Risk.SENSITIVE, args.apply, args.yes)
+    if not decision.execute:
+        report(ctx, found)
+        ctx.out(f"[simulação] ligar o que falta ({decision.reason})")
+        return 0
+    always.fix(ctx)
+    ctx.logger.info("servidor sempre ligado")
+    report(ctx, always.checks(ctx, unit, app))
+    return 0
+
+
+def _guard(ctx: Context, _args: argparse.Namespace) -> int:
+    from ryx import always, guard
+
+    try:
+        with exclusive(guard.lock_path(ctx.paths), 3.0):
+            ctx.out("guarda no ar; Ctrl-C encerra")
+            sys.stdout.flush()
+            guard.Guard(ctx.paths, always.eyes(ctx), ctx.logger).run()
+    except LockBusy:
+        raise UserError("a guarda já está rodando neste aparelho") from None
+    return 0
+
+
+def _events(ctx: Context, args: argparse.Namespace) -> int:
+    from ryx import always
+
+    always.print_events(ctx, args.lines)
+    return 0
+
+
+def _space(ctx: Context, _args: argparse.Namespace) -> int:
+    from ryx import upkeep
+    from ryx.modules.files import human
+
+    prefix = Path(ctx.platform.prefix) if ctx.platform.prefix else None
+    disk = shutil.disk_usage(ctx.paths.home)
+    ctx.out(f"livre: {human(disk.free)} de {human(disk.total)}")
+    for item in upkeep.usage(ctx.paths, prefix):
+        mark = " (dá para limpar)" if item["clean"] and item["bytes"] else ""
+        ctx.out(f"{item['title']}: {human(item['bytes'])}{mark}")
+    return 0
+
+
+def _clean(ctx: Context, args: argparse.Namespace) -> int:
+    from ryx import upkeep
+    from ryx.modules.files import human
+
+    prefix = Path(ctx.platform.prefix) if ctx.platform.prefix else None
+    decision = decide(Risk.SENSITIVE, args.apply, args.yes)
+    found = upkeep.clean(ctx.paths, prefix, decision.execute)
+    if not found:
+        ctx.out("nada para limpar")
+    elif not decision.execute:
+        ctx.out(f"[simulação] apagar o que se baixa de novo ({decision.reason}):")
+    for title, size in found:
+        ctx.out(f"  {title}: {human(size)}")
+    return 0
+
+
+def _nightly(ctx: Context, args: argparse.Namespace) -> int:
+    from ryx import upkeep
+
+    on = args.power == "on"
+    decision = decide(Risk.REVERSIBLE, args.apply, args.yes)
+    if not decision.execute:
+        ctx.out(f"[simulação] {'ligar' if on else 'desligar'} o backup diário ({decision.reason})")
+        return 0
+    upkeep.set_nightly(ctx.paths, on)
+    ctx.out("backup diário ligado; quem faz é a guarda" if on else "backup diário desligado")
+    return 0
+
+
+def _end(ctx: Context, args: argparse.Namespace) -> int:
+    from ryx import upkeep
+
+    unit = runit(ctx)
+    found = upkeep.target(args.pid, unit.list() if unit.installed else [])
+    decision = decide(Risk.SENSITIVE, args.apply, args.yes)
+    if not decision.execute:
+        ctx.out(f"[simulação] encerrar {found['name']}, processo {args.pid} ({decision.reason})")
+        return 0
+    if not upkeep.end(args.pid, found["seconds"]):
+        raise UserError(f"{found['name']} não encerrou")
+    ctx.out(f"{found['name']}: encerrado")
+    return 0
+
+
 # ---- visão geral --------------------------------------------------------------------------------
 
 # Economia de bateria muda de nome por fabricante. É orientação, não medida.
@@ -738,8 +838,9 @@ def overview(ctx: Context) -> dict[str, object]:
         "mobile_only": mobile_only,
         "user": login_name(),
         "ssh_port": port,
-        "boot": boot.inspect(ctx.paths.home, boot.SERVER) == boot.MANAGED,
+        "boot": boot.starter(ctx.paths.home) is not None,
         "tip": None,
+        "always": None,
     }
     if not ctx.platform.is_termux:
         return found
@@ -751,6 +852,9 @@ def overview(ctx: Context) -> dict[str, object]:
         found["supervisor"] = (
             any(item.state != services.UNKNOWN for item in items) if items else None
         )
+    from ryx import always
+
+    found["always"] = always.overview(ctx, unit)
     return found
 
 
@@ -764,6 +868,20 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("status", help="confere sshd, serviços e wake-lock")
     add_apply_flags(actions.add_parser("setup", help="SSH só com chave e sshd sempre de pé"))
+    add_apply_flags(
+        actions.add_parser("always", help="confere e deixa o servidor voltando sozinho")
+    )
+    actions.add_parser("guard", help="olha os serviços até ser encerrada; feita para ser serviço")
+    events = actions.add_parser("events", help="o que aconteceu com o servidor")
+    events.add_argument("--lines", type=int, default=30, choices=range(1, 501), metavar="1-500")
+    actions.add_parser("space", help="o que ocupa o armazenamento")
+    add_apply_flags(actions.add_parser("clean", help="apaga sobras que se baixam de novo"))
+    nightly = actions.add_parser("nightly", help="liga ou desliga o backup de todo dia")
+    nightly.add_argument("power", choices=("on", "off"))
+    add_apply_flags(nightly)
+    end = actions.add_parser("end", help="encerra um processo do Termux que não é serviço")
+    end.add_argument("pid", type=int, choices=range(2, 2**22 + 1), metavar="PID")
+    add_apply_flags(end)
     listing = actions.add_parser("list", help="serviços cadastrados e o estado de cada um")
     listing.add_argument("--json", action="store_true")
     logs = actions.add_parser("logs", help="fim do registro de um serviço")
@@ -812,5 +930,12 @@ def run(args: argparse.Namespace, ctx: Context) -> int:
         "create": _create,
         "remove": _remove,
         "boot": _boot,
+        "always": _always,
+        "guard": _guard,
+        "events": _events,
+        "space": _space,
+        "clean": _clean,
+        "nightly": _nightly,
+        "end": _end,
     }
     return handlers[args.action](ctx, args)

@@ -51,6 +51,23 @@ O celular como servidor (ADR-0014). Só no Termux, sem root; precisa de `pkg ins
 | Comando | Risco | O que faz |
 |---|---|---|
 | `ryx server status` | leitura | confere sshd na porta `server.ssh_port`, serviços de `server.services` e wake-lock; fora do Termux só avisa |
+| `ryx server always` | sensível | confere o que faz o servidor voltar sozinho; com `--apply --yes`, liga o que falta: início com o aparelho, guarda, painel, agentes e bots |
+| `ryx server events [--lines N]` | leitura | quedas, voltas, reinícios do aparelho, avisos e quanto tempo ficou no ar |
+| `ryx server guard` | fica aberto | olha os serviços, religa o que parou de responder e avisa no Telegram; feita para rodar como serviço |
+| `ryx server space` | leitura | o que ocupa o armazenamento |
+| `ryx server clean` | sensível | apaga só o que se baixa de novo: pacotes já instalados e sobras do pip e do npm |
+| `ryx server nightly on` · `ryx server nightly off` | reversível | backup de todo dia, feito pela guarda, na tomada ou com 40% de bateria ou mais |
+| `ryx server end PID` | sensível | encerra um processo do Termux; recusa serviço e o que segura o servidor |
+| `ryx projects list` | leitura | seus programas no ar |
+| `ryx projects deploy NOME ORIGEM [--port N]` | sensível | publica uma pasta ou um repositório `https://`; instala o que ele pede e confere se ficou de pé |
+| `ryx projects update NOME` · `ryx projects rollback NOME` | sensível | busca de novo da origem, ou volta à versão anterior |
+| `ryx projects env NOME CHAVE [--unset]` | sensível | guarda uma variável; o valor é digitado e não aparece |
+| `ryx projects remove NOME` | sensível | tira do ar e apaga as cópias; a pasta de origem fica |
+| `ryx projects exec NOME` | fica aberto | é o que o serviço roda; não é para usar à mão |
+| `ryx files shelves` · `ryx files list PASTA [CAMINHO]` | leitura | as pastas do servidor e o que há nelas |
+| `ryx files put ARQUIVO PASTA [CAMINHO]` | reversível | copia um arquivo para o servidor |
+| `ryx files trash PASTA CAMINHO` · `ryx files trashed` · `ryx files restore PASTA ID` | reversível | lixeira: mandar, ver e tirar |
+| `ryx files empty` | sensível | apaga de vez o que está na lixeira |
 | `ryx server list [--json]` | leitura | serviços cadastrados, estado e se ligam sozinhos |
 | `ryx server logs NOME [--lines N]` | leitura | fim do registro, com segredo mascarado |
 | `ryx server setup` | sensível | desliga login por senha no SSH, mantém o sshd de pé; recusa se não houver chave autorizada |

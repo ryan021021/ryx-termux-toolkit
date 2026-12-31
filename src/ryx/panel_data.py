@@ -37,17 +37,21 @@ from ryx import (
     brains,
     capabilities,
     colab,
+    files,
     grok,
+    journal,
     locks,
     mesh,
     mesh_help,
     mesh_tasks,
     panel_actions,
     processes,
+    projects,
     providers,
     scheduler,
     services,
     store,
+    upkeep,
 )
 from ryx.backup import list_backups
 
@@ -60,6 +64,7 @@ from ryx.logger import redact
 from ryx.modules import UserError, automation, diagnostics, server, tasks, worst
 from ryx.modules import accounts as accounts_cli
 from ryx.panel_chat import Chat
+from ryx.paths import Paths
 from ryx.permissions import Plan, Risk
 from ryx.providers import ProviderError
 from ryx.registry import Context, build_registry
@@ -762,6 +767,61 @@ class Service:
         except OSError:
             return []
         return sorted(name for name in names if agents.FILE_RE.fullmatch(name))[:100]
+
+    # ---- arquivos, projetos e histórico --------------------------------------------------------
+
+    def _files(self) -> Paths:
+        return self._module("files")[0].paths
+
+    def files_state(self) -> Section:
+        return clean(files.overview(self._files()))
+
+    def files_list(self, shelf: str, path: str) -> Section:
+        return files.listing(self._files(), shelf, path)
+
+    def files_read(self, shelf: str, path: str) -> Section:
+        """O texto vai como está: mascarar aqui gravaria a máscara por cima do original."""
+        return files.read_text(self._files(), shelf, path)
+
+    def files_open(self, shelf: str, path: str) -> tuple[Any, int, str]:
+        return files.download(self._files(), shelf, path)
+
+    def files_receive(
+        self, shelf: str, path: str, size: int, read: Callable[[int], bytes]
+    ) -> Section:
+        return files.receive(self._files(), shelf, path, size, read)
+
+    def files_save(self, shelf: str, path: str, text: str, base: str) -> Section:
+        return files.save_text(self._files(), shelf, path, text, base)
+
+    def files_make(self, shelf: str, path: str) -> Section:
+        files.make_folder(self._files(), shelf, path)
+        return {"done": True}
+
+    def files_move(self, shelf: str, path: str, target: str) -> Section:
+        files.move(self._files(), shelf, path, target)
+        return {"done": True}
+
+    def files_trash(self, shelf: str, path: str) -> Section:
+        return {"id": files.trash(self._files(), shelf, path)}
+
+    def files_restore(self, shelf: str, ident: str) -> Section:
+        return {"path": files.restore(self._files(), shelf, ident)}
+
+    def projects_state(self) -> Section:
+        ctx, flags = self._module("projects")
+        states = self._states(ctx, flags)
+        items = [{**x, "state": states.get(x["service"])} for x in projects.overview(ctx.paths)]
+        return clean({"items": items, "folder": str(ctx.paths.home / "ryx-projetos")})
+
+    def measures(self) -> Section:
+        """As medidas das últimas 24 horas, que a guarda grava a cada cinco minutos."""
+        ctx = self._server_ctx()
+        return {
+            "rows": journal.samples(ctx.paths, 24),
+            "every": journal.SAMPLE_S,
+            "nightly": upkeep.nightly(ctx.paths),
+        }
 
     # ---- contas de IA --------------------------------------------------------------------------
 

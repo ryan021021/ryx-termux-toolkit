@@ -21,8 +21,9 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from typing import Any
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, quote
 
+from ryx import files
 from ryx.panel_data import KNOWN_ERRORS, MAX_BACKGROUND_BYTES, Service, clean
 from ryx.services import ACTIONS, NAME_RE
 
@@ -35,7 +36,14 @@ MAX_BODIES = {  # o resto fica em MAX_BODY_BYTES
     "/api/chat/send": 32 * 1024,
     "/api/accounts/connect": 4 * 1024,
     "/api/background": MAX_BACKGROUND_BYTES,
+    "/api/files/save": 3 * 1024 * 1024,  # 512 KB de texto, com folga para o escape do JSON
+    "/api/files/make": 8 * 1024,
+    "/api/files/move": 16 * 1024,
+    "/api/files/trash": 8 * 1024,
 }
+UPLOAD, DOWNLOAD = "/api/files/upload", "/baixar"
+IDLE_S = 30  # envio e download podem demorar; ficar parado, não
+MAX_TRANSFERS = 3
 MAX_FIELDS = 16  # os de uma ação
 MAX_CONNECTIONS = 16
 TASK_ID_RE = re.compile(r"[0-9a-f]{12}")
@@ -54,6 +62,12 @@ ACTION_PATHS = (
     "/api/accounts/connect",
     "/api/accounts/login",
     "/api/bots/connect",
+    "/api/files/save",
+    "/api/files/make",
+    "/api/files/move",
+    "/api/files/trash",
+    "/api/files/restore",
+    UPLOAD,
 )
 READ_PATHS = (
     "/api/state",
@@ -68,7 +82,13 @@ READ_PATHS = (
     "/api/agents",
     "/api/bots",
     "/api/accounts",
+    "/api/files",
+    "/api/files/list",
+    "/api/files/read",
+    "/api/projects",
+    "/api/history",
     "/fundo",
+    DOWNLOAD,
 )
 CSRF_HEADER = "X-Ryx-CSRF"
 LOGIN_BACK = "/entrar"  # para onde o provedor de IA devolve a pessoa
@@ -131,6 +151,9 @@ class _DeadlineReader(io.RawIOBase):
         self._sock = sock
         self._deadline = time.monotonic() + seconds
 
+    def extend(self, seconds: float) -> None:
+        self._deadline = time.monotonic() + seconds
+
     def readable(self) -> bool:
         return True
 
@@ -168,6 +191,7 @@ class PanelServer(ThreadingHTTPServer):
         self._entry: str | None = secrets.token_urlsafe(32)
         self._entry_lock = threading.Lock()
         self._slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        self.transfers = threading.BoundedSemaphore(MAX_TRANSFERS)
         super().__init__((host, port), PanelHandler)
         self.authority = f"{HOST}:{self.server_port}"
         self.origin = f"http://{self.authority}"
@@ -220,7 +244,8 @@ class PanelHandler(BaseHTTPRequestHandler):
 
     def setup(self) -> None:
         super().setup()
-        self.rfile = io.BufferedReader(_DeadlineReader(self.connection, REQUEST_TIMEOUT_S))
+        self._source = _DeadlineReader(self.connection, REQUEST_TIMEOUT_S)
+        self.rfile = io.BufferedReader(self._source)
 
     def version_string(self) -> str:
         return "ryx"
@@ -265,15 +290,18 @@ class PanelHandler(BaseHTTPRequestHandler):
 
     # ---- conferências --------------------------------------------------------------------------
 
-    def _body(self) -> bytes:
+    def _size(self, limit: int) -> int:
         if self.headers.get("Transfer-Encoding") is not None:
             raise Refused(HTTPStatus.LENGTH_REQUIRED, "informe o tamanho do corpo")
         sizes = self.headers.get_all("Content-Length", [])
         if len(sizes) != 1 or not re.fullmatch(r"[0-9]{1,18}", sizes[0]):
             raise Refused(HTTPStatus.LENGTH_REQUIRED, "informe o tamanho do corpo")
-        if int(sizes[0]) > MAX_BODIES.get(self.path, MAX_BODY_BYTES):
+        if int(sizes[0]) > limit:
             raise Refused(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "corpo grande demais")
-        return self.rfile.read(int(sizes[0]))
+        return int(sizes[0])
+
+    def _body(self) -> bytes:
+        return self.rfile.read(self._size(MAX_BODIES.get(self.path, MAX_BODY_BYTES)))
 
     def _check_source(self, writing: bool) -> None:
         """Host contra DNS rebinding; Origin e Sec-Fetch-Site contra página de outra origem."""
@@ -285,7 +313,8 @@ class PanelHandler(BaseHTTPRequestHandler):
         if origins != [self.server.origin] and (origins or writing):
             raise Refused(HTTPStatus.FORBIDDEN, "origem não aceita")
         site = self.headers.get("Sec-Fetch-Site", "none")
-        if self.path.startswith("/api/") and site not in ("same-origin", "none"):
+        private = self.path.startswith(("/api/", DOWNLOAD))
+        if private and site not in ("same-origin", "none"):
             raise Refused(HTTPStatus.FORBIDDEN, "origem não aceita")
 
     @property
@@ -362,6 +391,8 @@ class PanelHandler(BaseHTTPRequestHandler):
             if image is None:
                 raise Refused(HTTPStatus.NOT_FOUND, "sem imagem de fundo")
             self._send(HTTPStatus.OK, *image)
+        elif path == DOWNLOAD:
+            self._download(query)
         elif path in READ_PATHS:
             try:
                 self._json(HTTPStatus.OK, self._lookup(path, query))
@@ -384,7 +415,13 @@ class PanelHandler(BaseHTTPRequestHandler):
         if path == "/api/pulse":
             found = service.pulse()
             return {**found, "history": service.history()} if query == "history=1" else found
+        if path in ("/api/files/list", "/api/files/read"):
+            work = service.files_list if path.endswith("list") else service.files_read
+            return work(self._param(query, "shelf"), self._param(query, "path"))
         reads = {
+            "/api/files": service.files_state,
+            "/api/projects": service.projects_state,
+            "/api/history": service.measures,
             "/api/commands": service.commands,
             "/api/actions": service.actions,
             "/api/chat": service.conversation,
@@ -417,12 +454,71 @@ class PanelHandler(BaseHTTPRequestHandler):
             self._check_session()
         self._send(HTTPStatus.SEE_OTHER, b"", "text/plain; charset=utf-8", extra)
 
-    def _post(self) -> None:
-        body = self._body()
+    def _check_order(self) -> None:
         self._check_source(writing=True)
         self._check_session()
         if not same(self.headers.get(CSRF_HEADER, ""), self.server.csrf):
             raise Refused(HTTPStatus.FORBIDDEN, "pedido sem a prova desta sessão")
+
+    def _transfer(self) -> Any:
+        if not self.server.transfers.acquire(blocking=False):
+            raise Refused(HTTPStatus.SERVICE_UNAVAILABLE, "já há envio demais; espere um terminar")
+        return self.server.transfers
+
+    def _upload(self, query: str) -> None:
+        """O corpo é o arquivo. Vai aos pedaços para o disco: nunca inteiro na memória."""
+        self._check_order()
+        if self.headers.get("Content-Type", "") != "application/octet-stream":
+            raise Refused(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "envie o arquivo sem formato")
+        size = self._size(files.MAX_UPLOAD_BYTES)
+
+        def read(count: int) -> bytes:
+            self._source.extend(IDLE_S)
+            return self.rfile.read1(count)
+
+        slot = self._transfer()
+        try:
+            shelf, path = self._param(query, "shelf"), self._param(query, "path")
+            self._json(HTTPStatus.OK, self.server.service.files_receive(shelf, path, size, read))
+        except KNOWN_ERRORS as exc:
+            raise Refused(HTTPStatus.CONFLICT, clean(str(exc))) from exc
+        finally:
+            slot.release()
+
+    def _download(self, query: str) -> None:
+        slot = self._transfer()
+        try:
+            shelf, path = self._param(query, "shelf"), self._param(query, "path")
+            try:
+                handle, size, name = self.server.service.files_open(shelf, path)
+            except KNOWN_ERRORS as exc:
+                raise Refused(HTTPStatus.CONFLICT, clean(str(exc))) from exc
+            with handle:
+                self.connection.settimeout(IDLE_S)
+                self.send_response(HTTPStatus.OK)
+                for key, value in SECURITY_HEADERS.items():
+                    self.send_header(key, value)
+                # Sempre baixa, nunca abre: uma página guardada aqui rodaria com esta sessão.
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(size))
+                named = f"attachment; filename*=UTF-8''{quote(name, safe='')}"
+                self.send_header("Content-Disposition", named)
+                self.end_headers()
+                left = size
+                while left and (part := handle.read(min(files.CHUNK, left))):
+                    self.wfile.write(part)
+                    left -= len(part)
+                self.close_connection = True
+        finally:
+            slot.release()
+
+    def _post(self) -> None:
+        path, _, query = self.path.partition("?")
+        if path == UPLOAD:
+            self._upload(query)
+            return
+        body = self._body()
+        self._check_order()
         if self.path not in ACTION_PATHS:
             known = self.path in (*self.server.assets, *READ_PATHS)
             status = HTTPStatus.METHOD_NOT_ALLOWED if known else HTTPStatus.NOT_FOUND
@@ -475,6 +571,19 @@ class PanelHandler(BaseHTTPRequestHandler):
         if path == "/api/bots/connect":
             data = self._read(body, "name", "token")
             return service.bots_connect(data["name"], data["token"])
+        if path == "/api/files/save":
+            data = self._read(body, "shelf", "path", "text", "base")
+            return service.files_save(data["shelf"], data["path"], data["text"], data["base"])
+        if path == "/api/files/move":
+            data = self._read(body, "shelf", "path", "target")
+            return service.files_move(data["shelf"], data["path"], data["target"])
+        if path == "/api/files/restore":
+            data = self._read(body, "shelf", "id")
+            return service.files_restore(data["shelf"], data["id"])
+        if path in ("/api/files/make", "/api/files/trash"):
+            data = self._read(body, "shelf", "path")
+            work = service.files_make if path.endswith("make") else service.files_trash
+            return work(data["shelf"], data["path"])
         if path == "/api/background":
             service.set_background(body)
             return {"done": True}

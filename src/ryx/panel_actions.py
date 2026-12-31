@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 import ryx
-from ryx import accounts, agents, brains, dispatch, mesh, mesh_tasks, personas, store
+from ryx import accounts, agents, brains, dispatch, mesh, mesh_tasks, personas, projects, store
 from ryx.backup import list_backups
 from ryx.modules import UserError, automation
 from ryx.permissions import Plan
@@ -48,10 +48,12 @@ SHAPES = {
     "model": accounts.MODEL_RE,
     "sources": re.compile(r"[^\x00-\x09\x0b-\x1f\x7f]{1,3000}"),
     "file": agents.FILE_RE,
+    "pid": re.compile(r"[1-9][0-9]{0,6}"),
     "task": re.compile(r"[0-9a-f]{12}"),
     "agent": agents.NAME_RE,
     "package": store.PACKAGE_RE,
 }
+ON_OFF = [("on", "Ligado"), ("off", "Desligado")]
 YES_NO = [("nao", "Não"), ("sim", "Sim, libero")]
 
 RUNNING, DONE, FAILED, STOPPED = "RUNNING", "DONE", "FAILED", "STOPPED"
@@ -108,6 +110,7 @@ SHAPE = (
     Field("allow", "Pode sair do aparelho, ou rodar modelo pesado aqui?", "yesno", "nao",
           "--allow", True),
 )  # fmt: skip
+PROJECT = Field("project", "Projeto", "projects")
 TEMPLATE = Field("template", "Modelo pronto", "templates", "", "--template", True)
 
 _ALL = (
@@ -139,6 +142,36 @@ _ALL = (
            writes=True, danger=True),
     Action("server.status", "Servidor", "server", "Conferir o servidor",
            "Olha sshd, serviços, início com o aparelho e wake-lock.", ("server", "status")),
+    Action("server.always", "Servidor", "server", "Deixar sempre ligado",
+           "Painel, guarda, agentes e bots no ar, voltando sozinhos se caírem ou se o celular "
+           "reiniciar.", ("server", "always"), writes=True, danger=True),
+    Action("server.events", "Servidor", "server", "Ver o que aconteceu",
+           "Quedas, voltas, reinícios do aparelho e avisos.", ("server", "events")),
+    Action("server.space", "Servidor", "server", "Ver o que ocupa espaço",
+           "Soma arquivos, projetos, apps, registros e sobras.", ("server", "space"),
+           timeout_s=300),
+    Action("server.clean", "Servidor", "server", "Limpar sobras",
+           "Apaga só o que se baixa de novo: pacotes já instalados e restos de instalação.",
+           ("server", "clean"), writes=True, danger=True, timeout_s=300),
+    Action("server.nightly", "Servidor", "server", "Backup de todo dia",
+           "A guarda faz um por dia, com o celular na tomada ou com bateria de sobra.",
+           ("server", "nightly", "{power}"), (Field("power", "Backup diário", "power"),),
+           writes=True),
+    Action("server.end", "Servidor", "server", "Encerrar um processo",
+           "Só os do Termux, e nunca os que seguram o servidor.", ("server", "end", "{pid}"),
+           (Field("pid", "Número do processo", "pid"),), writes=True, danger=True),
+    Action("files.empty", "Servidor", "files", "Esvaziar a lixeira",
+           "Apaga de vez. Não dá para voltar.", ("files", "empty"), writes=True, danger=True),
+    Action("projects.update", "Projetos", "projects", "Atualizar um projeto",
+           "Busca da mesma origem. Se a versão nova não ficar de pé, a anterior volta.",
+           ("projects", "update", "{project}"), (PROJECT,), writes=True, danger=True,
+           timeout_s=3600),
+    Action("projects.rollback", "Projetos", "projects", "Voltar a versão anterior",
+           "Põe no ar a versão guardada antes desta.", ("projects", "rollback", "{project}"),
+           (PROJECT,), writes=True, danger=True, timeout_s=300),
+    Action("projects.remove", "Projetos", "projects", "Tirar um projeto do ar",
+           "Apaga as cópias publicadas. A sua pasta de origem fica.",
+           ("projects", "remove", "{project}"), (PROJECT,), writes=True, danger=True),
     Action("server.setup", "Servidor", "server", "Preparar o acesso por SSH",
            "Deixa o SSH só com chave e o sshd sempre de pé.", ("server", "setup"),
            writes=True, danger=True),
@@ -305,6 +338,8 @@ def _choices(ctx: Context, source: str) -> list[tuple[str, str]] | None:
         return brains.options(ctx.paths)
     if source == "personas":
         return [(name, name) for name in personas.load(ctx.paths)]
+    if source == "projects":
+        return [(name, name) for name in projects.load(ctx.paths)]
     if source == "accounts":
         return [(name, name) for name in accounts.load(ctx.paths)]
     if source == "grantable":
@@ -312,6 +347,7 @@ def _choices(ctx: Context, source: str) -> list[tuple[str, str]] | None:
         return [(name, words.get(name, f"Rodar {name} aqui")) for name in mesh_tasks.grantable()]
     pairs: dict[str, list[tuple[str, str]]] = {
         "yesno": YES_NO,
+        "power": ON_OFF,
         "every": list(agents.EVERY.items()),
         "events": list(agents.EVENTS.items()),
         "templates": [(key, item.name) for key, item in agents.TEMPLATES.items()],

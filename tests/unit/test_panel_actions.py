@@ -60,7 +60,7 @@ class CatalogueTest(ActionCase):
             values = {"{kind}": kind, "{path}": "a.txt", "{task}": "0" * 12}
             values |= {"{brain}": "grok", "{template}": "vigia", "{every}": "60"}
             values |= {"{telegram}": "nao", "{allow}": "nao"}
-            values |= {"{program}": "codex"}
+            values |= {"{program}": "codex", "{pid}": "321", "{power}": "on"}
             argv = [values.get(part, "x") if part.startswith("{") else part for part in action.argv]
             samples = {
                 "brains": "mesh",
@@ -87,6 +87,10 @@ class CatalogueTest(ActionCase):
         for closed in (
             ("server", "create"),
             ("server", "remove"),
+            ("server", "guard"),
+            ("projects", "deploy"),
+            ("projects", "env"),
+            ("projects", "exec"),
             ("node", "pair"),
             ("node", "rpc"),
             ("ai", "colab-set"),

@@ -28,3 +28,6 @@ Mudar uma decisão aceita exige ADR nova que aponte a antiga.
 | [0021](0021-um-aparelho-pensa-pelo-outro.md) | Um aparelho pensa pelo outro | ACEITA (aparelhos reais pendentes) |
 | [0022](0022-fontes-dos-agentes.md) | O que um agente pode ler, e quando ele acorda | ACEITA |
 | [0023](0023-bots-de-ia.md) | Vários bots de IA, com convidados | ACEITA (Telegram real pendente) |
+| [0024](0024-servidor-sempre-ligado.md) | Servidor sempre ligado, com uma guarda | ACEITA (reinício real pendente) |
+| [0025](0025-arquivos-do-servidor.md) | Arquivos do servidor, em prateleiras | ACEITA |
+| [0026](0026-projetos-no-ar.md) | Projetos seus no ar, com volta automática | ACEITA (npm e git no aparelho pendentes) |

@@ -15,3 +15,5 @@ store = true
 agents = true
 app = true
 accounts = true
+files = true
+projects = true
