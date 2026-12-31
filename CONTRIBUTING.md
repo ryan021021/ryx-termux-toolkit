@@ -40,7 +40,8 @@ precisa de justificativa forte.
 
 ## Onde pôr cada coisa
 
-O mapa está em [Estrutura do repositório](docs/engineering/REPOSITORY_STRUCTURE.md), e um teste cobra. Na dúvida entre dois
+O mapa está em [Estrutura do repositório](docs/engineering/REPOSITORY_STRUCTURE.md), e um teste cobra. Onde entra cada coisa nova,
+em [Como acrescentar](docs/engineering/EXTENDING.md). Na dúvida entre dois
 lugares, pergunte na issue.
 
 ## Commits e pull requests

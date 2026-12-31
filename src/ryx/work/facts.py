@@ -135,3 +135,21 @@ def measure_facts(
         open_tasks=open_tasks,
         mem_total_mb=total,
     )
+
+
+def active_events(facts: Facts, failing: bool) -> set[str]:
+    """O que está acontecendo agora, para os gatilhos. O que não foi medido não dispara."""
+    found = set()
+    level, heat = facts.battery_percent, facts.temperature_c
+    if level is not None and level < 25 and facts.charging is False:
+        found.add("bateria")
+    if heat is not None and heat > 42:
+        found.add("calor")
+    if facts.disk_free_mb is not None and facts.disk_free_mb < 2048:
+        found.add("disco")
+    free, total = facts.mem_available_mb, facts.mem_total_mb
+    if free is not None and total and free * 100 < total * 8:
+        found.add("memoria")
+    if failing:
+        found.add("servico")
+    return found

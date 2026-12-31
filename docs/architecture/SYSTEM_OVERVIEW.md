@@ -4,42 +4,46 @@ O `ryx` é um pacote Python só com biblioteca padrão. Um núcleo pequeno (conf
 estado, log) e módulos que plugam subcomandos na CLI.
 
 ```
-cli.main ─► resolve_paths ─► _load(config + modules.toml) ─► build_registry ─► argparse ─► módulo.run(args, ctx)
+cli.main ─► resolve_paths ─► load_settings(config + modules.toml) ─► build_registry ─► argparse ─► módulo.run(args, ctx)
                                                                                        │
                           Context(paths, config, logger, platform, out, config_error) ◄─┘
 ```
 
 ## Grupos (`src/ryx/`)
 
-Cada pasta tem um assunto, e só importa das que vêm antes dela nesta tabela. As exceções e o desenho estão no
-[mapa de dependências](DEPENDENCY_MAP.md); onde pôr um arquivo novo, em
-[Estrutura do repositório](../engineering/REPOSITORY_STRUCTURE.md).
+Cada pasta tem um assunto, e só importa das que vêm antes dela nesta tabela. O desenho está no
+[mapa de dependências](DEPENDENCY_MAP.md); onde entra cada coisa nova, em [Como acrescentar](../engineering/EXTENDING.md).
 
 | Pasta | Arquivo | Responsabilidade |
 |---|---|---|
-| (raiz) | `cli.py` | monta o `argparse`, carrega config, trata erros e define os códigos de saída |
-| `core/` | `paths.py`, `config.py` | pastas a partir do ambiente; config em camadas, em que chave desconhecida é erro |
+| (raiz) | `cli.py` | carrega config, trata erros e define os códigos de saída |
+| `core/` | `paths.py`, `config.py`, `settings.py`, `profiles.py` | pastas a partir do ambiente; config em camadas, em que chave desconhecida é erro; perfis de aparelho |
 | | `permissions.py` | `Risk` (READ/REVERSIBLE/SENSITIVE), `decide()`, `safe_relative`, `inside` |
 | | `state.py`, `locks.py`, `logger.py` | escrita atômica com modo `0600`, travas e log com máscara de segredos |
 | | `platform.py`, `capabilities.py` | detecta Termux e Android; estado e frescor de cada capacidade (ADR-0003) |
-| | `registry.py`, `outcome.py` | `ModuleSpec`, `Registry` e `Context`; `UserError`, `Check` e o código de saída |
-| `work/` | `taskqueue.py`, `scheduler.py`, `facts.py`, `journal.py` | fila durável, quem pode receber cada tarefa, medidas do aparelho e o diário |
-| `network/` | `mesh.py`, `mesh_tasks.py`, `dispatch.py`, `fleet.py`, `mesh_help.py` | rede pelo OpenSSH, permissões por par, tarefas à distância e presença (ADR-0004) |
+| | `registry.py`, `commands.py`, `outcome.py` | `ModuleSpec`, `Registry` e `Context`; o `argparse`; `UserError`, `Check` e o código de saída |
+| `work/` | `kinds.py`, `taskqueue.py`, `scheduler.py`, `facts.py`, `journal.py` | tipos de tarefa, fila durável, quem pode receber cada uma, medidas do aparelho e o diário |
+| `host/` | `services.py`, `hosting.py`, `sshd.py`, `boot.py`, `guard.py` | serviços do runit, ordens neles, o `sshd` e a partida com o celular |
+| | `files.py`, `projects.py`, `web.py`, `backup.py`, `appdata.py` | arquivos, projetos no ar, backup com `manifest.json` e dados dos apps |
+| | `device.py`, `phones.py`, `processes.py`, `upkeep.py` | que celular é este, a rede dele, processos de `/proc` e manutenção |
+| `network/` | `identity.py`, `pairing.py`, `access.py`, `meshstore.py` | o par de chaves, parear e revogar, o `authorized_keys` e os arquivos em disco (ADR-0004) |
+| | `wire.py`, `ssh.py`, `mesh_tasks.py`, `dispatch.py`, `fleet.py` | a mensagem e quem a atende, a chamada por SSH, tarefas à distância, permissões e presença |
 | | `invite.py`, `joining.py`, `vouch.py`, `qr.py` | entrar por código ou QR, e apresentar um aparelho aos outros (ADR-0033 e 0034) |
 | | `guests.py`, `panel_app.py` | sessão do computador e do app no painel (ADR-0019 e 0034) |
-| `host/` | `services.py`, `always.py`, `guard.py`, `boot.py` | serviços do runit, vigia e partida com o celular (ADR-0024) |
-| | `files.py`, `projects.py`, `web.py`, `backup.py`, `appdata.py` | arquivos, projetos no ar, backup com `manifest.json` e dados dos apps |
-| | `phones.py`, `processes.py`, `upkeep.py` | que celular é este, processos de `/proc` e manutenção |
 | `shop/` | `catalogue.py`, `apps.py` | a vitrine e os conjuntos prontos: só dados (ADR-0017) |
 | | `store.py`, `sources.py`, `outside.py`, `repos.py` | apt do Termux, fontes inteiras (ADR-0032), npm e PyPI com versão fixa (ADR-0031) e git |
-| `ai/` | `providers.py`, `brains.py`, `accounts.py`, `logins.py` | provedores, contas, login direto e renovação da chave que vence (ADR-0020) |
-| | `agents.py`, `personas.py`, `bot.py`, `telegram.py`, `grok.py`, `colab.py` | agentes com hora marcada e bots (ADR-0015, 0018 e 0023) |
-| `dashboard/` | `panel.py` | servidor HTTP do painel, só em `127.0.0.1`: sessão, `Host`, `Origin`, CSRF e limites (ADR-0012) |
-| | `panel_data.py`, `panel_actions.py`, `panel_chat.py` | o que o painel lê, a lista fechada do que ele faz e a conversa em memória |
-| `terminal/` | `term.py`, `screen*.py` | o painel em tela cheia no terminal |
+| `ai/` | `providers.py`, `adapters/` | o contrato de quem fala com uma IA e um arquivo para cada jeito (ADR-0009) |
+| | `accounts.py`, `logins.py`, `signin.py`, `brains.py` | contas, login direto e renovação da chave que vence (ADR-0020) |
+| | `agents.py`, `templates.py`, `duty.py` | o que é um agente, os modelos prontos e o agente trabalhando (ADR-0018) |
+| | `personas.py`, `bot.py`, `telegram.py`, `grok.py`, `colab.py`, `mesh_help.py` | bots (ADR-0015 e 0023) e um aparelho pensando pelo outro (ADR-0021) |
+| `ops/` | `always.py`, `doctor.py`, `routines.py`, `summary.py`, `queue.py` | o que junta os assuntos para cuidar do servidor: vigia (ADR-0024), diagnóstico, rotinas e resumo |
+| `dashboard/` | `panel.py`, `guard.py` | servidor HTTP do painel, só em `127.0.0.1`; o porteiro confere sessão, `Host`, `Origin`, CSRF e limites (ADR-0012) |
+| | `service/` | o que o painel sabe e faz, um arquivo por assunto; `actions.py` é a lista fechada do que ele pode fazer |
+| | `control_bot.py` | o bot de controle do Telegram, com o mesmo `Service` |
+| `terminal/` | `term.py`, `screen*.py` | o painel em tela cheia no terminal; as seções estão em `screen_map.py` |
 | `desktop/` | `remote.py`, `remote_window.py` | túnel e janela no computador (ADR-0034) |
 | `modules/` | um arquivo por comando | a linha de comando: recebe os argumentos e chama os grupos |
-| `static/` | `panel*.js`, `panel.css`, `panel.html` | a página: `panel.js` (base), `panel-store.js`, `panel-mesh.js` e `panel-hub.js` (o resto e a partida) |
+| `static/` | `panel*.js`, `panel.css`, `panel.html` | a página, um arquivo por assunto; só `panel-hub.js`, o último, roda código ao abrir |
 
 Fora do pacote: `apps/android/` é o app que prepara o Termux e mostra o painel (ADR-0029), montado por
 `scripts/montar_apk.py`; `apps/pc/` é o instalador do Windows, montado por `scripts/montar_pc.py`.

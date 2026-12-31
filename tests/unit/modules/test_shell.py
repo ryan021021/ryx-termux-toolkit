@@ -6,18 +6,9 @@ from pathlib import Path
 from unittest import mock
 
 from ryx.core.outcome import UserError
-from ryx.core.state import StateError, load_state
+from ryx.core.state import StateError, load_state, write_atomic
 from ryx.host.backup import list_backups, restore_backup
-from ryx.modules.shell import (
-    END,
-    START,
-    apply_block,
-    find_block,
-    remove_block,
-    render_block,
-    run,
-    write_atomic,
-)
+from ryx.modules.shell import END, START, apply_block, find_block, remove_block, render_block, run
 from tests.helpers import FIXTURES, IS_WINDOWS, make_ctx, write
 
 

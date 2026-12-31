@@ -6,405 +6,58 @@ falhou diz o motivo; nada aqui inventa número.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from collections.abc import Callable
+from typing import TYPE_CHECKING
 
-from ryx.terminal.term import Line, Span, area, big, cut, fill, width, wrap
+from ryx.terminal.screen_bits import (
+    ADAPTER,
+    BRAIN,
+    CHECK,
+    JOB,
+    PRESENCE,
+    RECENT,
+    SERVICE,
+    TASK,
+    TWO_COLUMNS,
+    UNKNOWN,
+    Data,
+    ago,
+    airy,
+    beside,
+    blank,
+    brain_name,
+    button,
+    card,
+    ends,
+    flow,
+    inside,
+    look,
+    number,
+    plural,
+    press,
+    section,
+    size,
+    span,
+    split,
+    text,
+)
+from ryx.terminal.term import Line, Span, fill, wrap
 
 if TYPE_CHECKING:
     from ryx.terminal.screen import Screen
 
-Data = Mapping[str, Any]
-Look = tuple[str, str, str]  # cor, sinal e palavra: a cor nunca fala sozinha
-
-UNKNOWN: Look = ("quiet", "?", "Desconhecido")
-SERVICE: dict[str, Look] = {
-    "RUNNING": ("ok", "✓", "No ar"),
-    "STOPPED": ("quiet", "–", "Parado"),
-    "FAILING": ("bad", "×", "Caindo"),
-}
-TASK: dict[str, Look] = {
-    "CREATED": ("info", "·", "Criada"),
-    "VALIDATED": ("info", "·", "Validada"),
-    "QUEUED": ("info", "○", "Na fila"),
-    "RUNNING": ("info", "▸", "Rodando"),
-    "SUCCEEDED": ("ok", "✓", "Concluída"),
-    "FAILED": ("bad", "×", "Falhou"),
-    "CANCELLED": ("quiet", "–", "Cancelada"),
-    "PENDING": ("info", "○", "Pendente"),
-    "EXPIRED": ("warn", "!", "Venceu"),
-}
-CHECK: dict[str, Look] = {
-    "ok": ("ok", "✓", "Certo"),
-    "warn": ("warn", "!", "Aviso"),
-    "fail": ("bad", "×", "Falha"),
-}
-JOB: dict[str, Look] = {
-    "RUNNING": ("info", "▸", "Rodando"),
-    "DONE": ("ok", "✓", "Pronto"),
-    "FAILED": ("warn", "!", "Terminou com problema"),
-    "STOPPED": ("quiet", "–", "Parada"),
-}
-ADAPTER: dict[str, Look] = {
-    "HEALTHY": ("ok", "✓", "Pronto"),
-    "DISABLED": ("quiet", "–", "Desligado"),
-    "CONFIGURATION_REQUIRED": ("warn", "!", "Falta configurar"),
-    "AUTHENTICATION_REQUIRED": ("warn", "!", "Falta entrar na conta"),
-    "UNAVAILABLE": ("bad", "×", "Indisponível"),
-    "FAILED": ("bad", "×", "Falhou"),
-}
-PRESENCE: dict[str, Look] = {
-    "ONLINE": ("ok", "✓", "Respondeu"),
-    "OFFLINE": ("bad", "×", "Não respondeu"),
-}
-BRAIN = {
-    "rules": ("Regras fixas", "Responde aqui mesmo, sem modelo e sem rede."),
-    "llama": ("Modelo daqui", "Fala com o llama-server que você ligar. Nada sai do aparelho."),
-    "colab": ("Google Colab", "Usa o modelo do seu notebook. O pedido sai pelo seu túnel."),
-    "claude": ("Claude Code", "Usa a sua conta: o pedido sai do aparelho e gasta crédito."),
-    "grok": ("Grok", "Modelo da xAI, com a sua chave: o pedido sai do aparelho e é cobrado."),
-    "mesh": ("Outro aparelho seu", "Um aparelho do seu mesh empresta o modelo dele."),
-}
-
-
-def brain_name(name: str) -> str:
-    """O nome para mostrar: `conta:groq` é a conta que a pessoa chamou de groq."""
-    return BRAIN[name][0] if name in BRAIN else name.removeprefix("conta:")
-
 
 CANNOT_TALK = ("CONFIGURATION_REQUIRED", "DISABLED")
 PROFILE = {"personal": "Pessoal", "worker": "Trabalho", "dedicated": "Dedicado"}
-TOP, RECENT = 5, 4
-TWO_COLUMNS = 92  # daí para cima, as chapas ficam lado a lado
 
 
 # ---- palavras e números -------------------------------------------------------------------------
 
 
-def number(value: float, digits: int = 0) -> str:
-    text = f"{value:,.{digits}f}".replace(",", "_").replace(".", ",").replace("_", ".")
-    return text.rstrip("0").rstrip(",") if digits else text
-
-
-def size(mb: float) -> str:
-    return f"{number(mb / 1024, 1)} GB" if mb >= 1024 else f"{number(mb)} MB"
-
-
-def plural(count: int, one: str, many: str) -> str:
-    return f"{number(count)} {one if count == 1 else many}"
-
-
-def span(seconds: float) -> str:
-    if seconds < 60:
-        return "menos de 1 min"
-    if seconds < 3600:
-        return f"{int(seconds // 60)} min"
-    if seconds < 86400:
-        return f"{int(seconds // 3600)} h"
-    return plural(int(seconds // 86400), "dia", "dias")
-
-
-def _moment(value: object) -> datetime | None:
-    try:
-        if isinstance(value, (int, float)):
-            return datetime.fromtimestamp(value, UTC)
-        found = datetime.fromisoformat(str(value))
-    except (ValueError, OverflowError, OSError):
-        return None
-    return found if found.tzinfo else found.replace(tzinfo=UTC)
-
-
-def ago(value: object, now: datetime) -> str:
-    at = _moment(value)
-    if at is None:
-        return "data desconhecida"
-    seconds = (now - at).total_seconds()
-    return f"daqui a {span(-seconds)}" if seconds < 0 else f"há {span(seconds)}"
-
-
-def clock(value: object, seconds: bool = False) -> str:
-    at = _moment(value)
-    return at.astimezone().strftime("%H:%M:%S" if seconds else "%H:%M") if at else "?"
-
-
-def used(free: float | None, total: float | None) -> float | None:
-    return None if free is None or not total else round(100 - 100 * free / total)
-
-
 # ---- peças --------------------------------------------------------------------------------------
 
 
-def blank(columns: int, ground: str = "bg") -> Line:
-    return [Span(" " * columns, ground=ground)]
-
-
-def look(kind: Look, extra: str = "") -> Line:
-    return [Span(f"{kind[1]} ", kind[0], bold=True), Span(kind[2] + extra, bold=True)]
-
-
-def text(value: str, columns: int, ink: str = "text", bold: bool = False) -> list[Line]:
-    return [[Span(line, ink, bold=bold)] for line in wrap(value, columns)]
-
-
-def button(key: str, label: str, on: Callable[[], None], tone: str = "text") -> Span:
-    return Span(f" {label} ", tone, "hover", True, key, on)
-
-
-def flow(buttons: list[Span], columns: int) -> list[Line]:
-    """Botões lado a lado; os que não cabem descem, com uma linha de folga para o dedo."""
-    lines: list[Line] = [[]]
-    taken = 0
-    for item in buttons:
-        need = width(item.text) + (1 if lines[-1] else 0)
-        if lines[-1] and taken + need > columns:
-            lines += [[], []]
-            taken, need = 0, width(item.text)
-        if lines[-1]:
-            lines[-1].append(Span(" "))
-        lines[-1].append(item)
-        taken += need
-    return lines
-
-
-def press(line: Line, columns: int, key: str, on: Callable[[], None]) -> Line:
-    """A linha inteira vira um botão."""
-    return [item._replace(key=key, on=on) for item in fill(line, columns, "surface")]
-
-
-def airy(rows: list[Line], columns: int) -> list[Line]:
-    """Em tela estreita quem escolhe é o dedo: uma linha de folga entre uma opção e outra."""
-    if columns >= 58:
-        return rows
-    return [line for row in rows for line in (row, [])][:-1]
-
-
-def ends(left: Line, right: Line, columns: int) -> Line:
-    """Uma ponta em cada lado; se não cabe tudo, quem perde é a esquerda."""
-    tail = sum(width(item.text) for item in right)
-    return [*fill(left, max(0, columns - tail - 1), "surface"), Span(" "), *right]
-
-
-def pad(columns: int) -> int:
-    return 2 if columns >= 60 else 1
-
-
-def inside(columns: int) -> int:
-    return columns - 2 * pad(columns)
-
-
-def card(title: str, body: list[Line], columns: int) -> list[Line]:
-    """Chapa com o canto cortado, como na página."""
-    side = Span(" " * pad(columns))
-    top = fill([Span("▌", "limb"), Span(title, bold=True)], columns - 2, "surface")
-    lines = [[*top, Span("  ", ground="bg")], blank(columns, "surface")]
-    lines += [fill([side, *line], columns, "surface") for line in body]
-    return [*lines, blank(columns, "surface"), blank(columns)]
-
-
-def beside(left: list[Line], right: list[Line], one: int, two: int) -> list[Line]:
-    rows = []
-    for at in range(max(len(left), len(right))):
-        a = left[at] if at < len(left) else blank(one)
-        b = right[at] if at < len(right) else blank(two)
-        rows.append([*a, Span(" ", ground="bg"), *b])
-    return rows
-
-
-def split(columns: int) -> tuple[int, int]:
-    one = (columns - 1) * 3 // 5
-    return one, columns - 1 - one
-
-
-def section(data: Data | None, columns: int, build: Callable[[], list[Line]]) -> list[Line]:
-    if data is None:
-        return text("Medindo…", columns, "quiet")
-    if data["status"] == "error":
-        return [look(("bad", "×", "Não deu para ler")), *text(str(data["detail"]), columns)]
-    if data["status"] == "off":
-        return text(str(data["detail"]), columns, "quiet")
-    return build()
-
-
 # ---- início -------------------------------------------------------------------------------------
-
-
-def server_title(server: Data) -> Look:
-    if server["status"] != "ok":
-        return ("quiet", "?", "Estado do servidor desconhecido")
-    if not server["supported"]:
-        return ("quiet", "–", "Este sistema não é um servidor ryx")
-    if not server["installed"]:
-        return ("warn", "!", "Falta preparar o servidor")
-    states = [item["state"] for item in server["services"]]
-    if "FAILING" in states:
-        return ("bad", "×", "Tem serviço caindo")
-    if server["supervisor"] is False:
-        return ("bad", "×", "Supervisor desligado")
-    if "RUNNING" in states:
-        return ("ok", "✓", "Servidor no ar")
-    return ("warn", "!", "Servidor parado")
-
-
-def _hero(app: Screen, columns: int, room: int) -> list[Line]:
-    server = app.state["server"]
-    inner = inside(columns)
-    lines: list[Line] = []
-    mark = big("KRAKEN MESH")
-    if room >= 26 and width(mark[0]) <= inner:
-        lines += [*([Span(row, "accent")] for row in mark), []]
-    tone, sign, title = server_title(server)
-    lines.append([Span(f"{sign} ", tone, bold=True), Span(title, bold=True)])
-    if server["status"] == "ok" and server["installed"]:
-        services = server["services"]
-        up = [item["name"] for item in services if item["state"] == "RUNNING"]
-        said = f"{len(up)} de {plural(len(services), 'serviço', 'serviços')} no ar. "
-        if server["uptime_s"] is not None:
-            said += f"Ligado há {span(server['uptime_s'])}. "
-        said += "Liga junto com o celular." if server["boot"] else "Não liga junto com o celular."
-        lines += text(said, inner, "quiet")
-        if "sshd" in up and server["address"] and server["user"]:
-            enter = f"ssh -p {server['ssh_port']} {server['user']}@{server['address']}"
-            lines.append([Span("Entrar: ", "quiet"), Span(enter, "info")])
-        elif "sshd" in up and server["mobile_only"]:
-            lines += text(
-                "Só nos dados móveis, ninguém entra por SSH. Ligue o Wi-Fi.", inner, "warn"
-            )
-    elif server["status"] == "ok" and server["supported"]:
-        lines += text("Instale antes: pkg install termux-services openssh", inner, "quiet")
-    elif server["status"] != "ok":
-        lines += text(str(server["detail"]), inner, "quiet")
-    lines.append([])
-    lines += flow(
-        [
-            app.doing("doctor", "Diagnóstico", "accent"),
-            app.doing("backup.create", "Backup"),
-            app.doing("tasks.run", "Rodar fila"),
-            app.doing("node.check", "Medir mesh"),
-        ],
-        inner,
-    )
-    side = Span(" " * pad(columns))
-    return [blank(columns), *(fill([side, *line], columns, "bg") for line in lines), blank(columns)]
-
-
-def _chart(app: Screen, columns: int, key: str, tone: str, note: str) -> list[Line]:
-    inner = inside(columns)
-    values = [point[key] for point in app.pulses]
-    now = values[-1] if values else None
-    found = [value for value in values if value is not None]
-    digits = big("?" if now is None else f"{round(now)}%")
-    left = inner - width(digits[0]) - 1
-    reach = f"de {round(min(found))}% a {round(max(found))}%" if len(found) > 1 else ""
-    said = [Span(note), Span(reach, "quiet"), Span("")]
-    hot = "warn" if key == "memory" and now is not None and now > 85 else "text"
-    body = [
-        [*fill([label], left, "surface"), Span(" "), Span(row, hot)]
-        for label, row in zip(said, digits, strict=True)
-    ]
-    body.append([])
-    body += area(values, inner, 5, tone)
-    if app.pulses:
-        start = Span(clock(app.pulses[0]["at"]), "quiet")
-        body.append(ends([start], [Span("agora", "quiet")], inner))
-    return body
-
-
-def _live(app: Screen, columns: int) -> list[Line]:
-    free, total = app.pulse.get("memory_free_mb"), app.pulse.get("memory_total_mb")
-    memory = "desconhecida" if free is None or not total else f"{size(free)} livres"
-    cpu = "só o Termux" if app.pulse.get("only_termux") else "este sistema"
-    one = _chart(app, columns, "memory", "ok", memory)
-    two = _chart(app, columns, "cpu", "info", cpu)
-    return [*card("Memória agora", one, columns), *card("Processador agora", two, columns)]
-
-
-def _gauge(
-    name: str, percent: float | None, value: str, note: str, bad: bool, columns: int
-) -> list[Line]:
-    if percent is None:
-        return [ends([Span(name, bold=True)], [Span("desconhecido", "quiet")], columns)]
-    full = round(columns * min(100, max(0, percent)) / 100)
-    tone = "warn" if bad else "ok"
-    return [
-        ends(
-            [Span(name, bold=True), Span(f"  {note}", "quiet")],
-            [Span(value, "warn" if bad else "text", bold=True)],
-            columns,
-        ),
-        [Span("█" * full, tone), Span("░" * (columns - full), "limb")],
-    ]
-
-
-def _device(app: Screen, columns: int) -> list[Line]:
-    node, server = app.state["node"], app.state["server"]
-
-    def build() -> list[Line]:
-        lines: list[Line] = []
-        if node["mobile"] is not False:
-            battery, heat = node["battery_percent"], node["temperature_c"]
-            plugged = {True: "na tomada", False: "fora da tomada", None: "tomada desconhecida"}
-            low = battery is not None and battery < 20
-            lines += _gauge(
-                "Bateria", battery, f"{battery}%", plugged[node["charging"]], low, columns
-            )
-            warm = heat is not None and heat > 42
-            shown = "" if heat is None else f"{number(heat, 1)} °C"
-            lines += _gauge("Temperatura", heat, shown, "da bateria", warm, columns)
-        total = server.get("disk_total_mb")
-        disk = used(node["disk_free_mb"], total)
-        free = "" if disk is None else f"{size(node['disk_free_mb'])} livres"
-        lines += _gauge("Disco", disk, f"{disk}%", free, (disk or 0) > 90, columns)
-        load = server.get("load_percent")
-        if load is not None:
-            cores = plural(server.get("cores") or 0, "núcleo", "núcleos")
-            lines += _gauge("Carga", load, f"{load}%", cores, load > 90, columns)
-        return lines
-
-    return section(node, columns, build)
-
-
-def _alerts(app: Screen, columns: int) -> list[Line]:
-    health = app.state["health"]
-
-    def build() -> list[Line]:
-        found = [item for item in health["checks"] if item["status"] != "ok"]
-        if not found:
-            passed = plural(len(health["checks"]), "checagem passou", "checagens passaram")
-            return text(f"Nada. {passed}.", columns, "quiet")
-        lines: list[Line] = []
-        for item in sorted(found, key=lambda one: one["status"] != "fail")[:RECENT]:
-            tone, sign, _word = CHECK.get(item["status"], UNKNOWN)
-            for at, row in enumerate(wrap(f"{item['name']}: {item['detail']}", columns - 2)):
-                lines.append([Span("  " if at else f"{sign} ", tone, bold=True), Span(row)])
-            if item["fix"]:
-                lines += [[Span("  "), *row] for row in text(item["fix"], columns - 2, "quiet")]
-        return lines
-
-    return section(health, columns, build)
-
-
-def home(app: Screen, columns: int, room: int) -> list[Line]:
-    def cards(at: int, *names: str) -> list[Line]:
-        inner = inside(at)
-        made = {
-            "live": lambda: _live(app, at),
-            "device": lambda: card("Aparelho", _device(app, inner), at),
-            "alerts": lambda: card("Para resolver", _alerts(app, inner), at),
-            "services": lambda: card("Serviços", _services(app, inner, short=True), at),
-            "tasks": lambda: card("Últimas tarefas", _tasks(app, inner, RECENT), at),
-            "heavy": lambda: card("O que mais pesa", _processes(app, inner, TOP), at),
-        }
-        return [line for name in names for line in made[name]()]
-
-    top = _hero(app, columns, room)
-    if columns < TWO_COLUMNS:
-        order = ("alerts", "live", "device", "services", "heavy", "tasks")
-        return [*top, *app.doors(columns), *cards(columns, *order)]
-    one, two = split(columns)
-    left = cards(one, "live", "services")
-    right = [*app.doors(two), *cards(two, "alerts", "device", "heavy", "tasks")]
-    return [*top, *beside(left, right, one, two)]
 
 
 # ---- serviços, tarefas e mesh -------------------------------------------------------------------
@@ -841,81 +494,3 @@ def log(app: Screen, columns: int, _room: int) -> list[Line]:
 
 
 # ---- folhas: o que abre por cima ----------------------------------------------------------------
-
-
-def service_sheet(app: Screen, name: str, columns: int) -> list[Line]:
-    inner = inside(columns)
-    found = [item for item in app.state["server"].get("services", []) if item["name"] == name]
-    if not found:
-        return card(name, text("Esse serviço não está mais na lista.", inner), columns)
-    item = found[0]
-    since = f" há {span(item['seconds'])}" if item["seconds"] is not None else ""
-    body = [look(SERVICE.get(item["state"], UNKNOWN), since)]
-    body += text("Liga sozinho." if item["enabled"] else "Só liga à mão.", inner, "quiet")
-    if item["detail"]:
-        body += text(item["detail"], inner, "warn")
-
-    def order(action: str, label: str, tone: str = "text") -> Span:
-        return button(f"do:{action}", label, lambda: app.order(name, action), tone)
-
-    if item["state"] == "STOPPED":
-        buttons = [order("start", "Ligar", "accent")]
-    else:
-        buttons = [order("restart", "Religar"), order("stop", "Parar", "bad")]
-    auto = ("disable", "Não ligar sozinho") if item["enabled"] else ("enable", "Ligar sozinho")
-    buttons += [order(*auto), button("do:log", "Ver registro", lambda: app.open_log(name))]
-    return card(name, [*body, [], *flow(buttons, inner)], columns)
-
-
-def task_sheet(app: Screen, task_id: str, columns: int) -> list[Line]:
-    inner = inside(columns)
-    found = [item for item in app.state["tasks"].get("items", []) if item["id"] == task_id]
-    if not found:
-        return card("Tarefa", text("Essa tarefa não está mais na lista.", inner), columns)
-    item = found[0]
-    body = [look(TASK.get(item["state"], UNKNOWN)), *text(f"{item['kind']} {item['input']}", inner)]
-    if item["origin"]:
-        body += text(f"Pedida por {app.peer_name(item['origin'])}.", inner, "quiet")
-    if item["error"]:
-        body += text(item["error"], inner, "warn")
-    body.append([])
-    for step in item["history"]:
-        word = TASK.get(step["to"], UNKNOWN)[2]
-        body += text(f"{clock(step['at'], True)}  {word} ({step['why']})", inner, "quiet")
-    label = "Ver resultado" if item["has_result"] else "Ver tudo"
-    buttons = [app.doing("tasks.show", label, given={"task": task_id})]
-    if item["can_cancel"]:
-        buttons.append(button("do:cancel", "Cancelar", lambda: app.cancel(task_id), "bad"))
-    return card(f"Tarefa {task_id}", [*body, [], *flow(buttons, inner)], columns)
-
-
-def peer_sheet(app: Screen, peer_id: str, columns: int) -> list[Line]:
-    inner = inside(columns)
-    found = [item for item in app.state["mesh"].get("peers", []) if item["id"] == peer_id]
-    if not found:
-        return card("Aparelho", text("Esse aparelho não está mais na lista.", inner), columns)
-    peer = found[0]
-    if peer["state"] != "AUTHORIZED":
-        said = [look(("quiet", "–", "Revogado, sem acesso")), *text(f"Id {peer_id}", inner)]
-        return card(peer["name"], said, columns)
-    seen = peer["seen_seconds_ago"]
-    body = [look(PRESENCE.get(peer["presence"] or "", ("quiet", "?", "Sem notícia")))]
-    body += text(f"Pode rodar: {', '.join(peer['grants']) or 'nada'}", inner)
-    body += text(f"Endereço: {peer['address'] or 'sem endereço'}", inner)
-    body += text(f"Respondeu: {'nunca' if seen is None else 'há ' + span(seen)}", inner)
-    body += [*text(f"Id: {peer_id}", inner, "quiet"), []]
-    given = {"peer": peer_id}
-    buttons = [
-        app.doing("node.diag", "Testar conexão", "accent", given),
-        app.doing("node.submit", "Mandar tarefa", given=given),
-        app.doing("node.grant", "Liberar tarefa", given=given),
-        app.doing("node.revoke", "Revogar", "bad", given),
-    ]
-    return card(peer["name"], [*body, *flow(buttons, inner)], columns)
-
-
-def short(value: str, columns: int) -> str:
-    """Fim do texto digitado, que é onde está o cursor."""
-    while width(value) > columns:
-        value = value[1:]
-    return cut(value, columns)

@@ -10,11 +10,12 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from ryx.cli import build_parser
+from ryx.core.commands import build_parser
 from ryx.core.outcome import UserError
 from ryx.core.registry import MODULE_NAMES, build_registry
-from ryx.host import boot, services
+from ryx.host import boot, device, hosting, services, sshd
 from ryx.modules import server
+from ryx.ops import summary
 from tests.helpers import IS_WINDOWS, make_ctx, write
 
 
@@ -186,7 +187,7 @@ class ServerCommandTest(RunitCase):
         self.ctx, self.lines = make_ctx(self.root, termux=True)
         self.ctx = replace(self.ctx, platform=replace(self.ctx.platform, prefix=str(self.prefix)))
         self.home = self.ctx.paths.home
-        patcher = mock.patch.object(server, "runit", lambda _ctx, _status=None: self.unit)
+        patcher = mock.patch.object(hosting, "runit", lambda _ctx, _status=None: self.unit)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -217,20 +218,20 @@ class ServerCommandTest(RunitCase):
         self.assertEqual(self.unit.names(), [])
 
     def test_por_no_ar_cadastra_liga_e_nao_toca_no_que_nao_e_do_ryx(self):
-        command = server.own_command("agents", "run")
+        command = hosting.own_command("agents", "run")
         self.assertIn("-P", command)
         notes = ["so aqui"]
-        self.assertFalse(server.host(self.ctx, "agentes", command, self.home, True, False, notes))
+        self.assertFalse(hosting.host(self.ctx, "agentes", command, self.home, True, False, notes))
         self.assertIn("  so aqui", self.lines)
         self.assertEqual(self.unit.names(), [])
         for _again in range(2):
-            self.assertTrue(server.host(self.ctx, "agentes", command, self.home, True, True, []))
+            self.assertTrue(hosting.host(self.ctx, "agentes", command, self.home, True, True, []))
         info = self.unit.info("agentes")
         self.assertEqual((info.state, info.enabled), ("RUNNING", True))
         (self.unit.root / "alheio").mkdir()
         write(self.unit.root / "alheio" / "run", "#!/bin/sh\n")
         with self.assertRaisesRegex(UserError, "não é do ryx"):
-            server.host(self.ctx, "alheio", command, self.home, True, True, [])
+            hosting.host(self.ctx, "alheio", command, self.home, True, True, [])
 
     def test_parar_o_sshd_avisa(self):
         (self.unit.root / "sshd").mkdir()
@@ -248,9 +249,9 @@ class ServerCommandTest(RunitCase):
         self.lines.clear()
         with (
             mock.patch.object(server.shutil, "which", lambda c: f"/bin/{c}"),
-            mock.patch.object(server, "port_open", lambda _p: False),
+            mock.patch.object(device, "port_open", lambda _p: False),
         ):
-            server._setup(self.ctx, Namespace(apply=apply, yes=apply), runner=runner)
+            sshd.setup(self.ctx, Namespace(apply=apply, yes=apply), runner=runner)
         return "\n".join(self.lines)
 
     def test_preparo_sem_chave_nao_tranca_a_pessoa_para_fora(self):
@@ -268,7 +269,7 @@ class ServerCommandTest(RunitCase):
         runner = {("sshd", "-t"): ""}
         ask = lambda command: runner.get(tuple(command))  # noqa: E731
         self.assertIn("[simulação]", self.setup_server(ask, apply=False))
-        self.assertFalse((etc / "sshd_config.d" / server.DROP_IN).exists())
+        self.assertFalse((etc / "sshd_config.d" / sshd.DROP_IN).exists())
         self.setup_server(ask)
         self.assertEqual(self.unit.info("sshd").state, "RUNNING")
         self.assertTrue(self.unit.info("sshd").enabled)
@@ -303,8 +304,8 @@ class ServerCommandTest(RunitCase):
 class OverviewTest(RunitCase):
     def test_fora_do_termux_diz_que_nao_ha_servidor_sem_inventar(self):
         ctx, _ = make_ctx(self.root)
-        with mock.patch.object(server, "lan_address", lambda: None):
-            found = server.overview(ctx)
+        with mock.patch.object(device, "lan_address", lambda: None):
+            found = summary.overview(ctx)
         self.assertFalse(found["supported"])
         self.assertIsNone(found["supervisor"])
         self.assertIsNone(found["address"])
@@ -324,17 +325,17 @@ class OverviewTest(RunitCase):
         for route, names, expected in cases:
             with (
                 self.subTest(route=route, names=names),
-                mock.patch.object(server, "lan_address", lambda r=route: r),
+                mock.patch.object(device, "lan_address", lambda r=route: r),
             ):
-                self.assertEqual(server.network(names.get), expected)
+                self.assertEqual(device.network(names.get), expected)
 
     def test_carga_negada_fica_desconhecida(self):
-        self.assertIsNone(server.load_percent(self.root / "nada"))
+        self.assertIsNone(device.load_percent(self.root / "nada"))
 
     def test_dica_de_bateria_vale_para_qualquer_marca(self):
         for maker in ("samsung", "Xiaomi", "marca-nova", "", None):
             with self.subTest(maker):
-                self.assertIn("Sem restrições", server.battery_tip(lambda _c, m=maker: m))
+                self.assertIn("Sem restrições", device.battery_tip(lambda _c, m=maker: m))
 
 
 class SshdIncludeTest(RunitCase):
@@ -346,7 +347,7 @@ class SshdIncludeTest(RunitCase):
         write(self.etc / "sshd_config", "Include d/*.conf\nPasswordAuthentication no\n")
 
     def read(self):
-        return server.read_sshd_settings(self.prefix, lambda _c: None)["passwordauthentication"]
+        return sshd.read_sshd_settings(self.prefix, lambda _c: None)["passwordauthentication"]
 
     def test_match_num_incluido_nao_esconde_o_arquivo_seguinte(self):
         write(self.etc / "d" / "10.conf", "Match User x\nX11Forwarding no\n")

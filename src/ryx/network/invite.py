@@ -22,8 +22,8 @@ from collections.abc import Callable
 from contextlib import suppress
 from typing import Any
 
-from ryx.network import fleet, mesh
-from ryx.network.mesh import MeshError
+from ryx.network import fleet, pairing
+from ryx.network.errors import MeshError
 
 WINDOW_S = 300
 AFTER_S = 60  # depois do sim, o tempo para o outro buscar a resposta
@@ -69,7 +69,7 @@ def read_code(typed: str, loopback: bool = False) -> tuple[str, int, bytes]:
     if _check(data[:-1]) != data[-1]:
         raise MeshError("código com alguma letra trocada; confira na tela do outro aparelho")
     host, port = ipaddress.IPv4Address(data[:4]), int.from_bytes(data[4:6], "big")
-    if port < 1024 or not (mesh.nearby(str(host)) or (loopback and host.is_loopback)):
+    if port < 1024 or not (pairing.nearby(str(host)) or (loopback and host.is_loopback)):
         raise MeshError("esse código aponta para fora da sua rede; não entro")
     return str(host), port, data[6:14]
 
@@ -330,8 +330,8 @@ def seek(
     return None
 
 
-def endpoint(found: dict[str, Any]) -> mesh.Endpoint | None:
+def endpoint(found: dict[str, Any]) -> pairing.Endpoint | None:
     """O endereço do cartão; None quando quem entra só chama, como um PC sem servidor SSH."""
     if not found["host"]:
         return None
-    return mesh.make_endpoint(found["host"], found["port"], found["user"], found["hostkey"])
+    return pairing.make_endpoint(found["host"], found["port"], found["user"], found["hostkey"])

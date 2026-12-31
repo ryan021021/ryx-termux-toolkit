@@ -16,10 +16,10 @@ from typing import Any
 
 from ryx.core.outcome import UserError
 from ryx.core.registry import Context
-from ryx.host import phones
-from ryx.modules import server
-from ryx.network import fleet, invite, mesh, mesh_tasks
-from ryx.network.mesh import MeshError
+from ryx.host import device, phones, sshd
+from ryx.network import access, fleet, invite, mesh_tasks, pairing
+from ryx.network.errors import MeshError
+from ryx.network.identity import parse_public_key
 
 IDLE, JOINING, JOINED, FAILED = "IDLE", "JOINING", "JOINED", "FAILED"
 OFFERING = "OFFERING"  # o computador com o QR na tela
@@ -43,47 +43,49 @@ def receives(ctx: Context) -> bool:
     """Dá para entrar aqui? No Termux o SSH é ligado depois do sim; fora dele, já tem que estar."""
     if os.name == "nt" or shutil.which("sshd") is None:
         return False
-    return ctx.platform.is_termux or server.port_open(ctx.config.get("server", "ssh_port"))
+    return ctx.platform.is_termux or device.port_open(ctx.config.get("server", "ssh_port"))
 
 
 def own_card(ctx: Context, host: str | None) -> str:
     """Cartão deste aparelho. Sem servidor SSH ele vai sem endereço: este só chama o outro."""
-    from ryx.modules import node
+    from ryx.host import device
+    from ryx.network import pairing
+    from ryx.network.identity import create_identity, host_key, load_identity
 
-    identity = mesh.load_identity(ctx.paths) or mesh.create_identity(ctx.paths)
+    identity = load_identity(ctx.paths) or create_identity(ctx.paths)
     name = phones.slug(phones.look(ctx.platform)) if ctx.platform.is_termux else "computador"
     fields: dict[str, Any] = {"id": identity.node_id, "name": name, "key": identity.key.line}
     fields |= {"host": "", "port": 0, "user": "", "hostkey": ""}
-    key, user = node.host_key(ctx), server.login_name()
+    key, user = host_key(ctx), device.login_name()
     if host and key and user and receives(ctx):
-        where = mesh.make_endpoint(host, ctx.config.get("server", "ssh_port"), user, key.line)
+        where = pairing.make_endpoint(host, ctx.config.get("server", "ssh_port"), user, key.line)
         fields |= {"host": host, "port": where.port, "user": user, "hostkey": key.line}
     return fleet.make_card(fields)
 
 
-def plan(ctx: Context, found: dict[str, Any], can_enter: bool) -> mesh.PairPlan:
+def plan(ctx: Context, found: dict[str, Any], can_enter: bool) -> pairing.PairPlan:
     """`can_enter`: o outro consegue chegar aqui?"""
     where = invite.endpoint(found)
     if where is None and not can_enter:
         raise MeshError("nenhum dos dois recebe visitas: falta o SSH; instale o openssh num deles")
     taken = {
         peer["name"]
-        for peer_id, peer in mesh.load_peers(ctx.paths).items()
+        for peer_id, peer in pairing.load_peers(ctx.paths).items()
         if peer_id != found["id"] and peer["state"] == "AUTHORIZED"
     }
     name, number = found["name"], 2
     while name in taken:  # dois celulares do mesmo modelo
         name, number = f"{found['name'][:28]}-{number}", number + 1
-    print_of = mesh.parse_public_key(found["key"]).fingerprint
-    return mesh.plan_pair(ctx.paths, found["id"], name, found["key"], print_of, where)
+    print_of = parse_public_key(found["key"]).fingerprint
+    return pairing.plan_pair(ctx.paths, found["id"], name, found["key"], print_of, where)
 
 
 def accept(ctx: Context, found: dict[str, Any], mine: dict[str, Any]) -> None:
     """Registra o outro. Chave já revogada volta: a pessoa acabou de aprovar com o código."""
     enters = bool(mine["host"])
     made = plan(ctx, found, enters)
-    command = mesh.forced_command() if enters else None
-    mesh.apply_pair(
+    command = access.forced_command() if enters else None
+    pairing.apply_pair(
         ctx.paths, ctx.paths.home, made, command, accept_revoked=True, calls_only=not enters
     )
     ctx.logger.info("mesh: %s entrou por código", made.name)
@@ -96,7 +98,7 @@ def settle(
     problem = ""
     if mine["host"] and ctx.platform.is_termux:
         try:
-            server.receive(ctx)
+            sshd.receive(ctx)
         except (UserError, OSError) as exc:
             problem = f"o SSH daqui não ligou: {exc}"
     if not found["host"]:
@@ -138,10 +140,10 @@ class Joining:
             if self._busy():
                 raise MeshError("este aparelho está entrando em outra rede agora")
             if host is None:
-                host, mobile_only = server.network()
+                host, mobile_only = device.network()
                 if host is None or mobile_only:
                     raise MeshError("ligue o Wi-Fi: pelos dados móveis nenhum aparelho chega aqui")
-            if not (mesh.nearby(host) or self._loopback):
+            if not (pairing.nearby(host) or self._loopback):
                 raise MeshError("esse endereço não é da sua rede; entre no mesmo Wi-Fi")
             card = own_card(self.ctx, host)
             self._mine = fleet.read_card(card)
@@ -168,7 +170,7 @@ class Joining:
     def offer(self, host: str | None = None) -> dict[str, Any]:
         """No computador: mostra o código e procura, na rede, o celular que o leu."""
         host = host or source_to(ANYWHERE)
-        if host is None or not (mesh.nearby(host) or self._loopback):
+        if host is None or not (pairing.nearby(host) or self._loopback):
             raise MeshError("este computador está fora de rede; ligue no mesmo Wi-Fi do celular")
         with self._lock:
             if self._busy():
@@ -315,9 +317,9 @@ class Joining:
         """Este aparelho já foi tirado da rede antes? A pessoa precisa saber para decidir."""
         if shown.guest is None:
             return False
-        key = mesh.parse_public_key(shown.guest["key"]).line
+        key = parse_public_key(shown.guest["key"]).line
         return any(
             key in peer.get("revoked_keys", [])
             or (peer["state"] == "REVOKED" and peer["key"] == key)
-            for peer in mesh.load_peers(self.ctx.paths).values()
+            for peer in pairing.load_peers(self.ctx.paths).values()
         )

@@ -5,14 +5,13 @@ from __future__ import annotations
 import argparse
 import os
 import re
-import tempfile
 from pathlib import Path
 
 from ryx.core.outcome import UserError, add_apply_flags
 from ryx.core.paths import Paths, find_resource
 from ryx.core.permissions import Risk, decide
 from ryx.core.registry import Context, ModuleSpec
-from ryx.core.state import flush_folder, flush_to_disk, load_state, update_state
+from ryx.core.state import load_state, update_state, write_atomic
 from ryx.host.backup import create_backup
 
 SPEC = ModuleSpec("shell", "Bloco gerenciado no .bashrc/.zshrc (prompt e aliases)")
@@ -66,22 +65,6 @@ def remove_block(text: str) -> str:
     if before.endswith("\n\n"):
         before = before[:-1]
     return before + text[where[1] :]
-
-
-def write_atomic(path: Path, text: str) -> None:
-    mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".ryx-rc-")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
-            handle.write(text)
-            flush_to_disk(handle)
-        os.chmod(tmp, mode)
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
-    flush_folder(path.parent)
 
 
 def _rc_path(home: Path, raw: str) -> Path:

@@ -20,11 +20,10 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import IO
 
-from ryx.core.paths import Paths
+from ryx.core.paths import Paths, mesh_files
 from ryx.core.permissions import inside, safe_relative
 from ryx.core.state import flush_folder, flush_to_disk
 from ryx.core.text import printable
-from ryx.network.mesh import mesh_files
 
 MANIFEST = "manifest.json"
 MANIFEST_VERSION = 1

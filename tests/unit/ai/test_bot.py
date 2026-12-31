@@ -15,10 +15,10 @@ from ryx.ai import bot
 from ryx.ai.telegram import MAX_TEXT, Telegram, TelegramError
 from ryx.core.logger import redact
 from ryx.core.outcome import UserError
-from ryx.dashboard.panel_data import Service
-from ryx.host import services
+from ryx.dashboard import control_bot
+from ryx.dashboard.service import Service
+from ryx.host import device, hosting, services
 from ryx.modules import bot as cli
-from ryx.modules import server as server_module
 from tests.helpers import IS_WINDOWS, make_ctx, write
 from tests.unit.host.test_services import FakeSv
 
@@ -82,14 +82,14 @@ class BotCase(unittest.TestCase):
         self.unit = services.Runit(prefix, self.sv, which=lambda c: c, sleep=lambda _s: None)
         self.unit.create("site", ["/bin/true"], prefix)
         for patch in (
-            mock.patch.object(server_module, "runit", lambda _c, _s=None: self.unit),
-            mock.patch.object(server_module, "battery_tip", return_value=""),
+            mock.patch.object(hosting, "runit", lambda _c, _s=None: self.unit),
+            mock.patch.object(device, "battery_tip", return_value=""),
         ):
             patch.start()
             self.addCleanup(patch.stop)
         self.now, self.naps, self.api = 0.0, [], FakeApi()
         env = {"RYX_RESOURCES": os.environ.get("RYX_RESOURCES", "")}
-        self.bot = bot.Bot(
+        self.bot = control_bot.Bot(
             self.api,
             OWNER,
             Service(self.ctx, env),
@@ -162,7 +162,7 @@ class BrainTest(BotCase):
                 raise found
             return mock.Mock(text=found)
 
-        patch = mock.patch.object(bot.ai, "converse", converse)
+        patch = mock.patch.object(control_bot.dialogue, "converse", converse)
         patch.start()
         self.addCleanup(patch.stop)
 
@@ -230,7 +230,7 @@ class ReadTest(BotCase):
 
     def test_nao_medido_aparece_como_desconhecido(self):
         with mock.patch(
-            "ryx.dashboard.panel_data.measure_node",
+            "ryx.dashboard.service.readings.measure_node",
             return_value={
                 "battery_percent": None,
                 "charging": None,
@@ -267,7 +267,7 @@ class ChangeTest(BotCase):
         self.bot.handle(press(no))
         self.bot.handle(press(yes))
         late, _ = self.ask()
-        self.now += bot.CONFIRM_S
+        self.now += control_bot.CONFIRM_S
         self.bot.handle(press(late))
         self.bot.handle(press("sim:" + "0" * 16))
         self.assertEqual(self.sv.up, {})
@@ -288,9 +288,9 @@ class ChangeTest(BotCase):
         self.assertEqual([d for _l, d in self.say("/servicos")[2][0]], ["registro:site"])
 
     def test_pedidos_pendentes_tem_teto(self):
-        for _ in range(bot.MAX_PENDING + 5):
+        for _ in range(control_bot.MAX_PENDING + 5):
             self.ask()
-        self.assertEqual(len(self.bot._pending), bot.MAX_PENDING)
+        self.assertEqual(len(self.bot._pending), control_bot.MAX_PENDING)
 
     def test_falha_ao_responder_nao_derruba_nem_repete(self):
         yes, _ = self.ask()
@@ -304,7 +304,7 @@ class ChangeTest(BotCase):
 class WatchTest(BotCase):
     def look(self, state=services.RUNNING, pid=10, seconds=100, name="site"):
         item = services.ServiceInfo(name, state, True, pid, seconds, True, "")
-        self.now += bot.WATCH_S
+        self.now += control_bot.WATCH_S
         before = len(self.api.sent)
         with mock.patch.object(self.bot.service, "service_states", return_value=[item]):
             self.bot.watch()
@@ -318,13 +318,13 @@ class WatchTest(BotCase):
         self.assertIn("voltou", self.look(pid=11)[0])
         self.assertEqual(self.look(pid=11), [])
         self.assertEqual(self.look(services.FAILING, None), [])  # dentro da mesma hora
-        self.now += bot.ALERT_GAP_S
+        self.now += control_bot.ALERT_GAP_S
         self.assertIn("caiu", self.look(services.FAILING, None)[0])
 
     def test_queda_entre_duas_olhadas_e_parada(self):
         self.look()
         self.assertIn("já está de pé", self.look(pid=99)[0])
-        self.now += bot.ALERT_GAP_S
+        self.now += control_bot.ALERT_GAP_S
         self.assertIn("parou", self.look(services.STOPPED, None)[0])
 
     def test_nao_avisa_o_que_nao_e_queda(self):
@@ -338,7 +338,7 @@ class WatchTest(BotCase):
         yes, _ = self.ask("/parar site")
         self.bot.handle(press(yes))
         before = len(self.api.sent)
-        self.now += bot.WATCH_S
+        self.now += control_bot.WATCH_S
         self.bot.watch()
         self.assertEqual(len(self.api.sent), before)
 
@@ -353,7 +353,7 @@ class WatchTest(BotCase):
 
     def test_modulo_desligado_ou_erro_nao_derruba(self):
         for error in (UserError("desligado"), ValueError("x")):
-            self.now += bot.WATCH_S
+            self.now += control_bot.WATCH_S
             with mock.patch.object(self.bot.service, "service_states", side_effect=error):
                 self.bot.watch()
         self.assertEqual(self.api.sent, [])

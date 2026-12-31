@@ -17,8 +17,10 @@ import unittest
 from pathlib import Path
 
 from ryx.core.locks import LockBusy, exclusive
-from ryx.network import mesh, mesh_tasks
-from ryx.work.taskqueue import open_queue
+from ryx.core.paths import mesh_files
+from ryx.network import mesh_tasks, pairing, ssh, wire
+from ryx.network.errors import LinkError
+from ryx.network.mesh_tasks import open_queue
 from tests.helpers import IS_WINDOWS, REPO, write
 from tests.integration.test_mesh_ssh import SshBase
 
@@ -48,10 +50,10 @@ RECEIVER = """
 import os, time
 from dataclasses import replace
 from pathlib import Path
-from ryx.network import mesh
+from ryx.network import wire
 from ryx.work import taskqueue
 
-mesh.read_message.__defaults__ = (3.0,)
+wire.read_message.__defaults__ = (3.0,)
 here = Path(__file__).parent
 real = taskqueue.KINDS["checksum"]
 
@@ -136,7 +138,7 @@ class MeshFailureTest(SshBase):
 
     def test_coordenador_morto_com_a_trava_do_mesh_nao_para_o_mesh(self):
         self.kill_sender_at("trava")
-        self.assertTrue(mesh.mesh_files(self.paths_b).lock.exists())
+        self.assertTrue(mesh_files(self.paths_b).lock.exists())
         started = time.monotonic()
         done = self.sender(sys.executable, "-m", "ryx", *self.submit)
         out, _ = done.communicate(timeout=WAIT_S)
@@ -165,8 +167,8 @@ class MeshFailureTest(SshBase):
         self.assertEqual((task["attempts"], len(self.executions())), (2, 2))
 
     def idle(self) -> subprocess.Popen:
-        endpoint = mesh.load_peers(self.paths_b)[self.node_a.node_id]["endpoint"]
-        argv = mesh.ssh_argv(self.paths_b, endpoint, self.node_a.node_id)
+        endpoint = pairing.load_peers(self.paths_b)[self.node_a.node_id]["endpoint"]
+        argv = ssh.ssh_argv(self.paths_b, endpoint, self.node_a.node_id)
         proc = subprocess.Popen(
             argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
         )
@@ -176,22 +178,22 @@ class MeshFailureTest(SshBase):
     def slots(self) -> int:
         """Vagas ocupadas agora, vistas pela trava do kernel."""
         busy = 0
-        for number in range(mesh.MAX_RPC_PER_PEER):
+        for number in range(wire.MAX_RPC_PER_PEER):
             name = f"rpc-{self.node_b.node_id}-{number}.lock"
             try:
-                with exclusive(mesh.mesh_files(self.paths_a).root / name):
+                with exclusive(mesh_files(self.paths_a).root / name):
                     pass
             except LockBusy:
                 busy += 1
         return busy
 
     def test_conexoes_paradas_tem_teto_e_prazo_mesmo_depois_de_revogar(self):
-        stuck = [self.idle() for _ in range(mesh.MAX_RPC_PER_PEER)]
+        stuck = [self.idle() for _ in range(wire.MAX_RPC_PER_PEER)]
         # Só interessa se houve um momento com todas ocupadas: a mais é recusada.
-        wait_for(lambda: self.slots() == mesh.MAX_RPC_PER_PEER, "as vagas encherem")
-        with self.assertRaisesRegex(mesh.LinkError, "conexões abertas"):
-            mesh.call(self.paths_b, self.node_a.node_id, "ping")
-        mesh.revoke(self.paths_a, self.paths_a.home, self.node_b.node_id, self.command)
+        wait_for(lambda: self.slots() == wire.MAX_RPC_PER_PEER, "as vagas encherem")
+        with self.assertRaisesRegex(LinkError, "conexões abertas"):
+            ssh.call(self.paths_b, self.node_a.node_id, "ping")
+        pairing.revoke(self.paths_a, self.paths_a.home, self.node_b.node_id, self.command)
         for proc in stuck:
             self.assertIsNotNone(wait_for(lambda p=proc: p.poll() is not None, "a conexão cair"))
             self.assertIn("não chegou inteira", proc.stdout.read())

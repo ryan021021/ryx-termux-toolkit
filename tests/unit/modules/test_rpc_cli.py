@@ -12,7 +12,9 @@ import time
 import unittest
 from unittest import mock
 
-from ryx.network import mesh, mesh_tasks, rpclog
+from ryx.core.paths import mesh_files
+from ryx.network import mesh_tasks, rpclog, wire
+from ryx.network.errors import MeshError
 from tests.helpers import IS_WINDOWS, REPO
 from tests.unit.network.test_mesh import Base
 
@@ -46,28 +48,28 @@ class RpcCliTest(Base):
         return json.loads(out), err
 
     def test_recusa_vai_para_o_log_e_nao_para_o_stderr(self):
-        reply, err = self.rpc(mesh.new_message("ping"))
+        reply, err = self.rpc(wire.new_message("ping"))
         self.assertEqual((reply["ok"], err, self.log.exists()), (True, "", False))
-        mesh.mesh_files(self.paths).nonces.write_text("{", encoding="utf-8")
-        reply, err = self.rpc(mesh.new_message("ping"))
+        mesh_files(self.paths).nonces.write_text("{", encoding="utf-8")
+        reply, err = self.rpc(wire.new_message("ping"))
         self.assertEqual((reply["ok"], err), (False, ""))
         self.assertNotIn(str(self.root), json.dumps(reply))
-        self.assertIn(str(mesh.mesh_files(self.paths).nonces), self.log.read_text("utf-8"))
+        self.assertIn(str(mesh_files(self.paths).nonces), self.log.read_text("utf-8"))
         if not IS_WINDOWS:
             self.assertEqual(stat.S_IMODE(self.log.stat().st_mode), 0o600)
 
     def test_resposta_sai_em_utf8_valido_com_qualquer_ambiente_e_texto(self):
         """O sshd não repassa o idioma; quem chama só lê UTF-8."""
         self.env["PYTHONIOENCODING"] = "latin-1"
-        old = {**mesh.new_message("ping"), "ts": 0}
+        old = {**wire.new_message("ping"), "ts": 0}
         self.assertIn("fora da janela", self.rpc(old)[0]["error"])
         mesh_tasks.grant(self.paths, self.peer_id, "validate-config")
         body = {"key": "a" * 32, "kind": "validate-config", "args": {"text": '"\ud800ção" = 1'}}
-        reply, err = self.rpc(mesh.new_message("submit", body=body))
+        reply, err = self.rpc(wire.new_message("submit", body=body))
         self.assertEqual((reply["result"]["state"], err), ("SUCCEEDED", ""), reply)
 
     def test_sem_a_chave_na_linha_manda_parear_de_novo(self):
-        out, _ = self.start().communicate(json.dumps(mesh.new_message("ping")), timeout=30)
+        out, _ = self.start().communicate(json.dumps(wire.new_message("ping")), timeout=30)
         self.assertIn("pareie de novo", json.loads(out)["error"])
 
     @unittest.skipIf(IS_WINDOWS, "select em pipe")
@@ -77,10 +79,10 @@ class RpcCliTest(Base):
         os.write(write_fd, b'{"v": 1')
         with os.fdopen(read_fd, "rb") as stream:
             started = time.monotonic()
-            with self.assertRaisesRegex(mesh.MeshError, "não chegou inteira"):
-                mesh.read_message(stream, timeout=0.3)
+            with self.assertRaisesRegex(MeshError, "não chegou inteira"):
+                wire.read_message(stream, timeout=0.3)
             self.assertLess(time.monotonic() - started, 5)
-        self.assertEqual(mesh.read_message.__defaults__, (10,))
+        self.assertEqual(wire.read_message.__defaults__, (10,))
 
     def test_log_tem_teto_e_nao_aceita_segredo_nem_linha_forjada(self):
         secret = secrets.token_hex(20)
@@ -99,9 +101,9 @@ class RpcCliTest(Base):
         with mock.patch.object(rpclog, "redact", side_effect=lambda text: text) as mask:
             rpclog.note(self.paths, "token" * 12000)
         self.assertLessEqual(len(mask.call_args.args[0]), rpclog.MAX_RAW)
-        message = {**mesh.new_message("ping"), "v": "token" * 12000}
-        with self.assertRaises(mesh.MeshError) as caught:
-            mesh._validate_message(json.dumps(message).encode(), time.time())
+        message = {**wire.new_message("ping"), "v": "token" * 12000}
+        with self.assertRaises(MeshError) as caught:
+            wire._validate_message(json.dumps(message).encode(), time.time())
         self.assertLess(len(str(caught.exception)), 1000)
 
 

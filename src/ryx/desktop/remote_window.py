@@ -19,7 +19,7 @@ from ryx.core.registry import Context
 from ryx.core.state import StateError
 from ryx.desktop import remote
 from ryx.network import fleet, invite, joining, qr, vouch
-from ryx.network.mesh import MeshError
+from ryx.network.errors import MeshError
 
 OBSIDIAN, ABYSS, ICE, ACID = "#080D0B", "#164D42", "#E8F0E9", "#9CFF45"
 CARD, QUIET, AMBER = "#101A16", "#9DB3A8", "#FFB454"
@@ -363,20 +363,19 @@ def run(ctx: Context) -> None:
     root.mainloop()
 
 
-def launch(argv: list[str]) -> int:
+def launch(main: Callable[..., int], argv: list[str]) -> int:
     """Partida pelo arquivo de um clique: sem terminal, o erro precisa virar janela.
 
+    `main` é a linha de comando, que este grupo não importa.
     A chave e a lista de celulares ficam numa pasta só deste programa, longe de um `ryx` instalado.
     """
     from tkinter import messagebox
-
-    from ryx import cli
 
     os.environ.setdefault("RYX_HOME", str(Path.home() / HOME))
     said: list[str] = []
     lost = io.StringIO()
     with contextlib.redirect_stderr(lost):  # sem terminal, `sys.stderr` nem existe
-        code = cli.main(argv or ["remote", "window"], out=said.append)
+        code = main(argv or ["remote", "window"], out=said.append)
     text = "\n".join([*said, lost.getvalue()]).strip()
     if code and sys.stdout is None:
         with contextlib.suppress(tk.TclError):

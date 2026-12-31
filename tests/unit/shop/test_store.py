@@ -12,8 +12,9 @@ from unittest import mock
 
 from ryx.core.outcome import UserError
 from ryx.dashboard import panel
-from ryx.modules import server
+from ryx.host import device, hosting
 from ryx.modules import store as cli
+from ryx.modules import store_base
 from ryx.shop import apps, store
 from tests.helpers import IS_WINDOWS, make_ctx
 from tests.unit.host.test_services import RunitCase
@@ -255,7 +256,7 @@ class CommandTest(unittest.TestCase):
             return 0
 
         with (
-            mock.patch.object(cli, "_seat", lambda _c, app: app),
+            mock.patch.object(store_base, "seat", lambda _c, app: app),
             mock.patch.object(cli, "_serve", serve),
         ):
             self.assertEqual(cli.run(args, self.ctx), 0)
@@ -276,7 +277,7 @@ class CommandTest(unittest.TestCase):
             cli.run(args, self.ctx)
         args.kit = "nuvem"
         with (
-            mock.patch.object(cli, "_seat", side_effect=UserError("porta ocupada")),
+            mock.patch.object(store_base, "seat", side_effect=UserError("porta ocupada")),
             self.assertRaisesRegex(UserError, "porta ocupada"),
         ):
             cli.run(args, self.ctx)
@@ -312,7 +313,7 @@ class CommandTest(unittest.TestCase):
 
         with (
             mock.patch.object(cli.store, "prefix", lambda: str(prefix)),
-            mock.patch.object(cli, "_pkg", side_effect=pkg),
+            mock.patch.object(store_base, "pkg", side_effect=pkg),
         ):
             ask("on", go=False)
             self.assertEqual((seen, pinned.exists()), ([], False))
@@ -369,9 +370,9 @@ class CommandTest(unittest.TestCase):
 
     def test_banco_conta_como_vivo_quando_a_porta_aceita(self):
         base = store.CATALOGUE["valkey"]
-        with mock.patch.object(server, "port_open", side_effect=[True, False]):
-            self.assertTrue(cli.healthy(base, 0))
-            self.assertFalse(cli.healthy(base, 0))
+        with mock.patch.object(device, "port_open", side_effect=[True, False]):
+            self.assertTrue(store.healthy(base, 0))
+            self.assertFalse(store.healthy(base, 0))
 
     def test_instalado_nao_repete_e_ausente_nao_sai(self):
         self.assertIn("já está instalado", self.ryx("install", "nano", True, True)[1])
@@ -387,10 +388,10 @@ class ServeTest(RunitCase):
         self.apt = apt = FakeApt(packages="ii |dufs\n")
         real, self.answer = store.Store, True
         for patch in (
-            mock.patch.object(server, "runit", lambda _c, _s=None: self.unit),
+            mock.patch.object(hosting, "runit", lambda _c, _s=None: self.unit),
             mock.patch.object(cli.store, "Store", lambda: real(apt, lambda n: f"/bin/{n}")),
-            mock.patch.object(cli, "healthy", lambda _app: self.answer),
-            mock.patch.object(server, "port_open", lambda port: port in self.busy),
+            mock.patch.object(store, "healthy", lambda _app: self.answer),
+            mock.patch.object(device, "port_open", lambda port: port in self.busy),
         ):
             patch.start()
             self.addCleanup(patch.stop)
@@ -415,7 +416,7 @@ class ServeTest(RunitCase):
         folder = self.ctx.paths.home / "ryx-apps" / "dufs"
         (folder / "foto.jpg").write_text("x")
         self.apt.plan = (0, "Remv dufs [0.43.0]\n")
-        with mock.patch.object(cli, "_pkg") as pkg:
+        with mock.patch.object(store_base, "pkg") as pkg:
             self.assertIn("sai do ar primeiro", self.serve("dufs", yes=False, action="remove")[1])
             self.assertEqual((self.unit.names(), pkg.called), (["dufs"], False))
             self.assertEqual(self.serve("dufs", action="remove")[0], 0)
@@ -427,7 +428,10 @@ class ServeTest(RunitCase):
         self.serve("dufs")
         run = self.unit.root / "dufs" / "run"
         run.write_text(run.read_text() + "# meu\n")
-        with mock.patch.object(cli, "_pkg") as pkg, self.assertRaisesRegex(UserError, "mudou"):
+        with (
+            mock.patch.object(store_base, "pkg") as pkg,
+            self.assertRaisesRegex(UserError, "mudou"),
+        ):
             self.serve("dufs", action="remove")
         pkg.assert_not_called()
 
@@ -442,7 +446,7 @@ class ServeTest(RunitCase):
             args = argparse.Namespace(action="install", app=app, serve=True, apply=True, yes=yes)
             return cli.run(args, self.ctx), "\n".join(self.lines)
 
-        with mock.patch.object(cli, "_pkg", side_effect=pkg) as run:
+        with mock.patch.object(store_base, "pkg", side_effect=pkg) as run:
             self.assertIn("depois sobe em 127.0.0.1:5001", install("dufs", yes=False)[1])
             with self.assertRaisesRegex(UserError, "não tem página"):
                 install("micro")
@@ -515,7 +519,7 @@ class ServeTest(RunitCase):
         )
         with (
             mock.patch.object(cli.outside, "build", side_effect=build),
-            mock.patch.object(cli, "_pkg") as pkg,
+            mock.patch.object(store_base, "pkg") as pkg,
         ):
             code = cli.run(args, self.ctx)
         self.packed = [call.args[1:] for call in pkg.call_args_list]
@@ -546,7 +550,7 @@ class ServeTest(RunitCase):
             return False
 
         with (
-            mock.patch.object(cli, "healthy", side_effect=answer),
+            mock.patch.object(store, "healthy", side_effect=answer),
             self.assertRaisesRegex(UserError, "voltei a anterior"),
         ):
             self.outsider()

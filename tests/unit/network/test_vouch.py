@@ -12,18 +12,19 @@ from pathlib import Path
 from unittest import mock
 
 from ryx.desktop import remote
-from ryx.network import fleet, invite, joining, mesh, mesh_tasks, qr, vouch
-from ryx.network.mesh import MeshError
+from ryx.network import access, fleet, invite, joining, mesh_tasks, pairing, qr, vouch, wire
+from ryx.network.errors import LinkError, MeshError
+from ryx.network.identity import load_identity
 from tests.helpers import make_ctx
 from tests.unit.network.test_mesh import fake_identity, key_line
 
 
 def join(a, b, host=None, can_enter=True, name="b"):
     """`a` registra `b`; com `host`, `a` sabe chamar `b`."""
-    who = mesh.load_identity(b.paths)
-    where = mesh.make_endpoint(host, 8022, "u0_a1", key_line()) if host else None
-    plan = mesh.plan_pair(a.paths, who.node_id, name, who.key.line, who.key.fingerprint, where)
-    mesh.apply_pair(a.paths, a.paths.home, plan, "cmd", calls_only=not can_enter)
+    who = load_identity(b.paths)
+    where = pairing.make_endpoint(host, 8022, "u0_a1", key_line()) if host else None
+    plan = pairing.plan_pair(a.paths, who.node_id, name, who.key.line, who.key.fingerprint, where)
+    pairing.apply_pair(a.paths, a.paths.home, plan, "cmd", calls_only=not can_enter)
     return who.node_id
 
 
@@ -38,25 +39,25 @@ class NetworkTest(unittest.TestCase):
             ctx, _ = make_ctx(Path(tmp.name) / name)
             fake_identity(ctx.paths)
             setattr(self, name, ctx)
-            self.nodes[mesh.load_identity(ctx.paths).node_id] = ctx
+            self.nodes[load_identity(ctx.paths).node_id] = ctx
         self.pc_id, self.a_id, self.b_id = self.nodes
         join(self.pc, self.a, "192.168.0.10", can_enter=False)
         join(self.a, self.pc)
         join(self.a, self.b, "192.168.0.11")
         join(self.b, self.a, "192.168.0.10")
-        patcher = mock.patch.object(mesh, "forced_command", return_value="cmd")
+        patcher = mock.patch.object(access, "forced_command", return_value="cmd")
         patcher.start()
         self.addCleanup(patcher.stop)
         vouch.open_panel(self.a, self.pc_id)
 
     def call(self, paths, peer_id, kind, body=None, **_more):
         """O que o ssh faria: entrega ao outro nó, com o id de quem chama."""
-        me = mesh.load_identity(paths).node_id
+        me = load_identity(paths).node_id
         there = self.nodes[peer_id]
-        message = mesh.new_message(kind, time.time, body)
+        message = wire.new_message(kind, time.time, body)
         found = vouch.handlers(there, call=self.call)
-        key = mesh.load_identity(paths).key.fingerprint
-        reply = mesh.handle_rpc(
+        key = load_identity(paths).key.fingerprint
+        reply = wire.handle_rpc(
             there.paths, me, json.dumps(message).encode(), "t", handlers=found, key=key
         )
         return json.loads(json.dumps(reply))
@@ -68,17 +69,17 @@ class NetworkTest(unittest.TestCase):
         [row] = self.bring()
         self.assertEqual((row["name"], row["state"]), ("b", vouch.REFUSED))
         self.assertIn("não liberado", row["detail"])
-        self.assertNotIn(self.pc_id, mesh.load_peers(self.b.paths))
-        self.assertNotIn(self.b_id, mesh.load_peers(self.pc.paths))
+        self.assertNotIn(self.pc_id, pairing.load_peers(self.b.paths))
+        self.assertNotIn(self.b_id, pairing.load_peers(self.pc.paths))
 
     def test_com_a_permissao_o_pc_chega_ao_outro(self):
         mesh_tasks.grant(self.b.paths, self.a_id, mesh_tasks.INTRODUCE)
         self.assertEqual([row["state"] for row in self.bring()], [vouch.NEW])
-        there = mesh.load_peers(self.b.paths)[self.pc_id]
+        there = pairing.load_peers(self.b.paths)[self.pc_id]
         self.assertEqual(mesh_tasks.powers(self.pc_id, there), [mesh_tasks.PANEL])
         self.assertEqual(there["via"], self.a_id)
         self.assertNotIn("endpoint", there)
-        here = mesh.load_peers(self.pc.paths)[self.b_id]
+        here = pairing.load_peers(self.pc.paths)[self.b_id]
         self.assertEqual((here["endpoint"]["host"], here["via"]), ("192.168.0.11", self.a_id))
         self.assertTrue(here["calls_only"])
         self.assertEqual([row["state"] for row in self.bring()], [vouch.KNOWN])
@@ -95,21 +96,21 @@ class NetworkTest(unittest.TestCase):
         mesh_tasks.deny(self.b.paths, self.pc_id, mesh_tasks.PANEL)
         self.bring()
         self.assertEqual(
-            mesh_tasks.powers(self.pc_id, mesh.load_peers(self.b.paths)[self.pc_id]), []
+            mesh_tasks.powers(self.pc_id, pairing.load_peers(self.b.paths)[self.pc_id]), []
         )
-        mesh.revoke(self.b.paths, self.b.paths.home, self.pc_id, "cmd")
+        pairing.revoke(self.b.paths, self.b.paths.home, self.pc_id, "cmd")
         [row] = self.bring()
         self.assertEqual(row["state"], vouch.REFUSED)
-        self.assertEqual(mesh.load_peers(self.b.paths)[self.pc_id]["state"], "REVOKED")
+        self.assertEqual(pairing.load_peers(self.b.paths)[self.pc_id]["state"], "REVOKED")
 
     def test_tirar_quem_trouxe_tira_quem_veio(self):
         mesh_tasks.grant(self.b.paths, self.a_id, mesh_tasks.INTRODUCE)
         self.bring()
-        mesh.revoke(self.b.paths, self.b.paths.home, self.a_id, "cmd")
-        gone = mesh.load_peers(self.b.paths)[self.pc_id]
+        pairing.revoke(self.b.paths, self.b.paths.home, self.a_id, "cmd")
+        gone = pairing.load_peers(self.b.paths)[self.pc_id]
         self.assertEqual(gone["state"], "REVOKED")
         self.assertNotIn("grants", gone)
-        keys = mesh.authorized_keys_path(self.b.paths.home).read_text(encoding="utf-8")
+        keys = access.authorized_keys_path(self.b.paths.home).read_text(encoding="utf-8")
         self.assertNotIn("permitopen", keys)
 
     def test_celular_fora_do_ar_nao_derruba_os_outros(self):
@@ -119,7 +120,7 @@ class NetworkTest(unittest.TestCase):
 
             def flaky(paths, peer_id, kind, body=None, **more):
                 if peer_id == self.b_id:
-                    raise mesh.LinkError("tempo esgotado")
+                    raise LinkError("tempo esgotado")
                 return real(paths, peer_id, kind, body, **more)
 
             fake.side_effect = flaky
@@ -127,7 +128,9 @@ class NetworkTest(unittest.TestCase):
         self.assertEqual(row["detail"], "não respondeu")
 
     def test_cartao_de_fora_da_rede_ou_estragado_nao_entra_no_pc(self):
-        good = fleet.read_card(vouch.card_of(self.b_id, mesh.load_peers(self.a.paths)[self.b_id]))
+        good = fleet.read_card(
+            vouch.card_of(self.b_id, pairing.load_peers(self.a.paths)[self.b_id])
+        )
         good.pop("card")
         far = fleet.make_card({**good, "host": "8.8.8.8"})
         rows = [{"name": "x", "card": far, "error": ""}, {"name": "y", "card": "lixo"}, 5, {}]
@@ -135,7 +138,7 @@ class NetworkTest(unittest.TestCase):
             self.pc, self.a_id, call=lambda *_a, **_k: {"ok": True, "result": {"others": rows}}
         )
         self.assertEqual([row["state"] for row in found], [vouch.REFUSED] * 2)
-        self.assertNotIn(self.b_id, mesh.load_peers(self.pc.paths))
+        self.assertNotIn(self.b_id, pairing.load_peers(self.pc.paths))
 
 
 class ScanTest(unittest.TestCase):
@@ -149,8 +152,8 @@ class ScanTest(unittest.TestCase):
         for ctx in (self.pc, self.phone):
             fake_identity(ctx.paths)
         phone_card = fleet.make_card(
-            {"id": mesh.load_identity(self.phone.paths).node_id, "name": "galaxy",
-             "key": mesh.load_identity(self.phone.paths).key.line, "host": "127.0.0.1",
+            {"id": load_identity(self.phone.paths).node_id, "name": "galaxy",
+             "key": load_identity(self.phone.paths).key.line, "host": "127.0.0.1",
              "port": 8022, "user": "u0_a1", "hostkey": key_line()}
         )  # fmt: skip
         real = joining.own_card
@@ -167,7 +170,7 @@ class ScanTest(unittest.TestCase):
             patcher = mock.patch.object(module, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
-        patcher = mock.patch.object(mesh, "forced_command", return_value="cmd")
+        patcher = mock.patch.object(access, "forced_command", return_value="cmd")
         patcher.start()
         self.addCleanup(patcher.stop)
         self.here = joining.Joining(self.pc, loopback=True)
@@ -195,25 +198,27 @@ class ScanTest(unittest.TestCase):
         self.there.answer("panel")
         self.until(self.here, joining.JOINED)
         self.until(self.there, joining.JOINED)
-        pc_id = mesh.load_identity(self.pc.paths).node_id
-        peer = mesh.load_peers(self.phone.paths)[pc_id]
+        pc_id = load_identity(self.pc.paths).node_id
+        peer = pairing.load_peers(self.phone.paths)[pc_id]
         self.assertEqual(mesh_tasks.powers(pc_id, peer), [mesh_tasks.PANEL])
-        self.assertEqual([p["name"] for p in mesh.load_peers(self.pc.paths).values()], ["galaxy"])
+        self.assertEqual(
+            [p["name"] for p in pairing.load_peers(self.pc.paths).values()], ["galaxy"]
+        )
 
     def test_so_entrar_nao_da_permissao(self):
         self.scanned()
         self.there.answer("yes")
         self.until(self.here, joining.JOINED)
-        pc_id = mesh.load_identity(self.pc.paths).node_id
-        peer = mesh.load_peers(self.phone.paths)[pc_id]
+        pc_id = load_identity(self.pc.paths).node_id
+        peer = pairing.load_peers(self.phone.paths)[pc_id]
         self.assertEqual(mesh_tasks.powers(pc_id, peer), [])
 
     def test_nao_e_nao(self):
         self.scanned()
         self.there.answer("no")
         self.assertIn("disse não", self.until(self.here, joining.FAILED)["detail"])
-        self.assertEqual(mesh.load_peers(self.pc.paths), {})
-        self.assertEqual(mesh.load_peers(self.phone.paths), {})
+        self.assertEqual(pairing.load_peers(self.pc.paths), {})
+        self.assertEqual(pairing.load_peers(self.phone.paths), {})
 
     def test_impostor_na_mesma_porta_nao_entra_nem_atrapalha(self):
         code = self.here.offer("127.0.0.1")["code"]
@@ -233,7 +238,7 @@ class ScanTest(unittest.TestCase):
             thread.join(15)
             time.sleep(0.2)
         self.assertEqual(self.here.state()["state"], joining.OFFERING)
-        self.assertEqual(mesh.load_peers(self.pc.paths), {})
+        self.assertEqual(pairing.load_peers(self.pc.paths), {})
         self.there.scan(code)
         self.until(self.there, invite.ASKED)
 

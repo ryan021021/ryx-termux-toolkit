@@ -9,12 +9,11 @@ import threading
 from collections.abc import Mapping
 from typing import Any
 
-from ryx.ai import brains
+from ryx.ai import brains, dialogue
 from ryx.ai.providers import ProviderError
 from ryx.core import capabilities
 from ryx.core.outcome import UserError
 from ryx.core.registry import Context
-from ryx.modules import ai
 
 MAX_MESSAGES = 60
 
@@ -79,7 +78,7 @@ class Chat:
     ) -> None:
         note = ""
         try:
-            reply = ai.converse(ctx, adapter, history, env, share, heavy)
+            reply = dialogue.converse(ctx, adapter, history, env, share, heavy)
             role, text = "assistant", reply.text
             count = "" if reply.output_tokens is None else f"{reply.output_tokens} tokens"
             cut = "cortada no teto de tokens" if reply.stop == "limit" else ""

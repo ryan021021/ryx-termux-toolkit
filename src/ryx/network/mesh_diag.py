@@ -15,8 +15,9 @@ from typing import Any
 from ryx.core.outcome import FAIL, OK, WARN, Check
 from ryx.core.paths import Paths
 from ryx.core.text import printable
-from ryx.network import mesh
-from ryx.network.mesh import MeshError
+from ryx.network import pairing, ssh
+from ryx.network.errors import MeshError
+from ryx.network.identity import load_identity, parse_public_key
 
 PORT_TIMEOUT_S = 3.0
 SCAN_TIMEOUT_S = 5
@@ -51,7 +52,7 @@ def scan(host: str, port: int) -> str | None:
         fields = line.split()
         if len(fields) >= 3 and not line.startswith("#"):
             try:
-                return mesh.parse_public_key(f"{fields[1]} {fields[2]}").fingerprint
+                return parse_public_key(f"{fields[1]} {fields[2]}").fingerprint
             except MeshError:
                 continue
     return None
@@ -94,10 +95,10 @@ def diagnose(
     resolver: Resolver = resolve,
     connector: Connector = connect,
     scanner: Scanner = scan,
-    caller: Caller = mesh.call,
+    caller: Caller = ssh.call,
 ) -> list[Check]:
     """Um passo por vez, e para no primeiro que impede os seguintes."""
-    peer = mesh.load_peers(paths).get(peer_id)
+    peer = pairing.load_peers(paths).get(peer_id)
     if peer is None:
         raise MeshError(f"par desconhecido: {peer_id}")
     if peer["state"] != "AUTHORIZED":
@@ -108,7 +109,7 @@ def diagnose(
     if where is None:
         fix = "normal se só ele chama este nó; senão, pareie com --host, --user e --host-key"
         return [*checks, Check("endereço", WARN, "o par não tem endereço guardado", fix)]
-    if mesh.load_identity(paths) is None:
+    if load_identity(paths) is None:
         fix = "ryx node init --apply"
         return [*checks, Check("identidade", FAIL, "este nó não tem identidade", fix)]
 
@@ -128,7 +129,7 @@ def diagnose(
         return [*checks, Check("porta", FAIL, f"{port} fechada ou sem resposta", _CLOSED[kind])]
     checks.append(Check("porta", OK, f"{port} aberta"))
 
-    expected = mesh.parse_public_key(where["host_key"]).fingerprint
+    expected = parse_public_key(where["host_key"]).fingerprint
     found = scanner(host, port)
     if found is None:
         checks.append(Check("chave do sshd", WARN, "não consegui ler antes; o ssh confere sozinho"))

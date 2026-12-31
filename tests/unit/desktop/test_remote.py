@@ -15,8 +15,9 @@ from ryx.core.state import save_state
 from ryx.desktop import remote
 from ryx.modules import node
 from ryx.modules import remote as module
-from ryx.network import fleet, guests, mesh, mesh_tasks, panel_app
-from ryx.network.mesh import MeshError
+from ryx.network import access, fleet, guests, mesh_tasks, pairing, panel_app
+from ryx.network.errors import MeshError
+from ryx.network.identity import parse_public_key
 from tests.helpers import make_ctx
 from tests.unit.network.test_mesh import fake_identity, key_line
 
@@ -26,9 +27,9 @@ THERE = 40123
 
 def pair(paths, peer_id, name, endpoint=None):
     line = key_line()
-    print_of = mesh.parse_public_key(line).fingerprint
-    plan = mesh.plan_pair(paths, peer_id, name, line, print_of, endpoint)
-    mesh.apply_pair(paths, paths.home, plan, "cmd")
+    print_of = parse_public_key(line).fingerprint
+    plan = pairing.plan_pair(paths, peer_id, name, line, print_of, endpoint)
+    pairing.apply_pair(paths, paths.home, plan, "cmd")
 
 
 class Base(unittest.TestCase):
@@ -41,11 +42,11 @@ class Base(unittest.TestCase):
 
     def order(self, action, kind="painel", yes=True):
         args = argparse.Namespace(action=action, peer_id=PC, kind=kind, apply=yes, yes=yes)
-        with mock.patch.object(mesh, "forced_command", return_value="cmd"):
+        with mock.patch.object(access, "forced_command", return_value="cmd"):
             return node.run(args, self.ctx)
 
     def keys(self):
-        return mesh.authorized_keys_path(self.paths.home).read_text(encoding="utf-8")
+        return access.authorized_keys_path(self.paths.home).read_text(encoding="utf-8")
 
 
 class PhoneSideTest(Base):
@@ -57,7 +58,7 @@ class PhoneSideTest(Base):
 
     def test_quem_entra_na_rede_nao_ganha_o_painel(self):
         self.assertNotIn("port-forwarding", self.keys())
-        self.assertEqual(mesh_tasks.powers(PC, mesh.load_peers(self.paths)[PC]), [])
+        self.assertEqual(mesh_tasks.powers(PC, pairing.load_peers(self.paths)[PC]), [])
         with self.assertRaisesRegex(MeshError, "não liberado"):
             fleet.handlers(self.paths, None)["panel"](PC, {}, {"port": THERE})
 
@@ -76,7 +77,7 @@ class PhoneSideTest(Base):
         self.assertIn(f'permitopen="127.0.0.1:{panel_app.PORT}"', line)
         self.assertIn('permitlisten="127.0.0.1:1"', line)
         self.assertIn('command="', line)
-        self.assertEqual(mesh_tasks.powers(PC, mesh.load_peers(self.paths)[PC]), ["painel"])
+        self.assertEqual(mesh_tasks.powers(PC, pairing.load_peers(self.paths)[PC]), ["painel"])
         self.order("deny")
         self.assertEqual(self.keys(), before)
 
@@ -85,14 +86,14 @@ class PhoneSideTest(Base):
         token = guests.issue(self.paths, PC, THERE)
         session = guests.redeem(self.paths, token, THERE)
         self.assertEqual(guests.who(self.paths, session, THERE), PC)
-        mesh.revoke(self.paths, self.paths.home, PC, "cmd")
+        pairing.revoke(self.paths, self.paths.home, PC, "cmd")
         self.assertIsNone(guests.who(self.paths, session, THERE))
         self.assertNotIn("permitopen", self.keys())
-        self.assertNotIn("panel_port", mesh.load_peers(self.paths)[PC])
+        self.assertNotIn("panel_port", pairing.load_peers(self.paths)[PC])
 
     def test_o_convite_diz_a_porta_e_recusa_porta_ruim(self):
         self.order("grant")
-        peer = mesh.load_peers(self.paths)[PC]
+        peer = pairing.load_peers(self.paths)[PC]
         ask = fleet.handlers(self.paths, None)["panel"]
         found = ask(PC, peer, {"port": THERE})
         self.assertEqual(found["port"], panel_app.PORT)
@@ -105,7 +106,7 @@ class PhoneSideTest(Base):
         self.order("grant")
         data = {"version": 1, "port": 9000, "session": "s" * 43}
         save_state(panel_app.key_path(self.paths), data)
-        peer = mesh.load_peers(self.paths)[PC]
+        peer = pairing.load_peers(self.paths)[PC]
         with self.assertRaisesRegex(MeshError, "mudou"):
             fleet.handlers(self.paths, None)["panel"](PC, peer, {"port": THERE})
 
@@ -175,7 +176,7 @@ class FakeSsh:
 class ComputerSideTest(Base):
     def setUp(self):
         super().setUp()
-        where = mesh.make_endpoint("192.168.0.9", 8022, "u0_a1", key_line())
+        where = pairing.make_endpoint("192.168.0.9", 8022, "u0_a1", key_line())
         pair(self.paths, PHONE, "galaxy", where)
         self.reply = {"ok": True, "result": {"port": 8765, "token": "t" * 43}}
         self.asked = []

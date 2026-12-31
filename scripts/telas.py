@@ -101,16 +101,16 @@ def main() -> int:
         for name in ("RYX_HOME", "HOME", "USERPROFILE"):
             os.environ[name] = raw
         sys.path.insert(0, str(REPO / "src"))
-        from ryx import cli
         from ryx.core.logger import get_logger
         from ryx.core.paths import resolve_paths
         from ryx.core.platform import detect
         from ryx.core.registry import Context
-        from ryx.dashboard import panel_data
+        from ryx.core.settings import load_settings
         from ryx.dashboard.panel import PanelServer
+        from ryx.dashboard.service import Service
         from ryx.shop import store
 
-        class Example(panel_data.Service):
+        class Example(Service):
             def snapshot(self) -> dict[str, Any]:
                 return example(super().snapshot())
 
@@ -120,9 +120,9 @@ def main() -> int:
         store.Store.installed = lambda _self: {"sftpgo", "gotify", "syncthing", "ffmpeg", "caddy"}
         store.Store.updates = lambda _self: store.Change((), (), (), ())
         real = shutil.which
-        panel_data.shutil.which = lambda name, *a, **k: real(name, *a, **k) or f"/bin/{name}"
+        shutil.which = lambda name, *a, **k: real(name, *a, **k) or f"/bin/{name}"
         paths = resolve_paths(os.environ)
-        config, _, _ = cli._load(paths, os.environ)
+        config, _, _ = load_settings(paths, os.environ)
         ctx = Context(paths, config, get_logger("ERROR", None), detect(os.environ), print, None)
         OUT.mkdir(parents=True, exist_ok=True)
         with PanelServer(Example(ctx), 0, invited=lambda _token: True) as server:

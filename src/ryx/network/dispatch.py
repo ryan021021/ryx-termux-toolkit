@@ -12,13 +12,17 @@ from dataclasses import dataclass
 from typing import Any
 
 from ryx.core.paths import Paths
-from ryx.network import mesh, mesh_tasks
-from ryx.network.mesh import Clock, LinkError, MeshError
-from ryx.network.mesh_tasks import Caller, Measure
+from ryx.core.text import printable
+from ryx.network import mesh_tasks, pairing, ssh
+from ryx.network.errors import LinkError, MeshError
+from ryx.network.identity import load_identity
+from ryx.network.mesh_tasks import Caller, Measure, open_queue
+from ryx.network.meshstore import Clock
 from ryx.work import scheduler
 from ryx.work.facts import measure_facts
+from ryx.work.kinds import KINDS, TaskError
 from ryx.work.scheduler import Candidate, excluded
-from ryx.work.taskqueue import CANCELLED, KINDS, TaskBusy, TaskError, open_queue
+from ryx.work.taskqueue import CANCELLED, TaskBusy
 
 LOCAL_ID = "local"
 MAX_PLACEMENTS = 3
@@ -45,7 +49,7 @@ class Node:
 
 
 def _here(node: Node, kind: str) -> Candidate:
-    identity = mesh.load_identity(node.paths)
+    identity = load_identity(node.paths)
     facts = node.look(open_queue(node.paths).open_count())
     verdict = mesh_tasks.judge_here(kind, lambda _open: facts, 0, node.is_termux)
     name = identity.node_id if identity else LOCAL_ID
@@ -65,7 +69,7 @@ def _ask(
     except LinkError as exc:
         return excluded(peer_id, name, "rede", str(exc), True)
     if not reply["ok"]:
-        why = mesh.printable(reply.get("error"))
+        why = printable(reply.get("error"))
         return excluded(
             peer_id, name, "recusa", f"o par recusou: {why}", reply.get("retry") is True
         )
@@ -83,13 +87,13 @@ def _ask(
 
 
 def survey(
-    node: Node, kind: str, share: bool, now: Clock = time.time, caller: Caller = mesh.call
+    node: Node, kind: str, share: bool, now: Clock = time.time, caller: Caller = ssh.call
 ) -> list[Candidate]:
     """Avalia este nó e cada par autorizado. Sem `share`, nenhum par é sequer consultado."""
     if kind not in portable_kinds():
         raise MeshError(f"{kind} depende do aparelho onde roda e não pode ser agendada")
     found = [_here(node, kind)]
-    peers = mesh.load_peers(node.paths)
+    peers = pairing.load_peers(node.paths)
     for peer_id in sorted(peers):
         peer = peers[peer_id]
         if peer["state"] != "AUTHORIZED":
@@ -138,7 +142,7 @@ def place(
     ranked: Sequence[Candidate],
     priority: str = "normal",
     now: Clock = time.time,
-    caller: Caller = mesh.call,
+    caller: Caller = ssh.call,
     run_here: Callable[[Paths, str, dict[str, Any]], dict[str, Any]] = _run_here,
 ) -> Outcome:
     """Entrega ao melhor; se ele não responder ou estiver ocupado, passa ao próximo (até 3).

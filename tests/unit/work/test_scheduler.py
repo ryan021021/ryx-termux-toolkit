@@ -10,6 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from ryx.core import config
+from ryx.core.profiles import PROFILES
 from ryx.work import facts, scheduler
 from ryx.work.scheduler import HEAVY, LIGHT, Candidate, Facts, Requirements
 from tests.helpers import FIXTURES, REPO, write
@@ -75,7 +76,7 @@ class ExclusaoTest(unittest.TestCase):
         self.assertEqual(codes(EASY, replace(big, open_tasks=1)), [])
 
     def test_memoria_total_nao_medida_nao_muda_o_perfil(self):
-        self.assertIs(scheduler.limits(PC), scheduler.PROFILES["worker"])
+        self.assertIs(scheduler.limits(PC), PROFILES["worker"])
         self.assertIsNone(scheduler.limits(replace(PC, profile="turbo")))
 
     def test_memoria_total_atravessa_a_rede(self):

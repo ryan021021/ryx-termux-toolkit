@@ -17,8 +17,8 @@ from ryx.core.platform import PlatformInfo
 from ryx.host import phones, services
 from ryx.modules import node as cli
 from ryx.modules import server
-from ryx.network import fleet, mesh, mesh_tasks
-from ryx.network.mesh import LinkError, MeshError
+from ryx.network import access, fleet, mesh_tasks, pairing, wire
+from ryx.network.errors import LinkError, MeshError
 from tests.helpers import make_ctx
 from tests.unit.network.test_mesh import fake_identity, key_line
 
@@ -65,11 +65,11 @@ class FleetCase(unittest.TestCase):
         self.unit = FakeUnit()
 
     def pair(self, paths, other, name):
-        where = mesh.make_endpoint("127.0.0.1", 8022, "u0_a1", key_line())
-        plan = mesh.plan_pair(
+        where = pairing.make_endpoint("127.0.0.1", 8022, "u0_a1", key_line())
+        plan = pairing.plan_pair(
             paths, other.node_id, name, other.key.line, other.key.fingerprint, where
         )
-        mesh.apply_pair(paths, paths.home, plan, "cmd")
+        pairing.apply_pair(paths, paths.home, plan, "cmd")
 
     def grant(self):
         mesh_tasks.grant(self.there.paths, self.me.node_id, mesh_tasks.SERVICES)
@@ -77,8 +77,8 @@ class FleetCase(unittest.TestCase):
     def call(self, _paths, _peer, kind, body=None):
         handlers = fleet.handlers(self.there.paths, lambda: self.unit)
         handlers["capabilities"] = lambda *_: {"version": "0.1", "facts": {"battery_percent": 80}}
-        raw = json.dumps(mesh.new_message(kind, body=body)).encode()
-        return mesh.handle_rpc(self.there.paths, self.me.node_id, raw, "0.1", handlers=handlers)
+        raw = json.dumps(wire.new_message(kind, body=body)).encode()
+        return wire.handle_rpc(self.there.paths, self.me.node_id, raw, "0.1", handlers=handlers)
 
 
 class ServicesTest(FleetCase):
@@ -197,7 +197,7 @@ class CardTest(FleetCase):
             action="join", card=card, check=check, name=None, call_only=False,
             accept_revoked_key=False, apply=apply, yes=apply,
         )  # fmt: skip
-        with mock.patch.object(cli.mesh, "forced_command", return_value="cmd"):
+        with mock.patch.object(access, "forced_command", return_value="cmd"):
             return cli.run(args, self.here)
 
     def test_vai_e_volta_mesmo_com_a_linha_quebrada(self):
@@ -208,9 +208,9 @@ class CardTest(FleetCase):
     def test_pareia_e_a_simulacao_nao_grava(self):
         check = fleet.check_code(self.card)
         self.join(self.card, check, apply=False)
-        self.assertNotIn(self.fields["id"], mesh.load_peers(self.here.paths))
+        self.assertNotIn(self.fields["id"], pairing.load_peers(self.here.paths))
         self.join(self.card, check)
-        peer = mesh.load_peers(self.here.paths)[self.fields["id"]]
+        peer = pairing.load_peers(self.here.paths)[self.fields["id"]]
         self.assertEqual((peer["name"], peer["endpoint"]["port"]), ("motorola-g54", 8022))
 
     def test_trocar_qualquer_campo_no_caminho_e_recusado(self):
@@ -224,7 +224,7 @@ class CardTest(FleetCase):
         for typed in ("", "aaaa", check[:-1], check + "a"):
             with self.subTest(typed), self.assertRaisesRegex(UserError, "não bate"):
                 self.join(self.card, typed)
-        self.assertNotIn(self.fields["id"], mesh.load_peers(self.here.paths))
+        self.assertNotIn(self.fields["id"], pairing.load_peers(self.here.paths))
 
     def test_campo_ruim_com_conferencia_certa_ainda_e_recusado(self):
         for field, value in {
@@ -272,7 +272,7 @@ class PhoneTest(unittest.TestCase):
         for model in ("é ç", "x" * 90, "---", "\x1b[2J", "a" * 24 + " - b"):
             name = phones.slug(self.look(ro_product_model=model))
             with self.subTest(model):
-                self.assertRegex(name, mesh.NAME_RE)
+                self.assertRegex(name, pairing.NAME_RE)
 
     def test_o_que_derruba_o_servidor_aparece(self):
         def status(phone, children=5):

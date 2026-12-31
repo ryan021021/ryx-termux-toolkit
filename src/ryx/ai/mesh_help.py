@@ -24,11 +24,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ryx.ai.adapters.colab import SYSTEM
 from ryx.ai.providers import (
     CHAT,
     GENERATE,
     HEALTHY,
-    SYSTEM,
     UNAVAILABLE,
     ProviderError,
     Reply,
@@ -36,10 +36,12 @@ from ryx.ai.providers import (
     clean,
 )
 from ryx.core.locks import LockBusy, exclusive
-from ryx.core.paths import Paths
+from ryx.core.paths import Paths, mesh_files
 from ryx.core.state import save_state
-from ryx.network import mesh, mesh_tasks
-from ryx.network.mesh import Clock, LinkError, MeshBusy, MeshError, RefusedError
+from ryx.core.text import printable
+from ryx.network import mesh_tasks, pairing, ssh, wire
+from ryx.network.errors import LinkError, MeshBusy, MeshError, RefusedError
+from ryx.network.meshstore import Clock
 from ryx.work import scheduler
 from ryx.work.scheduler import Candidate, Verdict
 
@@ -64,11 +66,11 @@ REST_S, MAX_REST_S = 5.0, 300.0  # pausa do ajudante sem rede, dobrando a cada f
 
 
 def _root(paths: Paths) -> Path:
-    return mesh.mesh_files(paths).root / "perguntas"
+    return mesh_files(paths).root / "perguntas"
 
 
 def _helpers_path(paths: Paths) -> Path:
-    return mesh.mesh_files(paths).root / "ajudantes.json"
+    return mesh_files(paths).root / "ajudantes.json"
 
 
 # ---- quem está ajudando -------------------------------------------------------------------------
@@ -110,7 +112,7 @@ def _models(raw: object) -> tuple[str, ...]:
 
 def helpers(paths: Paths, now: Clock = time.time) -> list[Helper]:
     """Quem pode responder agora, da melhor máquina para a pior."""
-    current, peers, found = int(now()), mesh.load_peers(paths), []
+    current, peers, found = int(now()), pairing.load_peers(paths), []
     for peer_id, item in _load_helpers(paths).items():
         peer = peers.get(peer_id)
         seen = item.get("seen_at") if isinstance(item, dict) else None
@@ -279,12 +281,12 @@ def _take_one(paths: Paths, peer_id: str, current: int) -> dict[str, Any] | None
 
 def handlers(
     paths: Paths, now: Clock = time.time, sleep: Callable[[float], None] = time.sleep
-) -> dict[str, mesh.Handler]:
+) -> dict[str, wire.Handler]:
     """O lado de quem pergunta: entrega pergunta ao ajudante e recebe a resposta."""
 
     def allowed(peer_id: str) -> str:
         # Relê a cada volta: tirar a liberação vale até para quem já está esperando.
-        peer = mesh.load_peers(paths).get(peer_id)
+        peer = pairing.load_peers(paths).get(peer_id)
         if peer is None or not mesh_tasks.may_help(peer_id, peer):
             raise MeshError("este nó não liberou você para responder por ele")
         return str(peer["name"])
@@ -413,14 +415,14 @@ def help_once(
     models: Sequence[str],
     facts: scheduler.Facts,
     think: Think,
-    caller: mesh_tasks.Caller = mesh.call,
+    caller: mesh_tasks.Caller = ssh.call,
     wait: int = MAX_WAIT_S,
 ) -> str | None:
     """Uma volta: espera uma pergunta, responde e devolve o que aconteceu; None se não havia."""
     body = {"models": list(models), "facts": facts.as_dict(), "wait": wait}
     reply = mesh_tasks.contact(paths, peer_id, "take", body, caller=caller)
     if not reply["ok"]:
-        raise RefusedError(mesh.printable(reply.get("error")))
+        raise RefusedError(printable(reply.get("error")))
     result = reply.get("result")
     raw = result.get("ask") if isinstance(result, dict) else None
     if raw is None:
@@ -461,7 +463,7 @@ def serve(
     logger: logging.Logger,
     say: Callable[[str], None],
     stop: threading.Event | None = None,
-    caller: mesh_tasks.Caller = mesh.call,
+    caller: mesh_tasks.Caller = ssh.call,
 ) -> None:
     """Ajuda até ser encerrado. Uma linha por par; o modelo atende um de cada vez."""
     stopped, turn = stop or threading.Event(), threading.Lock()

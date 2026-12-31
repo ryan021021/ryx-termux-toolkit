@@ -7,50 +7,32 @@ log, porque o primeiro leva o token. Erro interno vira 500 sem detalhe.
 
 from __future__ import annotations
 
-import io
 import json
 import os
 import re
 import secrets
-import socket
 import socketserver
 import threading
-import time
 from collections.abc import Callable, Mapping
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from importlib import resources
 from typing import Any
 from urllib.parse import parse_qs, quote
 
 from ryx.core.paths import Paths
-from ryx.dashboard.panel_data import KNOWN_ERRORS, MAX_BACKGROUND_BYTES, Service, clean
+from ryx.dashboard.guard import DOWNLOAD, HOST, SECURITY_HEADERS, UPLOAD, Guarded, Refused, same
+from ryx.dashboard.service import Service, readings
+from ryx.dashboard.service.readings import KNOWN_ERRORS
 from ryx.host import files
 from ryx.host.services import ACTIONS, NAME_RE
 from ryx.network import guests
 
-HOST = "127.0.0.1"
-REQUEST_TIMEOUT_S = 10  # para o pedido inteiro chegar, não por leitura
-WRITE_TIMEOUT_S = 10
-MAX_BODY_BYTES = 1024
-MAX_BODIES = {  # o resto fica em MAX_BODY_BYTES
-    "/api/run": 24 * 1024,
-    "/api/chat/send": 32 * 1024,
-    "/api/accounts/connect": 4 * 1024,
-    "/api/background": MAX_BACKGROUND_BYTES,
-    "/api/files/save": 3 * 1024 * 1024,  # 512 KB de texto, com folga para o escape do JSON
-    "/api/files/make": 8 * 1024,
-    "/api/files/move": 16 * 1024,
-    "/api/files/trash": 8 * 1024,
-}
-UPLOAD, DOWNLOAD = "/api/files/upload", "/baixar"
 IDLE_S = 30  # envio e download podem demorar; ficar parado, não
 MAX_TRANSFERS = 3
 MAX_FIELDS = 16  # os de uma ação
 MAX_CONNECTIONS = 16
 TASK_ID_RE = re.compile(r"[0-9a-f]{12}")
-PORT_RE = re.compile(r"[1-9][0-9]{0,4}")
-# Mexem em quem pode entrar neste aparelho.
 ONLY_HERE = ("node.init", "node.grant", "node.deny", "node.revoke", "node.card", "app.logout")
 PLAN_RE = re.compile(r"[0-9a-f]{64}")
 JOB_RE = re.compile(r"[0-9a-f]{16}")
@@ -108,42 +90,32 @@ APP_AGENT = "KrakenApp/"  # o app Android se apresenta assim; muda só a tela, n
 LOGIN_BACK = "/entrar"  # para onde o provedor de IA devolve a pessoa
 IMAGE_KINDS = ("image/webp", "image/png", "image/jpeg")
 HOME = "/painel"  # onde o ícone abre. Com a raiz, ele pegaria todo endereço deste aparelho
+SCRIPTS = (  # na ordem em que a página os carrega; arquivo novo entra aqui e em panel.html
+    "panel.js",
+    "panel-live.js",
+    "panel-chat.js",
+    "panel-actions.js",
+    "panel-system.js",
+    "panel-store.js",
+    "panel-mesh.js",
+    "panel-swarm.js",
+    "panel-files.js",
+    "panel-ai.js",
+    "panel-hub.js",
+)
 ASSETS = {
     "/": ("panel.html", "text/html; charset=utf-8"),
     HOME: ("panel.html", "text/html; charset=utf-8"),
     "/panel.css": ("panel.css", "text/css; charset=utf-8"),
-    "/panel.js": ("panel.js", "text/javascript; charset=utf-8"),
-    "/panel-store.js": ("panel-store.js", "text/javascript; charset=utf-8"),
-    "/panel-mesh.js": ("panel-mesh.js", "text/javascript; charset=utf-8"),
-    "/panel-hub.js": ("panel-hub.js", "text/javascript; charset=utf-8"),
+    **{f"/{name}": (name, "text/javascript; charset=utf-8") for name in SCRIPTS},
 }
-# Só a marca, sem dado nenhum: o Android busca estes sem o cookie ao instalar o app.
 PUBLIC = {
     "/app.webmanifest": ("app.webmanifest", "application/manifest+json"),
     "/icone-192.png": ("icone-192.png", "image/png"),
     "/icone-512.png": ("icone-512.png", "image/png"),
 }
 YEAR_S = 365 * 24 * 3600
-SECURITY_HEADERS = {
-    "Content-Security-Policy": (
-        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
-        "img-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; "
-        "frame-ancestors 'none'; "
-        "require-trusted-types-for 'script'"
-    ),
-    "X-Content-Type-Options": "nosniff",
-    "X-Frame-Options": "DENY",
-    "Referrer-Policy": "no-referrer",
-    "Cross-Origin-Opener-Policy": "same-origin",
-    "Cross-Origin-Resource-Policy": "same-origin",
-    "Cache-Control": "no-store",
-}
 BUSY = b"HTTP/1.0 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-
-
-def same(given: str, expected: str) -> bool:
-    """Compara em tempo constante; aceita qualquer texto que venha do pedido."""
-    return secrets.compare_digest(given.encode("utf-8", "replace"), expected.encode("utf-8"))
 
 
 def load_assets() -> dict[str, tuple[bytes, str]]:
@@ -153,35 +125,6 @@ def load_assets() -> dict[str, tuple[bytes, str]]:
         path: (folder.joinpath(name).read_bytes(), kind)
         for path, (name, kind) in {**ASSETS, **PUBLIC}.items()
     }
-
-
-class Refused(Exception):
-    """Pedido recusado. O texto vai para quem pediu, então não traz detalhe interno."""
-
-    def __init__(self, status: HTTPStatus, text: str) -> None:
-        super().__init__(text)
-        self.status = status
-
-
-class _DeadlineReader(io.RawIOBase):
-    """Lê do socket até um prazo total: cliente que manda um byte por vez não segura a thread."""
-
-    def __init__(self, sock: socket.socket, seconds: float) -> None:
-        self._sock = sock
-        self._deadline = time.monotonic() + seconds
-
-    def extend(self, seconds: float) -> None:
-        self._deadline = time.monotonic() + seconds
-
-    def readable(self) -> bool:
-        return True
-
-    def readinto(self, buffer: Any) -> int:
-        left = self._deadline - time.monotonic()
-        if left <= 0:
-            raise TimeoutError
-        self._sock.settimeout(left)
-        return self._sock.recv_into(buffer)
 
 
 class PanelServer(ThreadingHTTPServer):
@@ -262,126 +205,8 @@ class PanelServer(ThreadingHTTPServer):
         """Conexão que caiu no meio não é defeito do painel, e o traceback não vai para a tela."""
 
 
-class PanelHandler(BaseHTTPRequestHandler):
-    server: PanelServer
-    default_request_version = "HTTP/1.0"
-
-    def setup(self) -> None:
-        super().setup()
-        self._source = _DeadlineReader(self.connection, REQUEST_TIMEOUT_S)
-        self.rfile = io.BufferedReader(self._source)
-
-    def version_string(self) -> str:
-        return "ryx"
-
-    def log_message(self, format: str, *args: Any) -> None:
-        """Sem registro: a linha do primeiro pedido leva o token."""
-
-    # ---- respostas -----------------------------------------------------------------------------
-
-    def _send(
-        self, status: int, body: bytes, kind: str, extra: Mapping[str, str] | None = None
-    ) -> None:
-        self.connection.settimeout(WRITE_TIMEOUT_S)
-        self.send_response(status)
-        for name, value in {**SECURITY_HEADERS, **(extra or {})}.items():
-            self.send_header(name, value)
-        self.send_header("Content-Type", kind)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def _json(
-        self, status: int, data: Mapping[str, Any], extra: Mapping[str, str] | None = None
-    ) -> None:
-        body = json.dumps(data, ensure_ascii=True).encode("ascii")
-        self._send(status, body, "application/json; charset=utf-8", extra)
-
-    def _refuse(self, status: HTTPStatus, text: str) -> None:
-        extra = {"Allow": "GET, POST"} if status == HTTPStatus.METHOD_NOT_ALLOWED else None
-        if getattr(self, "path", "").startswith("/api/"):
-            self._json(status, {"error": text}, extra)
-        else:
-            self._send(status, (text + "\n").encode("utf-8"), "text/plain; charset=utf-8", extra)
-
-    def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
-        """Erros da biblioteca (pedido malformado, método sem suporte) sem repetir o pedido."""
-        self.close_connection = True
-        if code == HTTPStatus.NOT_IMPLEMENTED:
-            self._refuse(HTTPStatus.METHOD_NOT_ALLOWED, "método não aceito")
-        else:
-            self._refuse(HTTPStatus(code), "pedido inválido")
-
-    # ---- conferências --------------------------------------------------------------------------
-
-    def _size(self, limit: int) -> int:
-        if self.headers.get("Transfer-Encoding") is not None:
-            raise Refused(HTTPStatus.LENGTH_REQUIRED, "informe o tamanho do corpo")
-        sizes = self.headers.get_all("Content-Length", [])
-        if len(sizes) != 1 or not re.fullmatch(r"[0-9]{1,18}", sizes[0]):
-            raise Refused(HTTPStatus.LENGTH_REQUIRED, "informe o tamanho do corpo")
-        if int(sizes[0]) > limit:
-            raise Refused(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "corpo grande demais")
-        return int(sizes[0])
-
-    def _body(self) -> bytes:
-        return self.rfile.read(self._size(MAX_BODIES.get(self.path, MAX_BODY_BYTES)))
-
-    def _check_source(self, writing: bool) -> None:
-        """Host contra DNS rebinding; Origin e Sec-Fetch-Site contra página de outra origem."""
-        if len(self.requestline.split()) != 3:  # HTTP/0.9: não tem cabeçalho a conferir
-            raise Refused(HTTPStatus.BAD_REQUEST, "pedido inválido")
-        self._port = self._door(HOST)
-        origins = self.headers.get_all("Origin", [])
-        if origins != [f"http://{HOST}:{self._port}"] and (origins or writing):
-            raise Refused(HTTPStatus.FORBIDDEN, "origem não aceita")
-        site = self.headers.get("Sec-Fetch-Site", "none")
-        private = self.path.startswith(("/api/", DOWNLOAD))
-        if private and site not in ("same-origin", "none"):
-            raise Refused(HTTPStatus.FORBIDDEN, "origem não aceita")
-
-    def _door(self, *names: str) -> int:
-        """A porta por onde o pedido veio: a daqui, ou a do túnel de um par convidado."""
-        given = self.headers.get_all("Host", [])
-        name, _, port = given[0].partition(":") if len(given) == 1 else ("", "", "")
-        if name in names and PORT_RE.fullmatch(port):
-            if int(port) == self.server.server_port:
-                return int(port)
-            if self.server.visits is not None and guests.knows(self.server.visits, int(port)):
-                return int(port)
-        raise Refused(HTTPStatus.FORBIDDEN, "endereço não aceito")
-
-    @property
-    def _visiting(self) -> bool:
-        return self._port != self.server.server_port
-
-    @property
-    def _cookie_name(self) -> str:
-        return f"ryx_painel_{self._port}"
-
-    def _good(self, value: str) -> bool:
-        if not self._visiting:
-            return same(value, self.server.session)
-        self.visitor = guests.who(self.server.visits, value, self._port)
-        return self.visitor is not None
-
-    def _has_session(self) -> bool:
-        for part in ";".join(self.headers.get_all("Cookie", [])).split(";"):
-            name, _, value = part.strip().partition("=")
-            if name == self._cookie_name and self._good(value):
-                return True
-        return False
-
-    def _check_session(self) -> None:
-        if not self._has_session():
-            if self._visiting:
-                text = "Entrada encerrada. Abra de novo pelo Kraken do computador."
-                raise Refused(HTTPStatus.UNAUTHORIZED, text)
-            how = "ryx app open" if self.server.lasting else "ryx panel"
-            text = f"Sessão inválida ou encerrada. Rode {how} no Termux e abra o endereço novo."
-            raise Refused(HTTPStatus.UNAUTHORIZED, text)
-
-    # ---- rotas ---------------------------------------------------------------------------------
+class PanelHandler(Guarded):
+    """As rotas. O que as protege está em `Guarded`."""
 
     def do_GET(self) -> None:
         self._answer(self._get)
@@ -410,7 +235,7 @@ class PanelHandler(BaseHTTPRequestHandler):
         try:
             app = self.server.service.accounts_finish(state, code, self._param(query, "iss"))
         except KNOWN_ERRORS as exc:
-            raise Refused(HTTPStatus.CONFLICT, clean(str(exc))) from exc
+            raise Refused(HTTPStatus.CONFLICT, readings.clean(str(exc))) from exc
         if app:  # o navegador não tem a sessão do app: mandar para o painel daria em recusa
             done = b"Conta ligada. Pode voltar para o app Kraken."
             self._send(HTTPStatus.OK, done, "text/plain; charset=utf-8")
@@ -448,7 +273,7 @@ class PanelHandler(BaseHTTPRequestHandler):
             try:
                 self._json(HTTPStatus.OK, self._lookup(path, query))
             except KNOWN_ERRORS as exc:
-                raise Refused(HTTPStatus.CONFLICT, clean(str(exc))) from exc
+                raise Refused(HTTPStatus.CONFLICT, readings.clean(str(exc))) from exc
         elif path in ACTION_PATHS:
             raise Refused(HTTPStatus.METHOD_NOT_ALLOWED, "método não aceito")
         else:
@@ -546,7 +371,7 @@ class PanelHandler(BaseHTTPRequestHandler):
             shelf, path = self._param(query, "shelf"), self._param(query, "path")
             self._json(HTTPStatus.OK, self.server.service.files_receive(shelf, path, size, read))
         except KNOWN_ERRORS as exc:
-            raise Refused(HTTPStatus.CONFLICT, clean(str(exc))) from exc
+            raise Refused(HTTPStatus.CONFLICT, readings.clean(str(exc))) from exc
         finally:
             slot.release()
 
@@ -557,7 +382,7 @@ class PanelHandler(BaseHTTPRequestHandler):
             try:
                 handle, size, name = self.server.service.files_open(shelf, path)
             except KNOWN_ERRORS as exc:
-                raise Refused(HTTPStatus.CONFLICT, clean(str(exc))) from exc
+                raise Refused(HTTPStatus.CONFLICT, readings.clean(str(exc))) from exc
             with handle:
                 self.connection.settimeout(IDLE_S)
                 self.send_response(HTTPStatus.OK)
@@ -595,7 +420,7 @@ class PanelHandler(BaseHTTPRequestHandler):
         try:
             self._json(HTTPStatus.OK, self._act(body))
         except KNOWN_ERRORS as exc:
-            raise Refused(HTTPStatus.CONFLICT, clean(str(exc))) from exc
+            raise Refused(HTTPStatus.CONFLICT, readings.clean(str(exc))) from exc
 
     def _refuse_visitor(self, path: str, action: str = "") -> None:
         """Quem manda de longe não decide quem mais entra: isso é na tela deste celular."""
