@@ -429,6 +429,11 @@ class Kit:
     about: str
     apps: tuple[str, ...]
 
+    @property
+    def served(self) -> tuple[App, ...]:
+        """Os que ficam no ar; o resto do conjunto é de terminal."""
+        return tuple(CATALOGUE[name] for name in self.apps if CATALOGUE[name].web)
+
 
 KITS = {
     kit.id: kit
@@ -439,6 +444,10 @@ KITS = {
             ("openclaw", "node-red")),
         Kit("site", "Site no ar", "Páginas, banco com login e a saída para a internet.",
             ("caddy", "pocketbase", "cloudflared")),
+        Kit("nuvem", "A sua nuvem", "Arquivos com usuário e senha, pastas em sincronia e links.",
+            ("sftpgo", "syncthing", "shiori")),
+        Kit("equipe", "Código em casa", "O seu GitHub, com avisos no celular e teste de e-mail.",
+            ("forgejo", "gotify", "mailpit")),
         Kit("programar", "Programar", "Editor, Git em tela cheia, GitHub e JavaScript.",
             ("neovim", "lazygit", "gh", "nodejs-lts", "ripgrep", "fd")),
         Kit("midia", "Música e vídeo", "O seu Spotify, conversor e downloads.",
@@ -771,7 +780,10 @@ def programs(paths: Paths) -> dict[str, str | None]:
     }
 
 
-def kits(installed: set[str] | None) -> list[dict[str, object]]:
+def kits(
+    installed: set[str] | None, services: Mapping[str, str] | None = None
+) -> list[dict[str, object]]:
+    """Os conjuntos e quanto deles já está instalado e no ar. Sem medida, None."""
     return [
         {
             "id": kit.id,
@@ -782,6 +794,10 @@ def kits(installed: set[str] | None) -> list[dict[str, object]]:
             "missing": None
             if installed is None
             else sum(CATALOGUE[name].package not in installed for name in kit.apps),
+            "serves": len(kit.served),
+            "up": None
+            if services is None
+            else sum(services.get(app.service) == "RUNNING" for app in kit.served),
         }
         for kit in KITS.values()
     ]

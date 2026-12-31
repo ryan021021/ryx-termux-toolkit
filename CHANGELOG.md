@@ -20,6 +20,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 - Loja aberta ao npm e ao PyPI, só com versão fixa já aberta num celular e sem script de instalação (ADR-0031): OpenClaw, Node-RED,
   Qwen Code, Gemini CLI, Radicale, TiddlyWiki e gallery-dl. Atualização que não abre volta sozinha, com os dados.
 - Vitrine com destaques e prateleiras que rolam de lado.
+- Loja: conjunto pronto sobe inteiro com um toque (`store kit CONJUNTO --serve`). Entram A sua nuvem e Código em casa.
 - Loja com as fontes assinadas do Termux inteiras, por assunto: a principal, e a gráfica, a da comunidade (TUR) e a de root, que se
   ligam com um toque (ADR-0032).
 - Rede: juntar outro celular pelo app, sem comando: um mostra o código, o outro digita, a pessoa aprova (ADR-0033). Permissões viram

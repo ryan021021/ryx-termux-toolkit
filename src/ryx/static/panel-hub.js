@@ -370,9 +370,18 @@ async function openApp(id) {
   }
 }
 
-const drawKits = (list) => (!list.kits.length ? [] : [el("section", {}, el("h2", { text: "Conjuntos prontos" }), el("ul", { class: "kits" }, list.kits.map((kit) => el("li", {},
-  el("p", { class: "what", text: kit.name }), note(kit.about), el("p", { class: "why", text: kit.apps.join(", ") }),
-  kit.missing === 0 ? status(["ok", "✓", "Completo"]) : list.ready ? doing("store.kit", kit.missing === null || kit.missing === kit.apps.length ? `Instalar os ${kit.apps.length}` : kit.missing === 1 ? "Instalar o que falta" : `Instalar os ${kit.missing} que faltam`, { kit: kit.id }) : note(`${number(kit.mb)} MB`)))))]);
+/** O conjunto que tem serviço sobe inteiro com um toque; o de terminal só instala. */
+function kitOrder(kit, ready) {
+  const full = kit.missing === 0;
+  if (full && kit.up === kit.serves) return status(["ok", kit.serves ? "●" : "✓", kit.serves ? "Tudo no ar" : "Completo"]);
+  if (!ready) return note(`${number(kit.mb)} MB`);
+  if (kit.serves) return doing("store.kit_up", full ? kit.up ? "Subir o que falta" : "Pôr no ar" : "Instalar e pôr no ar", { kit: kit.id });
+  const none = kit.missing === null || kit.missing === kit.apps.length;
+  return doing("store.kit", none ? `Instalar os ${kit.apps.length}` : kit.missing === 1 ? "Instalar o que falta" : `Instalar os ${kit.missing} que faltam`, { kit: kit.id });
+}
+
+const drawKits = (list) => (!list.kits.length ? [] : [el("section", {}, el("h2", { text: "Servidores e conjuntos prontos" }), el("ul", { class: "kits" }, list.kits.map((kit) => el("li", {},
+  el("p", { class: "what", text: kit.name }), note(kit.about), el("p", { class: "why", text: kit.apps.join(", ") }), kitOrder(kit, list.ready)))))]);
 
 function drawUpdates(now) {
   if (!now.ready) return [];

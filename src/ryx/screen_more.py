@@ -367,8 +367,10 @@ def shop_extras(app: Screen, found: Data, columns: int) -> list[Line]:
     for item in found["kits"]:
         missing = item["missing"]
         full = missing is not None and not missing
-        have = Span("completo", "ok") if full else None
-        go = have or app.doing("store.kit", "Instalar", given={"kit": item["id"]})
+        up, serves = item["up"], item["serves"]
+        have = Span("completo" if not serves else "no ar", "ok") if full and up == serves else None
+        act, word = ("store.kit_up", "Pôr no ar") if serves else ("store.kit", "Instalar")
+        go = have or app.doing(act, word, given={"kit": item["id"]})
         kits.append(ends([Span(item["name"], bold=True)], [go], inner))
         kits += [*text(", ".join(item["apps"]), inner, "quiet"), []]
     return [*lines, *(card("Conjuntos prontos", kits[:-1], columns) if kits else [])]

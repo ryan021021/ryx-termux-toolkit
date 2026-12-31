@@ -262,7 +262,7 @@ A loja: apps do repositório do Termux (ADR-0017) e, com versão fixa, alguns do
 | `ryx store sources` | leitura | as fontes de programas e quantos cada uma tem |
 | `ryx store source FONTE on` · `ryx store source FONTE off` | sensível | liga ou desliga uma fonte inteira: `grafico`, `comunidade` ou `root` (ADR-0032) |
 | `ryx store kits` | leitura | conjuntos prontos de apps |
-| `ryx store kit CONJUNTO` | sensível | instala o conjunto de uma vez |
+| `ryx store kit CONJUNTO [--serve]` | sensível | instala o conjunto de uma vez; `--serve` sobe os serviços dele, um por vez, e diz quantos ficaram no ar |
 | `ryx store serve APP` | sensível | deixa o app no ar, só neste aparelho; se a porta dele já é de outro programa, vai para uma livre |
 | `ryx store remove APP` | sensível | tira do ar e desinstala; os dados ficam |
 | `ryx store copy APP` | sensível | copia os dados do app; se estiver no ar, ele para e volta |

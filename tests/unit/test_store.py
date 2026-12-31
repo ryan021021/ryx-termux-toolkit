@@ -241,6 +241,51 @@ class CommandTest(unittest.TestCase):
         cli.run(args, self.ctx)
         self.assertEqual(self.ran, [["pkg", "install", "-y", "aichat"]])
 
+    def test_conjunto_sobe_inteiro_e_um_que_falha_nao_segura_os_outros(self):
+        kit, ups = store.KITS["nuvem"], []
+        self.apt.packages += "".join(f"ii |{app.package}\n" for app in kit.served)
+        args = argparse.Namespace(action="kit", kit="nuvem", serve=True, apply=False, yes=False)
+
+        def serve(_ctx, one):
+            ups.append((one.app, one.apply, one.yes))
+            if one.app == "syncthing":
+                raise UserError("não subiu")
+            return 0
+
+        with (
+            mock.patch.object(cli, "_seat", lambda _c, app: app),
+            mock.patch.object(cli, "_serve", serve),
+        ):
+            self.assertEqual(cli.run(args, self.ctx), 0)
+            self.assertEqual((ups, self.ran), ([], []))  # só simulou
+            self.assertIn("127.0.0.1:8092", "\n".join(self.lines))
+            args.apply = True
+            cli.run(args, self.ctx)
+            self.assertEqual(ups, [])  # sem o --yes também não
+            args.yes = True
+            self.assertEqual(cli.run(args, self.ctx), 1)
+        self.assertEqual([x[0] for x in ups], ["sftpgo", "syncthing", "shiori"])
+        self.assertIn("A sua nuvem: 2 de 3 no ar", self.lines)
+        self.assertIn("faltou: Syncthing", self.lines[-1])
+
+    def test_conjunto_de_terminal_nao_sobe_e_porta_ocupada_para_antes_de_baixar(self):
+        args = argparse.Namespace(action="kit", kit="terminal", serve=True, apply=True, yes=True)
+        with self.assertRaisesRegex(UserError, "só de terminal"):
+            cli.run(args, self.ctx)
+        args.kit = "nuvem"
+        with (
+            mock.patch.object(cli, "_seat", side_effect=UserError("porta ocupada")),
+            self.assertRaisesRegex(UserError, "porta ocupada"),
+        ):
+            cli.run(args, self.ctx)
+        self.assertEqual(self.ran, [])
+
+    def test_conta_de_quantos_do_conjunto_estao_no_ar(self):
+        rows = {x["id"]: x for x in store.kits(set(), {"sftpgo": "RUNNING", "shiori": "STOPPED"})}
+        self.assertEqual((rows["nuvem"]["up"], rows["nuvem"]["serves"]), (1, 3))
+        self.assertEqual((rows["terminal"]["up"], rows["terminal"]["serves"]), (0, 0))
+        self.assertIsNone(store.kits(set())[0]["up"])
+
     def test_fonte_so_liga_com_as_duas_confirmacoes_e_nao_passa_na_frente_do_termux(self):
         prefix = self.ctx.paths.home / "usr"
         folder = prefix / "etc" / "apt" / "sources.list.d"

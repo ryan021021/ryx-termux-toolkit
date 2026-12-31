@@ -812,12 +812,13 @@ class Service:
         if installed is not None:
             installed |= set(late)
         ports = store.ports(ctx.paths)
-        items = store.overview(installed, self._states(ctx, flags), late, ports)
+        states = self._states(ctx, flags)
+        items = store.overview(installed, states, late, ports)
         ready = shutil.which("pkg") is not None
         return clean(
             {
                 "items": items,
-                "kits": store.kits(installed),
+                "kits": store.kits(installed, states),
                 "ready": ready,
                 "auto": upkeep.nightly(ctx.paths, upkeep.UPDATE)["on"],
             }

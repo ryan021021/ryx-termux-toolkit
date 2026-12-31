@@ -42,6 +42,7 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     actions.add_parser("kits", help="conjuntos prontos de apps")
     kit = actions.add_parser("kit", help="instala um conjunto de uma vez")
     kit.add_argument("kit", choices=tuple(store.KITS))
+    kit.add_argument("--serve", action="store_true", help="e já deixa o conjunto no ar")
     add_apply_flags(kit)
     texts = {
         "install": "baixa e instala um app da vitrine ou um pacote do Termux",
@@ -298,9 +299,13 @@ def _kit(ctx: Context, args: argparse.Namespace) -> int:
     missing = [app.package for app in lacks if not app.outside]
     for _app, item in others:
         missing += [x for x in outside.packages(item, installed) if x not in missing]
+    serve = getattr(args, "serve", False)
+    if serve and not kit.served:
+        raise UserError(f"{kit.name} é só de terminal, nada nele fica no ar; tire o --serve")
+    seats = [_seat(ctx, app) for app in kit.served] if serve else []  # antes de baixar
     if not lacks:
         ctx.out(f"{kit.name}: já está tudo instalado")
-        return 0
+        return _kit_up(ctx, args, kit, seats) if serve else 0
     change = shop.change("install", *missing) if missing else store.Change((), (), (), ())
     extra = sum(app.mb for app, _item in others)
     decision = decide(Risk.SENSITIVE, args.apply, args.yes)
@@ -311,17 +316,44 @@ def _kit(ctx: Context, args: argparse.Namespace) -> int:
         for app, item in others:
             ctx.out(f"  entra: {app.name} {item.version}, do {item.place}")
         _room(ctx, shop, change, extra)
-        return 0
+        return _kit_up(ctx, args, kit, seats) if serve else 0
     _room(ctx, shop, change, extra)
     if missing:
         _pkg(ctx, "install", "-y", *missing)
     for app, item in others:
         _put(ctx, app, item)
     ctx.out(f"{kit.name}: instalado")
-    for name in kit.apps:
-        if store.CATALOGUE[name].web:
-            ctx.out(f"para deixar no ar: ryx store serve {name} --apply --yes")
+    if serve:
+        return _kit_up(ctx, args, kit, seats)
+    if kit.served:
+        ctx.out(f"para deixar no ar: ryx store kit {kit.id} --serve --apply --yes")
     return 0
+
+
+def _kit_up(ctx: Context, args: argparse.Namespace, kit: store.Kit, seats: list[store.App]) -> int:
+    """Sobe um por vez. O que falhar não derruba nem segura os outros, e a conta diz quantos."""
+    decision = decide(Risk.SENSITIVE, args.apply, args.yes)
+    if not decision.execute:
+        ctx.out(f"[simulação] pôr {kit.name} no ar ({decision.reason}):")
+        for app in seats:
+            if app.web:
+                ctx.out(f"  {app.name} em 127.0.0.1:{app.web.port}, só neste aparelho")
+                _memory(ctx, app)
+        ctx.out("  sobem um por vez, voltam sozinhos se caírem e ligam com o supervisor")
+        return 0
+    failed = []
+    for app in seats:
+        one = argparse.Namespace(action="serve", app=app.id, apply=True, yes=True)
+        try:
+            if _serve(ctx, one):
+                failed.append(app.name)
+        except UserError as exc:
+            ctx.out(f"{app.name}: {exc}")
+            failed.append(app.name)
+    ctx.out(f"{kit.name}: {len(seats) - len(failed)} de {len(seats)} no ar")
+    if failed:
+        ctx.out(f"faltou: {', '.join(failed)}; repita o comando depois de ver o registro")
+    return 1 if failed else 0
 
 
 def _pkg(ctx: Context, verb: str, *options: str) -> None:
