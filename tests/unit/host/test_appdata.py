@@ -94,14 +94,20 @@ class AppDataTest(unittest.TestCase):
         self.assertEqual((self.data / "banco.db").read_bytes(), b"um" * 1000)
 
     @unittest.skipIf(IS_WINDOWS, "atalho pede permissão no Windows")
-    def test_atalho_fica_de_fora_e_nome_dobrado_entra_inteiro(self):
+    def test_atalho_fica_de_fora(self):
         (self.data / "atalho").symlink_to("/etc/passwd")
-        os.link(self.data / "banco.db", self.data / "igual.db")
         path, skipped = appdata.save(self.paths, APP)
         self.assertEqual(skipped, 1)
         self.restore(path)
-        self.assertEqual((self.data / "igual.db").read_bytes(), b"um" * 1000)
         self.assertFalse((self.data / "atalho").is_symlink())
+
+    @unittest.skipUnless(hasattr(os, "link"), "o Python do Termux não tem os.link")
+    def test_nome_dobrado_entra_inteiro(self):
+        os.link(self.data / "banco.db", self.data / "igual.db")
+        path, skipped = appdata.save(self.paths, APP)
+        self.assertEqual(skipped, 0)
+        self.restore(path)
+        self.assertEqual((self.data / "igual.db").read_bytes(), b"um" * 1000)
 
     def test_ficam_as_mais_novas_e_a_que_esta_voltando(self):
         paths = [appdata.save(self.paths, APP)[0] for _ in range(appdata.KEEP)]
