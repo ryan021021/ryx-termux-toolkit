@@ -48,6 +48,7 @@ poe_o_kraken() {
   if [ -e "$casa" ]; then
     rm -rf "$casa.anterior"
     mv "$casa" "$casa.anterior" || return 1
+    trocou=sim
   fi
   mv "$casa.novo" "$casa"
 }
@@ -70,7 +71,26 @@ no_ar() {
   return 1
 }
 
+religa() {
+  # Já estavam no ar com o código de antes. Os outros do Kraken, só se a pessoa os deixou ligados.
+  for nome in painel guarda; do sv restart "$SVDIR/$nome" >/dev/null 2>&1 || :; done
+  for nome in bot agentes ajudante; do
+    grep -qs 'ryx-app/src' "$SVDIR/$nome/run" || continue
+    case "$(sv status "$SVDIR/$nome" 2>/dev/null)" in run:*) sv restart "$SVDIR/$nome" >/dev/null 2>&1 || : ;; esac
+  done
+}
+
+volta_atras() {
+  # Versão nova que não sobe não pode deixar o celular sem servidor
+  [ "$trocou" = sim ] || return 1
+  rm -rf "$HOME/ryx-app.falhou"
+  mv "$HOME/ryx-app" "$HOME/ryx-app.falhou" && mv "$HOME/ryx-app.anterior" "$HOME/ryx-app" || return 1
+  religa
+  no_ar
+}
+
 principal() {
+  trocou=nao
   endereco='@ENDERECO@' soma='@SOMA@' versao='@VERSAO@'
   case "${PREFIX:-}" in */com.termux/files/usr) ;; *) para "isto só roda dentro do Termux" ;; esac
   pacote=$(mktemp "$PREFIX/tmp/kraken.XXXXXX") || para "sem espaço para começar"
@@ -90,9 +110,12 @@ principal() {
   export SVDIR="$PREFIX/var/service"
   passo 3
   diz "Ligando o servidor"
-  ryx server always --apply --yes </dev/null || para "o servidor não ligou; o motivo está acima"
-  # Já estava no ar com o código de antes: religa para valer o novo
-  for nome in painel guarda; do sv restart "$SVDIR/$nome" >/dev/null 2>&1 || :; done
+  if ! ryx server always --apply --yes </dev/null; then
+    ! volta_atras || para "a versão nova não ligou o servidor. Voltei para a anterior, que está no ar."
+    para "o servidor não ligou; o motivo está acima"
+  fi
+  religa
+  no_ar || ! volta_atras || para "a versão nova não subiu. Voltei para a anterior, que está no ar."
   no_ar || para "o servidor ainda não respondeu. Digite exit, abra o Termux de novo e cole a linha outra vez."
   passo 4
   diz "Pronto. Voltando para o Kraken."

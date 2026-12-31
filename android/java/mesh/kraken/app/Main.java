@@ -63,6 +63,7 @@ public final class Main extends Activity {
     private boolean repair;
     private int round;
     private boolean installing;
+    private boolean updating;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -156,7 +157,10 @@ public final class Main extends Activity {
         if (web == null) step(0, "Procurando o servidor…", null, null, null);
         probe(code -> {
             if (mine != round || isFinishing()) return;
-            if (code == 200) open(PANEL + "/" + (wanted.isEmpty() ? "" : "#" + wanted));
+            if (!updating && knows("preparado") && Termux.allowed(this) && Prepare.stale(this)) {
+                updating = true; // uma vez por abertura, dê certo ou não
+                Prepare.start(this);
+            } else if (code == 200) open(PANEL + "/" + (wanted.isEmpty() ? "" : "#" + wanted));
             else if (!Termux.installed(this)) askTermux();
             else if (!Termux.allowed(this)) askPermission();
             else if (!knows("preparado")) askPrepare(null); // antes disso o Termux só devolveria um aviso
@@ -285,7 +289,9 @@ public final class Main extends Activity {
     /** O andamento de verdade: cada linha só acende quando o Termux avisa que terminou aquela parte. */
     private void showProgress() {
         if (Prepare.running) {
-            step(3, "Preparando o servidor", "Na primeira vez leva alguns minutos. Pode usar o celular enquanto isso.", null, null);
+            step(3, updating ? "Atualizando o servidor" : "Preparando o servidor", updating
+                    ? "Seus arquivos, contas e serviços ficam como estão. Leva menos de um minuto."
+                    : "Na primeira vez leva alguns minutos. Pode usar o celular enquanto isso.", null, null);
             for (int i = 0; i < Prepare.STEPS.length; i++) {
                 boolean done = i < Prepare.step, now = i == Prepare.step;
                 card.addView(text((done ? "✓  " : now ? "→  " : "·   ") + Prepare.STEPS[i], 17, done ? ACID : now ? ICE : QUIET, now));
@@ -295,6 +301,11 @@ public final class Main extends Activity {
         } else {
             String why = Prepare.error;
             Prepare.error = null;
+            if (updating) { // o servidor de antes continua valendo: avisa e entra
+                Toast.makeText(this, why.isEmpty() ? "Não consegui atualizar agora" : why, Toast.LENGTH_LONG).show();
+                look();
+                return;
+            }
             askPrepare(why.isEmpty() ? "O Termux não respondeu. Abra o Termux uma vez, espere aparecer o $ e volte." : why);
         }
     }

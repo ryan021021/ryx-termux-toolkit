@@ -23,6 +23,9 @@ Quem baixa o projeto precisava instalar o Termux, digitar comandos e achar o pai
 7. **Programa de IA abre com um toque, no terminal do Termux.** O painel pede `kraken://entrar/NOME` ou `kraken://abrir/NOME`; o app só
    atende toque de verdade e nome simples, e o ryx confere o nome na lista fechada dele. O login acontece entre a pessoa e o programa.
 
+8. **App novo atualiza o servidor sozinho**, uma tentativa por versão. Se a versão nova não responder, o script volta para a anterior e o
+   app avisa e entra. Só os serviços do Kraken são religados.
+
 ## Alternativas
 
 - **Colar o código do Claude Code no painel.** Recusada: a Anthropic não deixa outro programa receber nem repassar o login dela

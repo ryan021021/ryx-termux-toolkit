@@ -2,6 +2,7 @@ package mesh.kraken.app;
 
 import android.content.ContentResolver;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
@@ -133,6 +134,7 @@ final class Prepare {
         running = true;
         tell();
         Termux.run(app, 20 * 60, (ran, code, out) -> {
+            if (ran) done(app);
             if (ran && code == 0) {
                 step = STEPS.length;
                 finish(null);
@@ -142,6 +144,30 @@ final class Prepare {
             if (why.find()) finish(why.group(1));
             else finish(ran ? "O Termux parou no meio. Tente de novo." : "");
         }, "sh", "-c", line);
+    }
+
+    /**
+     * O servidor ainda é o de um app mais velho? Vale uma tentativa por versão: se a nova não subir,
+     * o script volta para a anterior, e insistir a cada abertura só derrubaria o painel.
+     */
+    static boolean stale(Context app) {
+        try {
+            return !running && !Handoff.version(app).equals(notes(app).getString("versao", ""));
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    private static void done(Context app) {
+        try {
+            notes(app).edit().putString("versao", Handoff.version(app)).apply();
+        } catch (IOException e) {
+            // fica para a próxima abertura
+        }
+    }
+
+    private static SharedPreferences notes(Context app) {
+        return app.getSharedPreferences("app", Context.MODE_PRIVATE);
     }
 
     /** `why` vazio: o Termux nem começou. */

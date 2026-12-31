@@ -15,6 +15,7 @@ import threading
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from unittest import mock
 
 from ryx import accounts, panel, panel_app
 from tests.helpers import REPO
@@ -76,6 +77,10 @@ class CodeTest(unittest.TestCase):
             'this, "ryx", "accounts", "login", name, "--apply", "--yes"',
             'this, "ryx", "accounts", "open", name',
         ])  # fmt: skip
+
+    def test_app_novo_atualiza_o_servidor_uma_vez_por_versao(self):
+        self.assertIn('!updating && knows("preparado") && Termux.allowed(this)', JAVA["Main"])
+        self.assertIn("if (ran) done(app);", JAVA["Prepare"])
 
     def test_o_app_se_apresenta_ao_painel(self):
         self.assertIn(f'" {panel.APP_AGENT}1"', JAVA["Main"])
@@ -156,6 +161,30 @@ class PrepareScriptTest(unittest.TestCase):
         self.assertEqual(self.prepare("2 b").returncode, 0)
         self.assertEqual((self.home / "ryx-app" / ".kraken").read_text(), "2 b\n")
         self.assertEqual((self.home / "ryx-app.anterior" / ".kraken").read_text(), "1 a\n")
+
+    def test_versao_nova_que_nao_sobe_volta_para_a_anterior(self):
+        self.prepare("1 a")
+        up = f"curl -s -m 3 -o /dev/null http://127.0.0.1:{panel_app.PORT}/ && return 0"
+        self.assertEqual(SCRIPT.count(up), 1)
+        only_old = SCRIPT.replace(up, 'grep -q "^1 " "$HOME/ryx-app/.kraken" && return 0')
+        with mock.patch(f"{__name__}.SCRIPT", only_old):
+            done = self.prepare("2 b")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("Voltei para a anterior, que está no ar", done.stderr)
+        self.assertEqual((self.home / "ryx-app" / ".kraken").read_text(), "1 a\n")
+        self.assertEqual((self.home / "ryx-app.falhou" / ".kraken").read_text(), "2 b\n")
+        self.assertEqual(self.prepare("3 c").returncode, 0)  # e a próxima entra normalmente
+
+    def test_religa_o_bot_do_kraken_e_nao_mexe_no_servico_dos_outros(self):
+        services = self.prefix / "var" / "service"
+        for name, line in (("bot", "ryx-app/src"), ("agentes", "outro programa"), ("meu", "x")):
+            (services / name).mkdir(parents=True)
+            (services / name / "run").write_text(f"#!/bin/sh\n# {line}\n")
+        fake = self.prefix / "bin" / "sv"
+        fake.write_text(fake.read_text() + 'echo "run: $2"\n')
+        self.assertEqual(self.prepare().returncode, 0)
+        again = re.findall(r"sv restart \S*/(\w+)$", self.calls.read_text(), re.M)
+        self.assertEqual(again, ["painel", "guarda", "bot"])
 
     def test_pacote_trocado_nao_entra(self):
         self.prepare("1 a")
