@@ -132,7 +132,7 @@ class PrepareScriptTest(unittest.TestCase):
         text = text.replace(f":{panel_app.PORT}/ &&", f":{panel or self.port}/ &&")
         text = text.replace("sleep 1", "sleep 0")
         env = {"HOME": str(self.home), "PREFIX": str(self.prefix),
-               "PATH": f"{self.prefix / 'bin'}:/usr/bin:/bin"}  # fmt: skip
+               "PATH": f"{self.prefix / 'bin'}:{os.environ['PATH']}"}  # fmt: skip
         return subprocess.run(
             ["sh"], input=text, capture_output=True, text=True, env=env, timeout=60, check=False
         )

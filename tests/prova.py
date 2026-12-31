@@ -25,7 +25,7 @@ import tarfile
 import tempfile
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -41,6 +41,7 @@ from ryx import (
     grok,
     guard,
     journal,
+    logins,
     mesh,
     mesh_tasks,
     panel_actions,
@@ -57,10 +58,12 @@ from ryx import (
 )
 from ryx import config as config_module
 from ryx import logger as logger_module
+from ryx.accounts import Account
 from ryx.config import BUILTIN_DEFAULTS, ConfigError
 from ryx.modules import UserError
 from ryx.panel import PanelServer
 from ryx.panel_data import Service
+from ryx.providers import ProviderError
 from ryx.term import Event, width
 from tests.helpers import REPO, make_ctx, write
 from tests.unit.test_mesh import fake_identity, key_line
@@ -1215,6 +1218,75 @@ class Acoes(Area):
         return swap(panel_actions, "_choices", lambda _ctx, _source: None)
 
 
+class Desk:
+    """Serviço de login rígido como o de verdade: renovação usada duas vezes encerra tudo."""
+
+    def __init__(self) -> None:
+        self.live, self.dead = "renova-000000", False
+        self.spent: set[str] = set()
+        self.key, self.count, self.reused = "chave-000000", 0, 0
+        self.mood: Callable[[], str] = lambda: "ok"
+
+    def ask(self, body: Mapping[str, Any]) -> dict[str, Any]:
+        mood = self.mood()
+        if mood == "offline":  # nem chegou lá
+            raise ProviderError("offline", "sem internet")
+        if mood == "espera":  # chegou, e o serviço garante que não trocou
+            raise ProviderError("rate_limit", "espere", True)
+        given = body["refresh_token"]
+        if given in self.spent:
+            self.reused, self.dead = self.reused + 1, True
+        if self.dead or given != self.live:
+            raise ProviderError("auth", "recusado")
+        self.count += 1
+        self.spent.add(given)
+        self.live, self.key = f"renova-{self.count:06}", f"chave-{self.count:06}"
+        if mood == "perdida":  # trocou, e a resposta não voltou
+            raise ProviderError("timeout", "sem resposta", True)
+        if mood == "lixo":
+            return {"access_token": None}
+        return {"access_token": self.key, "token_type": "Bearer", "expires_in": 600,
+                "refresh_token": self.live}  # fmt: skip
+
+
+class Logins(Area):
+    about = "login que vence: a renovação nunca vai duas vezes, e a chave entregue é a que vale"
+    total = 60
+
+    def case(self, rng: random.Random) -> None:
+        paths, desk, clock = self.paths, Desk(), [float(NOW)]
+        started = Account(
+            "casa", "kilo", "https://ai-gateway.kilo.ai/api/v1", desk.key, "kilo-auto/free",
+            renew=desk.live, client="https://uts.kiloapps.io/oauth/dcr/1", until=NOW + 600,
+        )  # fmt: skip
+        accounts.save(paths, started)
+        bad = rng.random() / 2
+        desk.mood = lambda: (
+            rng.choice(["offline", "espera", "perdida", "lixo"]) if rng.random() < bad else "ok"
+        )
+        with swap(logins, "Desk", lambda *_a, **_k: desk):
+            for _ in range(rng.randrange(8, 25)):
+                clock[0] += rng.choice([1, 200, 545, 700, 90000])
+                if rng.random() < 0.2:  # a pessoa muda o teto no meio
+                    accounts.adjust(paths, "casa", "kilo-auto/free", 64, rng.randrange(1, 90))
+                old, asked = accounts.get(paths, "casa"), desk.count
+                try:
+                    key = logins.current_key(paths, "casa", lambda: clock[0])
+                except ProviderError as exc:
+                    need(exc.code in ("offline", "rate_limit", "auth"), f"falhou com {exc.code}")
+                    continue
+                now = accounts.get(paths, "casa")
+                need(key == now.key == desk.key, "entregou chave que não é a de agora")
+                need(clock[0] < now.until, "entregou chave vencida")
+                need(desk.count - asked <= 1, "renovou mais de uma vez")
+                need(old.until - 60 <= clock[0] or desk.count == asked, "renovou sem precisar")
+        need(desk.reused == 0, "mandou uma renovação já usada")
+
+    @staticmethod
+    def sabotage() -> AbstractContextManager[Any]:
+        return swap(accounts, "renewed", lambda *_a: None)
+
+
 AREAS: dict[str, type[Area]] = {
     "config": Config,
     "estragados": Estragados,
@@ -1234,4 +1306,5 @@ AREAS: dict[str, type[Area]] = {
     "agentes": Agentes,
     "tela": Tela,
     "acoes": Acoes,
+    "logins": Logins,
 }
