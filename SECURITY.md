@@ -35,5 +35,6 @@ Fora do escopo: ataque que já exige root no aparelho; problema do próprio Term
 | Sem `eval`/`exec`/`os.system`/`shell=True`; só biblioteca padrão | `tests/security/test_static_scan.py` |
 | Chave de API nunca aparece em saída ou log | `tests/security/test_cli_injection.py`, `tests/unit/test_logger.py` |
 | Argumentos hostis viram erro claro, não execução | `tests/security/test_cli_injection.py` |
+| 18 proteções (gravação, backup, arquivos, mesh, painel, IA, segredos) são estragadas de propósito, e a bateria tem que perceber | `scripts/prova.py --sabotar` |
 
 Veja o modelo completo em [docs/SECURITY.md](docs/SECURITY.md).

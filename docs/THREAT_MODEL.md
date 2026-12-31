@@ -1,7 +1,7 @@
 # Modelo de ameaças
 
-Versão 1 (26/12/2026). Cobre o ryx num aparelho só, o mesh pelo OpenSSH, os adaptadores de IA e o painel local. O mesh e o
-painel foram testados só no Linux, com os dois nós na mesma máquina; em aparelho real, NOT RUN.
+Versão 2 (31/12/2026). Cobre o ryx num aparelho só, o mesh pelo OpenSSH, contas e bots de IA, loja, projetos, arquivos e o
+painel local. A suíte roda no Linux e num Galaxy A15; o mesh entre dois celulares de verdade, NOT RUN.
 
 Coluna "Teste": arquivo que prova o controle, `falta` (controle sem prova) ou `—` (controle não existe).
 
@@ -60,7 +60,16 @@ do celular pessoal.
 | S8 | Resposta de modelo vira ordem no bot ou no agente | B1 | agente e bot só recebem e devolvem texto; nenhum tem ferramenta (ADR-0018) | `test_bot.py::BrainTest`, `test_agents.py` |
 | S9 | Agente em laço gasta a conta ou a bateria | B1 | intervalo mínimo, teto por dia gravado antes da pergunta, um por vez; conta ilegível não libera gasto. **Resta:** o teto do bot fica na memória | `test_agents.py::RunTest`, `test_grok.py::AccountTest` |
 | S10 | Chave da xAI vaza | B1 | digitada sem aparecer; `grok.json` 0600 fora do backup; erro sem o conteúdo. **Resta:** outro programa do mesmo Termux consegue ler | `test_grok.py` |
-| S11 | Loja instala coisa ruim ou quebra o servidor | B1 | só o repositório do Termux, plano do apt antes, recusa se apagaria pacote, lista de protegidos (ADR-0017). **Resta:** app instalado não fica isolado | `test_store.py` |
+| S12 | Login direto cai em mão errada, ou um código falso liga a conta de outro | B1, B7 | PKCE com o segredo só na memória; `state` sorteado, de um uso e 10 minutos; a chave criada nasce com teto de gasto; só o provedor que oferece login a programas, os outros pelo comando oficial deles (ADR-0020) | `test_accounts.py`, `test_panel_http.py` |
+| S13 | Chave de conta de IA vaza | B1 | digitada sem aparecer ou vinda do login; arquivo 0600 fora do backup; erro sem conteúdo; só `https` ou este aparelho. **Resta:** outro programa do mesmo Termux consegue ler | `test_accounts.py` |
+| S14 | Convidado do bot gasta a conta ou manda no servidor | B1 | convite de um uso e um dia; teto por convidado; convidado só conversa; dono tira na hora (ADR-0023) | `test_personas.py` |
+| S15 | Agente lê página que aponta para a rede de casa, ou a página manda no agente | B5, B6 | só `https` público; todo endereço do nome é conferido e a conexão usa o conferido; cada redirecionamento passa de novo; o que vem da página é dado e o agente não tem ferramenta (ADR-0022). **Resta:** a página pode enganar o texto da resposta | `test_web.py`, área `enderecos` de `scripts/prova.py` |
+| S16 | Arquivos do painel abrem o resto do celular | B2, B7 | prateleiras fechadas; `..`, atalho e nome escondido recusados; envio num rascunho; apagar vai para a lixeira (ADR-0025) | `test_files.py`, área `arquivos` |
+| S17 | Projeto publicado roda código ruim | B1, B3 | publicar é só pela CLI e sensível, de pasta sua ou `https`; versão que não sobe volta à anterior; variável não aparece no painel (ADR-0026). **Sem defesa:** instalar e rodar executam o código do projeto como o usuário do Termux | `test_projects.py` |
+| S18 | Par comanda o que não devia | B5 | liberação `servicos` à parte; só liga, para e religa o que o ryx criou; tirar a liberação vale na hora (ADR-0027) | `test_fleet.py` |
+| S19 | Cartão de pareamento trocado no caminho | B5 | a conferência, lida na tela do outro aparelho, cobre todos os campos | `test_fleet.py` |
+| S20 | Queda em laço ou a guarda gastam o celular | B1 | três religadas por hora por serviço, vinte avisos por hora, e desiste avisando (ADR-0024) | `test_always.py`, área `guarda` |
+| S11 | Loja instala coisa ruim ou quebra o servidor | B1 | só o repositório do Termux, plano do apt antes, recusa se apagaria pacote, lista de protegidos (ADR-0017); a atualização diária nasce desligada e confere o plano de novo. **Resta:** app instalado não fica isolado | `test_store.py` |
 | M9 | Par responde no lugar de outro que tinha o mesmo endereço | B5 | `HostKeyAlias` por par; `known_hosts` por esse nome | `test_mesh_ssh.py::test_dois_pares_no_mesmo_endereco…` (sshd real) |
 | M10 | Par esgota ou trava o outro nó | B5 | resposta de até 64 KiB, cortada durante a leitura; 10 s para a mensagem chegar; 4 conexões por par. **Resta:** cada conexão custa um `sshd` e um Python; par lento atrasa o `sync` em até 10 s mais uma chamada; no Windows não há teto nem prazo na leitura | `ParHostilTest`, `test_conexoes_paradas_tem_teto_e_prazo_mesmo_depois_de_revogar` |
 | M11 | Par escreve no terminal do dono (sequências de escape) | B5 | texto de tarefa e de resposta limpo na saída; caminho não imprimível recusado no envio | `test_fila_gravada_com_escape_continua_legivel_e_sai_limpa` |

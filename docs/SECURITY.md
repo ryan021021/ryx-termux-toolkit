@@ -30,6 +30,8 @@ promessa é testada. **Nada disto foi auditado por terceiros.**
 | Pacote baixado adulterado ou cortado | `SHA256SUMS`, conferido antes de extrair | `tests/installer/test_build_release.py` |
 | `bootstrap.sh` instalar código trocado | exige URL explícita e `RYX_COMMIT` (ou `RYX_INSECURE=1` explícito) e confere o commit | `tests/installer/test_scripts.py` |
 | `ryx/` plantado na pasta atual sequestrar `python -m ryx` | os scripts rodam o python com `-P` | `tests/installer/test_scripts.py` |
+| Arquivo cortado, disco cheio ou `kill -9` no meio da gravação | rascunho, `fsync` e troca do nome; leitura confere cada campo usado | áreas `estragados`, `queda` e `disco` de `scripts/prova.py` |
+| Pedido forjado ao painel, serviço de IA malicioso, mensagem repetida no mesh | ver o [modelo de ameaças](THREAT_MODEL.md) | áreas `painel`, `provedor` e `mensagens` |
 | Backup ordenado errado apagar o mais novo / nome sobrescrito | ordem por (carimbo, contador); nome reservado com `O_EXCL`; verificação final do arquivo | `tests/unit/test_backup.py` |
 
 ## Fora do modelo
@@ -40,7 +42,9 @@ promessa é testada. **Nada disto foi auditado por terceiros.**
 
 ## Lacunas honestas
 
-- A versão atual ainda não rodou num aparelho real; o que foi medido está em [COMPATIBILITY.md](COMPATIBILITY.md).
+- O aparelho real testado é um só, um Galaxy A15; o que foi medido está em [COMPATIBILITY.md](COMPATIBILITY.md).
+- App da loja, projeto e agente de fora rodam como o usuário do Termux, sem isolamento: leem os seus arquivos e as chaves
+  guardadas em `0600`. Quem precisa de isolamento usa outro aparelho.
 - O pacote não é assinado. O `SHA256SUMS` mostra que o arquivo não mudou, não quem o fez: quem trocar os dois no mesmo
   lugar engana a conferência.
 - `sh uninstall.sh` não mexe no `~/.ssh/authorized_keys`: ele avisa se ainda há pares do mesh ali, e revogar é com você.

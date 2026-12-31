@@ -116,7 +116,8 @@ def main() -> int:
             if given.sabotar:
                 last = failure["erro"].strip().splitlines()[-1] if real else ""
                 note = f"caso {failure['caso']}: {last}" if real else "NÃO percebeu a sabotagem"
-            print(f"{word}  {name:<11}{found['casos']:>7} casos {found['segundos']:>6} s  {note}")
+            line = f"{word}  {name:<11}{found['casos']:>7} casos {found['segundos']:>6} s  {note}"
+            print(line, flush=True)
             if failure and not (given.sabotar and real):
                 print(f"      semente {given.semente}, caso {failure['caso']}\n{failure['erro']}")
     what = "proteções estragadas" if given.sabotar else "áreas"
