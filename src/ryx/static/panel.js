@@ -178,8 +178,8 @@ function draw(name, data, build) {
 const command = (text) =>
   el("code", {}, text.split(" ").map((word, at) => [at ? " " : "", el("span", { class: "word", text: word })]).flat());
 
-function copyable(text) {
-  const button = el("button", { type: "button", text: "Copiar", "aria-label": `Copiar ${text}`, on: async () => {
+function copyButton(text, look) {
+  const button = el("button", { type: "button", class: look, text: "Copiar", "aria-label": `Copiar ${text}`, on: async () => {
     try {
       await navigator.clipboard.writeText(text);
       button.textContent = "Copiado";
@@ -188,8 +188,9 @@ function copyable(text) {
     }
     setTimeout(() => { button.textContent = "Copiar"; }, 2000);
   } });
-  return el("div", { class: "copy" }, command(text), button);
+  return button;
 }
+const copyable = (text) => el("div", { class: "copy" }, command(text), copyButton(text));
 const empty = (text, example) =>
   el("div", { class: "empty" }, el("p", { class: "quiet", text }), example ? copyable(example) : null);
 
@@ -625,6 +626,13 @@ function paintAction() {
   $("fazer").className = planned && item.danger ? "danger" : "main";
   $("fazer").textContent = again ? "Mudar a resposta" : planned ? "Fazer agora" : item.writes ? "Simular" : "Rodar";
   const body = $("corpo-acao");
+  if (job && item.id === LOGIN && job.state === "RUNNING") {
+    $("fazer").hidden = true;
+    const seen = job.mode + (job.lines || []).join("\n");
+    if (act.seen !== seen) body.replaceChildren(...drawLogin(job)); // redesenhar à toa engoliria o toque em Copiar
+    act.seen = seen;
+    return;
+  }
   if (!job) {
     body.replaceChildren(...item.fields.map(fieldRow), ...(error ? [el("p", { class: "why bad", text: error })] : []));
     return;
@@ -637,6 +645,20 @@ function paintAction() {
   const kept = old?.scrollTop || 0;
   body.replaceChildren(said, output, el("p", { class: "meta" }, "O mesmo que ", command(`${job.command}${job.mode === "read" ? "" : " --apply --yes"}`)));
   output.scrollTop = stick ? output.scrollHeight : kept;
+}
+
+const LOGIN = "accounts.login";
+
+/** O endereço e o código que o programa mostrou, prontos para tocar. O login é no site dele. */
+function drawLogin(job) {
+  const said = job.mode === "simulate" ? "" : (job.lines || []).join("\n");
+  const [site] = /https:\/\/[^\s"'<>]+/.exec(said) || [];
+  const [code] = /\b[A-Z0-9]{4}-[A-Z0-9]{4,5}\b/.exec(said) || [];
+  if (!site) return [el("p", { class: "say", text: "Abrindo o login…" }), said ? el("pre", {}, el("code", { text: said })) : null].filter(Boolean);
+  return [code ? el("p", { text: "1. Copie este código" }) : null, code ? el("p", { class: "once", text: code }) : null, code ? copyButton(code, "main") : null,
+    el("p", { text: code ? "2. Abra a página, entre na sua conta e cole o código" : "Abra a página e entre na sua conta" }),
+    el("a", { class: "press main", href: site, target: "_blank", rel: "noreferrer", text: "Abrir a página do login" }), el("p", { class: "meta", text: site }),
+    el("p", { class: "quiet", text: "Depois volte aqui: a tela avisa quando a conta ligar. Só cole o código se foi você que começou." })].filter(Boolean);
 }
 
 async function launch(plan) {
@@ -665,10 +687,13 @@ async function watchJob(mine) {
   }
   if (mine === act && $("acao").open) paintAction();
   if (mine.job.state === "RUNNING") { setTimeout(() => watchJob(mine), JOB_MS); return; }
+  // Entrar numa conta não apaga nem troca nada: a simulação passou, o login abre sem outra pergunta.
+  if (mine.item.id === LOGIN && mine.given && mine.job.mode === "simulate" && mine.job.plan && mine === act && $("acao").open) { launch(mine.job.plan); return; }
   loadJobs();
   if (mine.job.mode === "apply" && mine.given) {
     if (!$("acao").open) notice(`${mine.item.title}: ${JOB[mine.job.state][2].toLowerCase()}.`, mine.job.state === "FAILED");
     if (mine.job.state === "DONE" && mine.ready) $("ficha").close();
+    if (mine.job.state === "DONE" && mine.item.id === LOGIN && mine === act && $("acao").open) { $("acao").close(); notice("Conta ligada."); }
     refresh();
     loadActions();
     loadHub();

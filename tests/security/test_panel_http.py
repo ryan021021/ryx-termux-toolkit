@@ -215,6 +215,23 @@ class HeadersTest(PanelServerCase):
         icons = re.findall(r'\bicon\("([a-z]+)"\)|\blane\("[^"]+", "([a-z]+)"', script)
         self.assertEqual({f"i-{a or b}" for a, b in icons} - set(ids), set())
 
+    def test_endereco_comprido_nao_alarga_a_pagina(self):
+        """No Galaxy A15, um endereço sem quebra alargou a tela e cortou janela e barra."""
+        style = (STATIC / "panel.css").read_text(encoding="utf-8")
+        [word] = re.findall(r"^\.word \{([^}]*)\}", style, re.M)
+        self.assertIn("overflow-wrap: anywhere", word)
+        self.assertNotIn("nowrap", word)
+        self.assertRegex(style, r"#acao, #ficha \{ width: 100%;[^}]*height: 100dvh")
+
+    def test_so_o_login_segue_sem_outra_pergunta(self):
+        """Toda ação que grava mostra a simulação e espera; entrar numa conta é a única exceção."""
+        script = self.scripts()
+        self.assertEqual(len(re.findall(r"launch\((?:\w+\.)+plan\)", script)), 2)
+        self.assertIn('const LOGIN = "accounts.login";', script)
+        self.assertRegex(
+            script, r"if \(mine\.item\.id === LOGIN && [^\n]*launch\(mine\.job\.plan\)"
+        )
+
     def test_os_dois_scripts_nao_declaram_o_mesmo_nome(self):
         """Eles dividem o mesmo espaço: nome repetido derruba o segundo inteiro."""
         names = re.findall(r"^(?:async )?(?:const|let|function|class) (\w+)", self.scripts(), re.M)

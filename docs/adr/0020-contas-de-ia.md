@@ -11,7 +11,8 @@ proibida; a reserva só existe se a pessoa escolher uma.
    entra no site deles, e o ryx recebe uma chave que ela pode revogar lá. O segredo da troca não sai da memória, o `state` vale uma vez e
    o login vence em 10 minutos. O ryx pede só o direito de conversar com modelo; perfil e e-mail, não.
 3. **Claude Code, Codex, Grok, Copilot, Antigravity e OpenCode entram pelo próprio programa.** O ryx abre o comando oficial e mais nada:
-   não vê, não copia, não repassa e não usa a credencial. A Anthropic não deixa terceiro oferecer nem intermediar login do Claude.ai, e o
+   não vê, não copia, não repassa e não usa a credencial. Codex, Grok e Copilot mostram um código curto: o painel simula, abre o login sem
+   outra pergunta e põe o código e o endereço em botões. É a única ação que grava sem o segundo toque, porque não troca nem apaga nada. A Anthropic não deixa terceiro oferecer nem intermediar login do Claude.ai, e o
    Google não deixa usar o OAuth do Gemini CLI. No app, um toque abre o programa no terminal do Termux (ADR-0029).
 4. **O resto entra com chave**, digitada sem aparecer ou colada no painel. Um formato só (`/v1/chat/completions`) atende Groq, Gemini,
    OpenAI, Anthropic, DeepSeek, Mistral, Cerebras, Hugging Face, NVIDIA e também Ollama e LM Studio neste aparelho.

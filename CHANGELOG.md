@@ -13,6 +13,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 - App Android (`android/`, ADR-0029): instala o que falta, prepara o Termux e abre o painel, sem comando. Provado no Galaxy A15 com o Termux já instalado.
   Um app mais novo atualiza o servidor e volta para a versão anterior se a nova não subir (ainda não provado no aparelho).
 - Login direto no Kilo e na Pollinations, com renovação sozinha, e um toque no app para entrar no Claude Code, Codex e outros.
+- No celular, as janelas do painel ocupam a tela inteira, com os botões presos embaixo; endereço comprido não alarga mais a página.
 - Loja (`ryx store`): vitrine de 65 apps do Termux e busca nos demais pacotes, com o plano do apt antes de instalar.
 - Agentes (`ryx agents`): IAs que rodam no aparelho na hora marcada, com teto por dia, sem computador ligado.
 - Git pelo painel (`ryx projects search`, `get`, `pull`, `serve`, `drop`): achar no GitHub, baixar sem rodar nada e pôr no ar.

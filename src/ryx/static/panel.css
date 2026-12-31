@@ -45,7 +45,7 @@ h1 { font-size: clamp(2.25rem, 1.8rem + 1.6vw, 3rem); line-height: 1.02; }
 h2, h3 { font-size: 1.5rem; line-height: 1.2; }
 a { color: inherit; }
 code, pre, kbd { font-family: var(--mono); font-size: .875em; overflow-wrap: anywhere; }
-.word { white-space: nowrap; }
+.word { display: inline-block; max-width: 100%; overflow-wrap: anywhere; } /* inteira se couber; endereço comprido quebra, não alarga a página */
 .quiet { color: var(--text-quiet); }
 .small { font-size: .875rem; }
 .meta { color: var(--text-quiet); font-size: .875rem; overflow-wrap: anywhere; }
@@ -401,6 +401,7 @@ dialog::backdrop { background: color-mix(in srgb, var(--obsidian) 78%, transpare
 #corpo-ficha { display: grid; gap: 1rem; padding: 1rem 0 1.5rem; }
 #corpo-ficha .tile { display: none; }
 #acao pre { max-height: 46dvh; }
+.once { padding: .75rem 1rem; background: var(--obsidian); font: 600 2rem/1.2 var(--mono); letter-spacing: .06em; user-select: all; }
 .field { display: grid; gap: .25rem; }
 .bad:empty { display: none; }
 .actions { display: flex; justify-content: flex-end; gap: .75rem; }
@@ -487,6 +488,16 @@ dialog::backdrop { background: color-mix(in srgb, var(--obsidian) 78%, transpare
   .procs:not(.short) :is(th, td):nth-child(n + 5) { display: none; }
   .procs th, .procs td { padding-right: .625rem; }
   .procs td { width: 22%; }
+}
+
+/* No celular a janela é a tela inteira: o meio rola e os botões ficam sempre à mão */
+@media (max-width: 40rem) {
+  #acao, #ficha { width: 100%; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 1rem; border: 0; border-radius: 0; }
+  #acao[open], #ficha[open] { display: flex; flex-direction: column; }
+  #corpo-acao, #corpo-ficha { flex: 1; align-content: start; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  #acao pre { max-height: none; }
+  #acao .actions, #ficha .actions { padding-top: .75rem; border-top: 1px solid var(--line); }
+  #acao .actions button, #ficha .actions button { flex: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
