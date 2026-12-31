@@ -32,6 +32,7 @@ resumo() {
 }
 
 # O python do Termux vem sem o pip embutido no ensurepip (é o pacote python-pip): copia o do sistema, sem rede.
+# shellcheck disable=SC2329,SC2317  # quem chama é o `passo venv`, mais abaixo
 criar_venv() {
   if "$PYTHON" -c 'import ensurepip, pathlib, sys
 sys.exit(not any(pathlib.Path(ensurepip.__file__).parent.glob("_bundled/pip-*.whl")))'; then

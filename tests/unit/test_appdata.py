@@ -84,7 +84,7 @@ class AppDataTest(unittest.TestCase):
             [item(APP, tarfile.DIRTYPE), item(f"{APP}/fila", tarfile.FIFOTYPE)],
             [item("outro/arquivo")],
             [item(f"{APP}/a"), item("intruso")],
-            [item(f"{APP}/a\0b")],
+            [item(f"{APP}/ç\0b")],
         )
         for members in cases:
             with self.subTest(members[-1].name), self.assertRaises(UserError):
