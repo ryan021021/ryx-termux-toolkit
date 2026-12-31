@@ -18,12 +18,14 @@ from typing import Any
 
 from ryx import capabilities
 from ryx import screen_hub as hub
+from ryx import screen_more as more
 from ryx import screen_views as views
 from ryx.panel_actions import ACTIONS
-from ryx.panel_data import KNOWN_ERRORS, PULSES, Service, clean
+from ryx.panel_data import KNOWN_ERRORS, PULSES, Service, clean, clean_text
 from ryx.term import Event, Line, Span, cut, fill, width
 
 REFRESH_S, PULSE_S, WATCH_S, NOTICE_S = 30.0, 4.0, 0.5, 7.0
+UPDATES_S = 1800.0  # o apt demora no celular
 WIDE, SIDE = 100, 20
 MIN_COLUMNS, MIN_ROWS = 28, 10
 MAX_TYPED = 4000
@@ -33,20 +35,39 @@ Draw = Callable[["Screen", int, int], list[Line]]
 TABS: tuple[tuple[str, Draw], ...] = (
     ("Início", views.home),
     ("Serviços", views.services),
+    ("Sempre ligado", more.always),
+    ("Projetos", more.projects),
+    ("Arquivos", more.files),
+    ("Processos", views.processes),
     ("Loja", hub.shop),
+    ("Contas", more.accounts),
     ("Agentes", hub.crew),
     ("Bots", hub.bots),
     ("Conversa", views.talk),
+    ("Aparelhos", views.mesh),
     ("Tarefas", views.tasks),
-    ("Mesh", views.mesh),
-    ("Ações", views.actions),
-    ("Processos", views.processes),
-    ("Sistema", views.system),
+    ("Checagens", views.system),
     ("Registro", views.log),
+    ("Ações", views.actions),
+)
+GROUPS = (  # nome e quantas seções, na ordem de `TABS`; os mesmos da página
+    ("Início", 1),
+    ("Servidor", 5),
+    ("Loja", 1),
+    ("IA", 4),
+    ("Rede", 2),
+    ("Sistema", 3),
 )
 NAMES = tuple(name for name, _draw in TABS)
 TALK, FIND, LOG = (NAMES.index(name) for name in ("Conversa", "Ações", "Registro"))
-HUB = {"Loja": "shop", "Agentes": "crew", "Bots": "bots"}  # seção e onde a leitura fica
+HUB = {  # seção e onde a leitura fica
+    "Loja": "shop",
+    "Contas": "accounts",
+    "Agentes": "crew",
+    "Bots": "bots",
+    "Projetos": "projects",
+    "Arquivos": "files",
+}
 ORDER = {
     "start": "Ligar",
     "stop": "Parar",
@@ -73,6 +94,10 @@ class Act:
     job: dict[str, Any] | None = None
     error: str = ""
     mine: bool = True  # False: só olhando uma execução antiga
+    more: bool = False  # mostra também o que é opcional
+
+    def item_optional(self, name: str) -> bool:
+        return any(x["name"] == name and x["optional"] for x in self.item["fields"])
 
     @property
     def planned(self) -> bool:
@@ -92,6 +117,27 @@ class Ready:
 
 def _thread(work: Callable[[], None]) -> None:
     threading.Thread(target=work, daemon=True).start()
+
+
+def _spare(item: Mapping[str, Any]) -> bool:
+    """Opcional que pode ficar guardado. O pedido do agente e o que já vem marcado aparecem."""
+    return bool(item["optional"] and not item["start"] and not item["long"])
+
+
+def _even(spans: list[Span], columns: int) -> list[Line]:
+    """Botões do mesmo tamanho, em quantas fileiras precisar."""
+    longest = max(width(item.text) for item in spans)
+    across = max(1, min(len(spans), columns // longest))
+    cell = columns // across
+    rows = []
+    for start in range(0, len(spans), across):
+        line = []
+        for item in spans[start : start + across]:
+            space = max(0, cell - width(item.text))
+            wide = " " * (space // 2) + item.text + " " * (space - space // 2)
+            line.append(item._replace(text=wide))
+        rows.append(fill(line, columns, "surface"))
+    return rows
 
 
 @dataclass
@@ -116,7 +162,8 @@ class Screen:
     typing: str = ""  # o campo que está recebendo as teclas
     source: str = ""
     log_lines: dict[str, Any] | None = None
-    hub: dict[str, dict[str, Any]] = field(default_factory=dict)  # loja, agentes e bots
+    hub: dict[str, dict[str, Any]] = field(default_factory=dict)  # as leituras de `HUB`
+    where: tuple[str, str] = ("", "")  # estante e pasta abertas
     talk_tab: int = TALK
     sheets: list[Sheet] = field(default_factory=list)
 
@@ -228,15 +275,69 @@ class Screen:
             "shop": service.store_state,
             "crew": service.agents_state,
             "bots": service.bots_state,
+            "accounts": service.accounts_state,
+            "projects": service.projects_state,
+            "files": service.files_state,
         }
+        self._read(name, reads[name])
+        if name == "files":
+            shelf, path = self.where
+            self.open_folder(shelf or "arquivos", path)
 
+    def _read(self, name: str, read: Callable[[], dict[str, Any]]) -> None:
         def then(found: dict[str, Any]) -> None:
             self.hub[name] = {"status": "ok", **found}
+            if name == "shop" and found["ready"] and self._due("updates", UPDATES_S):
+                self._read("updates", self.service.store_updates)
 
         def fail(error: str) -> None:
             self.hub[name] = {"status": "error", "detail": error}
 
-        self.call(name, reads[name], then, fail)
+        self.call(name, read, then, fail)
+
+    # ---- arquivos ------------------------------------------------------------------------------
+
+    def open_folder(self, shelf: str, path: str) -> None:
+        if (shelf, path) != self.where:
+            self.hub.pop("folder", None)
+        self.where = (shelf, path)
+
+        def then(found: dict[str, Any]) -> None:
+            if (shelf, path) == self.where:  # a resposta de uma pasta que já ficou para trás
+                self.hub["folder"] = {"status": "ok", **found}
+
+        def fail(error: str) -> None:
+            if (shelf, path) == self.where:
+                self.hub["folder"] = {"status": "error", "detail": error}
+
+        def read() -> dict[str, Any]:
+            return self.service.files_list(shelf, path)
+
+        self.call(f"folder {shelf}/{path}", read, then, fail)
+
+    def open_file(self, shelf: str, path: str) -> None:
+        self.hub.pop("file", None)
+        self.open(path, lambda columns: more.file_sheet(self, shelf, path, columns))
+
+        def read() -> dict[str, Any]:
+            return {"text": clean_text(self.service.files_read(shelf, path)["text"])}
+
+        self._read("file", read)
+
+    def trash_file(self, shelf: str, path: str) -> None:
+        def then(_found: object) -> None:
+            self.back()
+            self.say("Foi para a lixeira. Dá para devolver.")
+            self._load_hub()
+
+        self.call("trash", lambda: self.service.files_trash(shelf, path), then)
+
+    def restore_file(self, shelf: str, ident: str) -> None:
+        def then(_found: object) -> None:
+            self.say("Devolvido.")
+            self._load_hub()
+
+        self.call("restore", lambda: self.service.files_restore(shelf, ident), then)
 
     def search_shop(self) -> None:
         asked = self.texts.get("shop", "").strip()
@@ -390,10 +491,13 @@ class Screen:
                  "danger": known.danger, "fields": []}  # fmt: skip
         act = Act(found[0] if found else plain, dict(given or {}))
         self._acts = [*self._running(), act]
+        ready = all(item["name"] in act.given for item in act.item["fields"])
         for item in act.item["fields"]:
             self.texts[f"form:{item['name']}"] = act.given.get(item["name"], item["start"])
+            if item["options"] and item["start"]:
+                act.given.setdefault(item["name"], item["start"])
         self.open(act.item["title"], lambda columns: self._act_sheet(act, columns))
-        if all(item["name"] in act.given for item in act.item["fields"]):
+        if ready:
             self._launch(act)
         else:
             self._loose(act)  # falta escolher algo: o que já veio escrito ainda pode mudar
@@ -503,21 +607,28 @@ class Screen:
 
     def _form(self, act: Act, inner: int) -> list[Line]:
         body: list[Line] = []
-        empty = False
+        empty, hidden = False, 0
         for item in act.item["fields"]:
             name, options = item["name"], item["options"]
+            if _spare(item) and not act.more and not act.given.get(name):
+                hidden += 1
+                continue
             body.append([Span(item["label"], bold=True)])
+            if item["optional"]:
+                body.append([Span("se quiser", "quiet")])
             if options is None:
                 body += [self.field(f"form:{name}", "", inner), []]
                 continue
             if not options:
-                empty = True
+                empty = empty or not item["optional"]
                 body += [*views.text("Nada para escolher ainda.", inner, "quiet"), []]
             for option in options:
                 on = act.given.get(name) == option["value"]
 
-                def pick(name: str = name, value: str = option["value"]) -> None:
+                def pick(name: str = name, value: str = option["value"], free: bool = on) -> None:
                     act.given[name] = value
+                    if free and act.item_optional(name):  # tocar de novo tira a escolha
+                        del act.given[name]
 
                 row = [Span("● " if on else "○ ", "accent"), Span(option["text"], bold=on)]
                 body.append(views.press(row, inner, f"pick:{name}:{option['value']}", pick))
@@ -529,11 +640,19 @@ class Screen:
         if empty:
             return body
         label = "Simular" if act.item["writes"] else "Rodar"
-        return [*body, [views.button("run", label, lambda: self._try(act), "accent")]]
+        buttons = [views.button("run", label, lambda: self._try(act), "accent")]
+        if hidden:
+
+            def show() -> None:
+                act.more = True
+
+            buttons.append(views.button("more", f"Mais opções ({hidden})", show))
+        return [*body, *views.flow(buttons, inner)]
 
     def _try(self, act: Act) -> None:
         for item in act.item["fields"]:
-            if item["options"] is not None and item["name"] not in act.given:
+            missing = item["name"] not in act.given and not item["optional"]
+            if item["options"] is not None and missing:
                 act.error = f"Escolha: {item['label'].lower()}."
                 return
         self._launch(act)
@@ -606,7 +725,7 @@ class Screen:
             self.say("Esse modelo ainda não está pronto: escolha outro.", bad=True)
             return
         share = self.ticks.get("share", False) and bool(chosen["external"])
-        heavy = self.ticks.get("heavy", False) and self.chosen == "llama"
+        heavy = self.ticks.get("heavy", False) and not chosen["external"]
         name = self.chosen
 
         def then(found: dict[str, Any]) -> None:
@@ -772,20 +891,19 @@ class Screen:
         return Span(label, ink, ground, on, f"tab:{at}", lambda: self.go(at))
 
     def _tab_rows(self, columns: int) -> list[Line]:
-        """No celular, as seções ficam embaixo, em fileiras de botões do mesmo tamanho."""
-        across = max(3, min(len(TABS), columns // 9))
-        cell = columns // across
-        rows = []
-        for start in range(0, len(TABS), across):
-            line = []
-            for at in range(start, min(start + across, len(TABS))):
-                name = TABS[at][0]
-                space = max(0, cell - width(name))
-                line.append(
-                    self._tab_span(at, " " * (space // 2) + name + " " * (space - space // 2))
-                )
-            rows.append(fill(line, columns, "surface"))
-        return rows
+        """No celular o menu fica embaixo: os grupos e, em cima deles, as seções do aberto."""
+        rows, start = [], 0
+        spans = []
+        for name, count in GROUPS:
+            on = start <= self.tab < start + count
+            ink, ground = ("bg", "accent") if on else ("quiet", "surface")
+            go = self.tab if on else start
+            spans.append(Span(name, ink, ground, on, f"group:{name}", lambda at=go: self.go(at)))
+            if on and count > 1:
+                inside = [self._tab_span(at, NAMES[at]) for at in range(start, start + count)]
+                rows += _even(inside, columns)
+            start += count
+        return [*rows, *_even(spans, columns)]
 
     def _sidebar(self, rows: int) -> list[Line]:
         lines: list[Line] = [

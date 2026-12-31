@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import urlencode
 
-from ryx import panel, panel_app, services
+from ryx import panel, panel_actions, panel_app, services
 from ryx.modules import server as server_module
 from ryx.panel import PanelServer
 from ryx.panel_data import Service
@@ -24,6 +24,7 @@ from tests.unit.test_services import FakeSv
 
 HOSTILE = '<img src=x onerror=alert(1)>"\u202e\x1b[2J'
 STATIC = REPO / "src" / "ryx" / "static"
+SCRIPTS = ("panel.js", "panel-hub.js")
 
 
 class PanelServerCase(unittest.TestCase):
@@ -191,16 +192,44 @@ class HeadersTest(PanelServerCase):
     def test_arquivos_sem_nada_inline_nem_de_fora(self):
         page = (STATIC / "panel.html").read_text(encoding="utf-8")
         self.assertNotRegex(page, r"(?i)\son\w+=|style=|<style|javascript:")
-        self.assertEqual(re.findall(r"<script[^>]*>(.*?)</script>", page, re.S), [""])
-        for file in STATIC.glob("panel.*"):
+        self.assertEqual(re.findall(r"<script[^>]*>(.*?)</script>", page, re.S), ["", ""])
+        self.assertEqual(sorted(SCRIPTS), sorted(x.name for x in STATIC.glob("*.js")))
+        for file in STATIC.glob("panel*"):
             self.assertNotRegex(file.read_text(encoding="utf-8"), r"(?i)https?://|url\(|@import")
-        script = (STATIC / "panel.js").read_text(encoding="utf-8")
+        script = self.scripts()
         for sink in ("innerHTML", "outerHTML", "insertAdjacent", "document.write", "eval("):
             self.assertNotIn(sink, script)
 
+    @staticmethod
+    def scripts():
+        return "\n".join((STATIC / name).read_text(encoding="utf-8") for name in SCRIPTS)
+
+    def test_script_so_mexe_no_que_existe_na_pagina(self):
+        page, script = (STATIC / "panel.html").read_text(encoding="utf-8"), self.scripts()
+        ids = re.findall(r'\bid="([^"]+)"', page)
+        self.assertEqual(len(ids), len(set(ids)))
+        used = set(re.findall(r'(?:\$|badge)\("([a-z-]+)"', script))
+        made = {f"e-{name}" for name in re.findall(r'\btick\("([a-z]+)"', script)}
+        self.assertEqual(used - set(ids) - made, set())
+        self.assertEqual(set(re.findall(r'href="#(i-[a-z]+)"', page)) - set(ids), set())
+        icons = re.findall(r'\bicon\("([a-z]+)"\)|\blane\("[^"]+", "([a-z]+)"', script)
+        self.assertEqual({f"i-{a or b}" for a, b in icons} - set(ids), set())
+
+    def test_os_dois_scripts_nao_declaram_o_mesmo_nome(self):
+        """Eles dividem o mesmo espaço: nome repetido derruba o segundo inteiro."""
+        names = re.findall(r"^(?:async )?(?:const|let|function|class) (\w+)", self.scripts(), re.M)
+        self.assertEqual(sorted(names), sorted(set(names)))
+
+    def test_todo_botao_da_pagina_e_do_script_tem_acao(self):
+        page, script = (STATIC / "panel.html").read_text(encoding="utf-8"), self.scripts()
+        used = set(re.findall(r'data-do="([^"]+)"', page))
+        used |= set(re.findall(r'\bdoing\("([^"]+)"', script))
+        self.assertGreater(len(used), 50)
+        self.assertEqual(used - set(panel_actions.ACTIONS), set())
+
     def test_toda_secao_desenhada_tem_lugar_na_pagina(self):
         page = (STATIC / "panel.html").read_text(encoding="utf-8")
-        script = (STATIC / "panel.js").read_text(encoding="utf-8")
+        script = self.scripts()
         drawn = set(re.findall(r'\bdraw\("([a-z]+)"', script))
         self.assertEqual(drawn, set(re.findall(r'data-body="([a-z]+)"', page)))
         views = re.findall(r'"([a-z]+)"', re.search(r"const VIEWS = \[(.*?)\]", script)[1])

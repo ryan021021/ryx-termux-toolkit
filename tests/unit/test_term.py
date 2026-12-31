@@ -157,7 +157,7 @@ class RealTerminalTest(unittest.TestCase):
                 until("Para resolver")
                 seen = b""
                 os.write(main, b"9")
-                until("Achar uma a")
+                until("Comece por um pronto")
                 os.write(main, b"q")
                 until("\x1b[?1049l")
                 self.assertEqual(process.wait(30), 0)

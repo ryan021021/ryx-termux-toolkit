@@ -56,21 +56,24 @@ const JOB = {
 const ADAPTER = {
   HEALTHY: ["ok", "✓", "Pronto"],
   DISABLED: ["off", "–", "Desligado"],
+  UNAVAILABLE: ["off", "–", "Ninguém no ar"],
   CONFIGURATION_REQUIRED: ["warn", "!", "Falta configurar"],
 };
 const BRAIN = {
-  rules: ["Regras fixas", "Responde aqui mesmo, sem modelo e sem rede. Só entende pedidos do tipo TAREFA ARQUIVO.", 'ryx ai propose "checksum config.toml"'],
-  llama: ["Modelo neste aparelho", "Fala com o llama-server que você ligar. Nada sai daqui.", 'ryx ai ask "sua pergunta" --adapter llama'],
-  colab: ["Seu Google Colab", "Usa o modelo que você ligou no notebook. O pedido sai do aparelho pelo seu túnel.", "ryx ai chat --adapter colab --share"],
-  grok: ["Grok", "Modelo da xAI, com a sua chave. O pedido sai do aparelho e é cobrado por uso.", "ryx ai chat --adapter grok --share"],
-  claude: ["Claude Code", "Usa a sua conta. O pedido sai do aparelho e gasta crédito, até o teto por pergunta.", 'ryx ai ask "sua pergunta" --adapter claude --share'],
+  rules: ["Regras fixas", "Responde aqui mesmo, sem modelo e sem rede. Só entende pedidos do tipo TAREFA ARQUIVO."],
+  mesh: ["Outro aparelho seu", "Um celular ou computador do seu mesh empresta a IA dele."],
+  llama: ["Modelo neste aparelho", "Fala com o llama-server que você ligar. Nada sai daqui."],
+  colab: ["Seu Google Colab", "Usa o modelo que você ligou no notebook. O pedido sai do aparelho pelo seu túnel."],
+  grok: ["Grok", "Modelo da xAI, com a sua chave. O pedido sai do aparelho e é cobrado por uso."],
+  claude: ["Claude Code", "Usa a sua conta. O pedido sai do aparelho e gasta crédito, até o teto por pergunta."],
 };
 const FACT_PROFILE = { personal: "Pessoal", worker: "Trabalho (worker)", dedicated: "Dedicado" };
 
 const $ = (id) => document.getElementById(id);
-const VIEWS = ["servidor", "servicos", "loja", "agentes", "bots", "tarefas", "mesh", "ia", "acoes", "processos", "backups", "sistema", "politicas", "compatibilidade", "registro"];
-const PAGES = [["servidor", "Servidor"], ["servicos", "Serviços"], ["loja", "Loja de apps"], ["agentes", "Agentes de IA"], ["bots", "Bots: Telegram e Grok"], ["tarefas", "Tarefas"], ["mesh", "Mesh"], ["ia", "Conversa com a IA"], ["acoes", "Ações"], ["processos", "Processos"], ["backups", "Backups"], ["sistema", "Checagens"], ["politicas", "Políticas"], ["compatibilidade", "Compatibilidade"], ["registro", "Registro"]];
-const PARTS = ["sistema", "politicas", "compatibilidade"]; // três páginas dentro da aba Sistema
+const VIEWS = ["inicio", "servicos", "sempre", "projetos", "arquivos", "processos", "backups", "loja", "contas", "agentes", "bots", "ia", "mesh", "tarefas", "sistema", "registro", "acoes", "politicas", "compatibilidade"];
+const PAGES = [["inicio", "Início"], ["servicos", "Serviços"], ["sempre", "Sempre ligado"], ["projetos", "Projetos"], ["arquivos", "Arquivos"], ["processos", "Processos"], ["backups", "Backups"], ["loja", "Loja de apps"], ["contas", "Contas de IA"], ["agentes", "Agentes de IA"], ["bots", "Bots do Telegram"], ["ia", "Conversa com a IA"], ["mesh", "Aparelhos do mesh"], ["tarefas", "Tarefas"], ["sistema", "Checagens"], ["registro", "Registro"], ["acoes", "Todas as ações"], ["politicas", "Políticas"], ["compatibilidade", "Compatibilidade"]];
+const GROUPS = { servidor: ["servicos", "sempre", "projetos", "arquivos", "processos", "backups"], loja: ["loja"], ia: ["contas", "agentes", "bots", "ia"], rede: ["mesh", "tarefas"], sistema: ["sistema", "registro", "acoes", "politicas", "compatibilidade"] };
+const OLD = { geral: "inicio", servidor: "inicio" }; // endereço guardado de antes continua abrindo
 const FILTERS = [["", "Todas"], ["QUEUED", "Na fila"], ["RUNNING", "Rodando"], ["SUCCEEDED", "Concluídas"], ["FAILED", "Com falha"], ["CANCELLED", "Canceladas"]];
 const RECENT = 5;
 const TOP = 6;
@@ -93,13 +96,6 @@ let talk = { busy: null, messages: [] };
 let chosen = ""; // quem responde na conversa
 let wanted = ""; // filtro da lista de ações
 let pulse = null;
-let shop = null; // a vitrine da loja
-let crew = null; // agentes, modelos prontos e programas de IA
-let bots = null;
-let picked = ""; // categoria aberta na loja
-let sought = ""; // busca da loja
-let packages = null; // achados fora da vitrine
-let installer = null; // convite do navegador para instalar o app
 let source = ""; // de quem é o registro na tela; vazio é o próprio ryx
 
 function el(tag, props, ...children) {
@@ -124,6 +120,10 @@ function svg(tag, props, text, children) {
 
 const status = ([tone, mark, label]) =>
   el("span", { class: `st ${tone}` }, el("span", { class: "mark", "aria-hidden": "true", text: mark }), label);
+const brainName = (name) => {
+  const item = (latest?.ai?.adapters || []).find((one) => one.name === name);
+  return (BRAIN[name] || [item?.label || String(name || "").replace(/^conta:/, "")])[0];
+};
 const known = (value) => value !== null && value !== undefined;
 const number = (value, digits = 0) => value.toLocaleString("pt-BR", { maximumFractionDigits: digits });
 const size = (mb) => (mb >= 1024 ? `${number(mb / 1024, 1)}\u00a0GB` : `${number(mb)}\u00a0MB`);
@@ -237,15 +237,16 @@ const byUrgency = (one, two) => (two.state === "FAILING") - (one.state === "FAIL
 const share = (free, total) => (known(free) && total ? Math.round(100 - (100 * free) / total) : null);
 const clock = (at, seconds) => new Date(at).toLocaleTimeString("pt-BR", { timeStyle: seconds ? "medium" : "short" });
 
-/** Curva de 0 a 100. Leitura que falhou vira buraco, não linha reta. */
-function chart(key, name, tone, limit) {
-  const [from, to] = [pulses[0].at, pulses[pulses.length - 1].at];
+/** Curva entre `low` e `high`. Leitura que falhou vira buraco, não linha reta. */
+function chart(points, key, name, tone, limit, low = 0, high = 100, said = (value) => `${number(value, 1)}%`) {
+  const [from, to] = [points[0].at, points[points.length - 1].at];
   const place = (item) => (100 * (item.at - from)) / Math.max(1, to - from);
+  const height = (value) => 100 - (100 * (value - low)) / Math.max(0.001, high - low);
   let [line, area, start, last] = ["", "", null, null];
   const close = () => { if (start !== null) area += `L${last.toFixed(2)} 100L${start.toFixed(2)} 100Z`; start = null; };
-  for (const item of pulses) {
+  for (const item of points) {
     if (!known(item[key])) { close(); continue; }
-    const at = `${place(item).toFixed(2)} ${(100 - item[key]).toFixed(2)}`;
+    const at = `${place(item).toFixed(2)} ${height(item[key]).toFixed(2)}`;
     line += `${start === null ? "M" : "L"}${at}`;
     area += `${start === null ? "M" : "L"}${at}`;
     if (start === null) start = place(item);
@@ -255,18 +256,18 @@ function chart(key, name, tone, limit) {
   const cursor = svg("path", { class: "cursor", d: "" });
   const picture = svg("svg", { class: `chart ${tone}`, viewBox: "0 0 100 100", preserveAspectRatio: "none", role: "img", "aria-label": `${name} desde as ${clock(from)}` }, undefined, [
     ...[25, 50, 75].map((y) => svg("path", { class: "grid", d: `M0 ${y}H100` })),
-    known(limit) ? svg("path", { class: "limit", d: `M0 ${100 - limit}H100` }) : null,
+    known(limit) ? svg("path", { class: "limit", d: `M0 ${height(limit)}H100` }) : null,
     svg("path", { class: "area", d: area }), svg("path", { class: "line", d: line }), cursor]);
-  const said = el("span", { class: "meta", text: `até ${clock(to, true)}` });
+  const now = el("span", { class: "meta", text: `até ${clock(to)}` });
   picture.addEventListener("pointermove", (event) => {
     const box = picture.getBoundingClientRect();
     const where = from + ((event.clientX - box.left) / box.width) * (to - from);
-    const near = pulses.reduce((best, item) => (Math.abs(item.at - where) < Math.abs(best.at - where) ? item : best));
+    const near = points.reduce((best, item) => (Math.abs(item.at - where) < Math.abs(best.at - where) ? item : best));
     cursor.setAttribute("d", `M${place(near).toFixed(2)} 0V100`);
-    said.textContent = `${clock(near.at, true)}: ${known(near[key]) ? `${number(near[key], 1)}%` : "sem medida"}`;
+    now.textContent = `${clock(near.at)}: ${known(near[key]) ? said(near[key]) : "sem medida"}`;
   });
-  picture.addEventListener("pointerleave", () => { cursor.setAttribute("d", ""); said.textContent = `até ${clock(to, true)}`; });
-  return [picture, el("div", { class: "axis" }, el("span", { class: "meta", text: `desde ${clock(from, true)}` }), said)];
+  picture.addEventListener("pointerleave", () => { cursor.setAttribute("d", ""); now.textContent = `até ${clock(to)}`; });
+  return [picture, el("div", { class: "axis" }, el("span", { class: "meta", text: `desde ${clock(from)}` }), now)];
 }
 
 function drawLive(now) {
@@ -277,35 +278,35 @@ function drawLive(now) {
     return el("figure", {}, el("figcaption", {}, el("span", { class: "label", text: name }),
       known(value) ? el("span", { class: `big ${known(limit) && value > limit ? "warn" : ""}`, text: `${number(value)}%` }) : el("span", { class: "unknown", text: values.length || pulses.length > 1 ? "desconhecido" : "medindo…" }),
       el("span", { class: "meta", text: [note, values.length > 1 ? `de ${number(Math.min(...values))}% a ${number(Math.max(...values))}%` : null].filter(Boolean).join(" · ") })),
-    ...chart(key, name, tone, limit));
+    ...chart(pulses, key, name, tone, limit));
   };
   return [one("memory", "Memória", "main", known(now.free) ? `${size(now.free)} livres de ${size(now.total)}` : null, 85),
     one("cpu", "Processador", "cold", now.only ? "só o Termux; o Android esconde o resto" : null, null)];
 }
 
-/** Medida com régua: o risco marca onde ela vira aviso. Sem medida não há régua, só a palavra. */
-function meter(name, percent, value, note, limit, below) {
-  if (!known(percent)) return el("li", {}, el("span", { class: "label", text: name }), el("span", { class: "unknown", text: "desconhecido" }), note ? el("span", { class: "meta", text: note }) : null);
-  const alert = below ? percent < limit : percent > limit;
-  const fill = el("i", { class: alert ? "warn" : null });
-  fill.style.width = `${Math.min(100, Math.max(0, percent))}%`;
-  const mark = el("b", {});
-  mark.style.left = `${limit}%`;
-  return el("li", { class: alert ? "alert" : null }, el("span", { class: "label", text: name }), el("span", { class: "value", text: value }),
-    el("div", { class: "scale", "aria-hidden": "true" }, fill, mark), el("span", { class: "meta", text: note || "" }));
+/** Medidor em arco. O risco marca onde a medida vira aviso; sem medida não há arco, só a palavra. */
+function ring(name, percent, value, note, limit, below) {
+  const alert = known(percent) && (below ? percent < limit : percent > limit);
+  const arc = (part, look) => svg("path", { class: look, d: "M20 84A44 44 0 1 1 80 84", pathLength: "100", "stroke-dasharray": `${part} 200` });
+  const angle = ((-223 + (266 * limit) / 100) * Math.PI) / 180;
+  const at = (far) => `${(50 + far * Math.cos(angle)).toFixed(1)} ${(52 + far * Math.sin(angle)).toFixed(1)}`;
+  return el("li", { class: alert ? "alert" : null },
+    svg("svg", { viewBox: "0 0 100 92", "aria-hidden": "true" }, undefined, [arc(100, "rail"), known(percent) ? arc(Math.min(100, Math.max(0, percent)), "fill") : null, known(percent) ? svg("path", { class: "tick-mark", d: `M${at(38)}L${at(50)}` }) : null]),
+    el("span", { class: known(percent) ? "value" : "unknown", text: known(percent) ? value : "sem medida" }),
+    el("span", { class: "label", text: name }), el("span", { class: "meta", text: note || "" }));
 }
 
 function drawUse(node, server) {
   const disk = share(node.disk_free_mb, server.disk_total_mb);
+  const memory = share(node.mem_available_mb, node.mem_total_mb);
   const plugged = known(node.charging) ? (node.charging ? "na tomada" : "fora da tomada") : "tomada desconhecida";
-  const phone = node.mobile !== false;
   const heat = node.temperature_c;
-  return [el("ul", { class: "meters" },
-    phone ? meter("Bateria", node.battery_percent, `${node.battery_percent}%`, plugged, 20, true) : null,
-    phone ? meter("Temperatura", heat, known(heat) ? `${number(heat, 1)} °C` : null, "da bateria", 42, false) : null,
-    meter("Disco", disk, `${disk}%`, known(disk) ? `${size(node.disk_free_mb)} livres de ${size(server.disk_total_mb)}` : null, 90, false),
-    known(server.load_percent) ? meter("Carga total", server.load_percent, `${server.load_percent}%`, plural(server.cores || 0, "núcleo", "núcleos"), 90, false) : null),
-  known(server.uptime_s) ? el("p", { class: "meta", text: `Aparelho ligado há ${span(server.uptime_s)}.` }) : null];
+  const phone = node.mobile !== false;
+  return [el("ul", {},
+    phone ? ring("Bateria", node.battery_percent, `${node.battery_percent}%`, plugged, 20, true) : null,
+    ring("Memória", memory, `${memory}%`, known(memory) ? `${size(node.mem_available_mb)} livres` : null, 85),
+    ring("Disco", disk, `${disk}%`, known(disk) ? `${size(node.disk_free_mb)} livres` : null, 90),
+    phone ? ring("Temperatura", known(heat) ? (100 * (heat - 15)) / 40 : null, known(heat) ? `${number(heat, 1)}°` : null, "da bateria", 67.5) : null)];
 }
 
 // ---- processos ----------------------------------------------------------------------------------
@@ -425,38 +426,6 @@ function drawWaiting(items) {
   return el("div", {}, el("h2", { text: "Esperando sua decisão" }), el("ul", { class: "rows waiting" }, rows));
 }
 
-/** Abertura do mesh: quantos aparelhos há e o que este traz para o grupo. */
-function drawFleet(mesh, node) {
-  if (!mesh.node_id) return [el("p", { class: "say", text: "Junte outros celulares a este servidor. Primeiro ele precisa de uma identidade." }), doing("node.init", "Criar identidade")];
-  const active = mesh.peers.filter((peer) => peer.state === "AUTHORIZED");
-  const heard = active.filter((peer) => peer.presence === "ONLINE").length;
-  const line = !active.length ? "Só este aparelho, por enquanto. Pareie os outros celulares para dividir as tarefas entre eles."
-    : `${plural(active.length, "aparelho pareado", "aparelhos pareados")} com este. ${heard ? `${plural(heard, "respondeu", "responderam")} na última conferência.` : "Nenhum respondeu na última conferência."}`;
-  const own = [known(node.mem_total_mb) ? `${size(node.mem_total_mb)} de memória` : null, known(node.disk_free_mb) ? `${size(node.disk_free_mb)} livres no disco` : null].filter(Boolean);
-  return [el("p", { class: "say", text: line }), own.length ? el("p", { class: "quiet", text: `Este traz ${own.join(" e ")}. O mesh reparte tarefas entre aparelhos; memória não soma.` }) : null,
-    el("p", { class: "quiet", text: "Parear é no terminal, porque você precisa comparar a impressão digital na tela dos dois:" }), copyable("ryx node pair --help")];
-}
-
-function drawMesh(mesh) {
-  if (!mesh.node_id) return [empty("Nenhum aparelho: este nó ainda não tem identidade.")];
-  const own = el("div", { class: "own" }, el("p", { class: "meta", text: "Identidade deste nó" }), el("p", {}, el("code", { text: mesh.node_id })),
-    el("p", { class: "meta" }, el("code", { text: mesh.fingerprint })));
-  if (!mesh.peers.length) return [own, empty("Nenhum outro aparelho pareado.")];
-  const line = (name, value) => [el("dt", { text: name }), el("dd", {}, value)];
-  const cards = mesh.peers.map((peer) => {
-    const revoked = peer.state !== "AUTHORIZED";
-    return el("li", {}, el("p", { class: "what", text: peer.name }),
-      revoked ? status(["off", "–", "Revogado, sem acesso"]) : status(PRESENCE[peer.presence] || ["unknown", "?", "presença desconhecida"]),
-      el("dl", {},
-        revoked ? null : line("Pode rodar", peer.grants.length ? peer.grants.join(", ") : "nada"),
-        revoked ? null : line("Endereço", peer.address || "sem endereço"),
-        revoked ? null : line("Respondeu", known(peer.seen_seconds_ago) ? `há ${span(peer.seen_seconds_ago)}` : "nunca"),
-        line("Id", el("code", { text: peer.id }))),
-      revoked ? null : el("div", { class: "orders" }, doing("node.diag", "Testar conexão", { peer: peer.id }), doing("node.grant", "Liberar tarefa", { peer: peer.id }), doing("node.revoke", "Revogar", { peer: peer.id })));
-  });
-  return [drawWaiting(mesh.waiting), own, el("ul", { class: "peers" }, cards)];
-}
-
 const lines = (items) => el("ul", { class: "rows lines" }, items);
 
 // ---- conversa -----------------------------------------------------------------------------------
@@ -467,11 +436,11 @@ const canTalk = (item) => known(item) && item.state !== "CONFIGURATION_REQUIRED"
 
 function drawAi(ai, now) {
   return [el("div", { class: "brains", role: "radiogroup", "aria-label": "Quem responde" }, ai.adapters.map((item) => {
-    const [title, about] = BRAIN[item.name] || [item.name, ""];
+    const about = (BRAIN[item.name] || ["", item.external ? "Sua conta. O pedido sai do aparelho." : "Roda aqui, sem internet."])[1];
     return el("button", { type: "button", role: "radio", id: `q-${item.name}`, "aria-checked": String(item.name === now.chosen), on: () => { chosen = item.name; paint(); } },
-      el("span", { class: "what", text: title }), item.state === null ? status(["info", "·", "Configurado"]) : status(ADAPTER[item.state] || UNKNOWN), el("span", { class: "meta", text: about }));
+      el("span", { class: "what", text: BRAIN[item.name] ? brainName(item.name) : item.label }), item.state === null ? status(["info", "·", "Configurado"]) : status(ADAPTER[item.state] || UNKNOWN), el("span", { class: "meta", text: about }));
   })),
-  el("p", { class: "meta", text: "Nenhuma falha troca de um para outro sozinha." }),
+  el("p", { class: "meta" }, "Nenhuma falha troca de um para outro sozinha. ", el("a", { href: "#contas", text: "Ligar outra conta" })),
   ...ai.adapters.filter((item) => item.name === now.chosen && !canTalk(item)).map((item) => el("div", { class: "empty" }, el("p", { class: "why", text: item.detail }),
     SETUP[item.name] ? copyable(SETUP[item.name]) : null))];
 }
@@ -496,10 +465,10 @@ function drawTalk(now) {
   }
   const rows = now.messages.map((item) => {
     const mine = item.role === "user" || item.role === "unanswered";
-    const who = mine ? "Você" : (BRAIN[item.adapter] || [item.adapter])[0];
+    const who = mine ? "Você" : brainName(item.adapter);
     return el("li", { class: item.role }, el("p", { class: "meta", text: [who, item.note].filter(Boolean).join(" · ") }), ...(mine || item.role === "error" ? [el("p", { text: item.text })] : spoken(item.text)));
   });
-  if (now.busy) rows.push(el("li", { class: "assistant" }, el("p", { class: "meta", text: (BRAIN[now.busy] || [now.busy])[0] }), el("p", { class: "quiet", text: "Escrevendo…" })));
+  if (now.busy) rows.push(el("li", { class: "assistant" }, el("p", { class: "meta", text: brainName(now.busy) }), el("p", { class: "quiet", text: "Escrevendo…" })));
   return [el("ol", { class: "talking" }, rows)];
 }
 
@@ -510,8 +479,8 @@ function paintTalk() {
   const item = (latest?.ai.adapters || []).find((one) => one.name === chosen);
   $("enviar").disabled = Boolean(talk.busy) || !canTalk(item);
   $("l-sair").hidden = !item?.external;
-  $("d-sair").textContent = ["claude", "grok"].includes(chosen) ? "O pedido pode sair do aparelho e gastar a minha conta" : "O pedido pode sair do aparelho";
-  $("l-pesado").hidden = chosen !== "llama";
+  $("d-sair").textContent = item?.external && !["mesh", "colab"].includes(chosen) ? "O pedido pode sair do aparelho e gastar a minha conta" : "O pedido pode sair do aparelho";
+  $("l-pesado").hidden = !item || item.external || chosen === "rules"; // todo modelo que roda aqui
   $("limpar").hidden = !talk.messages.length;
 }
 
@@ -551,167 +520,12 @@ function drawBackups(backups) {
   el("p", { class: "meta", text: `A limpeza deixa os ${number(backups.keep)} mais novos. Restaurar é no terminal, porque pode escrever por cima de arquivos:` }), copyable("ryx backup restore --help")];
 }
 
-// ---- loja ---------------------------------------------------------------------------------------
-
-const TONES = ["ok", "info", "warn", "text", "bad"];
-const tile = (name, at) => el("span", { class: `tile ${TONES[at % TONES.length]}`, "aria-hidden": "true", text: name.replace(/[^\p{L}\p{N}]/gu, "").slice(0, 2) });
-
-function appCard(item, at, ready) {
-  const up = item.service === "RUNNING";
-  const said = item.installed === null ? `${number(item.mb)} MB` : item.installed ? (up ? "no ar" : "instalado") : `${number(item.mb)} MB`;
-  const buttons = !ready ? [] : !item.installed ? [doing("store.install", "Instalar", { app: item.id })]
-    : [up ? el("a", { class: "press main", href: item.url, target: "_blank", rel: "noreferrer", text: "Abrir" }) : null,
-      item.url && !up ? doing("store.serve", "Pôr no ar", { app: item.id }, "main") : null,
-      item.service ? el("button", { type: "button", class: "plain", text: "Registro", on: () => openLog(item.id) }) : null,
-      item.service ? null : doing("store.remove", "Desinstalar", { app: item.id }, "plain")];
-  return el("li", {}, tile(item.name, at),
-    el("div", { class: "body" }, el("p", { class: "what", text: item.name }), el("p", { class: "meta", text: item.about })),
-    el("p", { class: `size ${up ? "ok" : ""}`, text: said }),
-    item.note && item.installed ? el("p", { class: "note meta", text: item.note }) : null,
-    item.start && item.installed ? el("p", { class: "note" }, el("span", { class: "meta", text: "No terminal: " }), command(item.start)) : null,
-    buttons.length ? el("div", { class: "orders" }, buttons) : null);
-}
-
-function drawShop(list, now) {
-  const groups = [...new Set(list.items.map((item) => item.group))];
-  const words = plain(now.sought).split(/\s+/).filter(Boolean);
-  const mine = list.items.filter((item) => item.installed);
-  const pick = (name, count) => el("button", { type: "button", id: `g-${name || "tudo"}`, "aria-pressed": String(name === now.picked), on: () => { picked = name; paintHub(); } }, `${name || "Tudo"} `, el("b", { text: number(count) }));
-  const fits = (item) => words.every((word) => plain(`${item.name} ${item.id} ${item.about} ${item.group}`).includes(word)) && (!now.picked || (now.picked === "Instalados" ? item.installed : item.group === now.picked));
-  const found = list.items.filter(fits);
-  return [list.ready ? null : el("p", { class: "banner", text: "Aqui é só a vitrine: instalar funciona no Termux do celular." }),
-    el("div", { class: "filters", role: "group", "aria-label": "Categorias" }, pick("", list.items.length), mine.length ? pick("Instalados", mine.length) : null, groups.map((name) => pick(name, list.items.filter((item) => item.group === name).length))),
-    ...groups.map((name, at) => {
-      const items = found.filter((item) => item.group === name);
-      return items.length ? el("section", {}, el("h2", { text: name }), el("ul", { class: "apps" }, items.map((item) => appCard(item, at, list.ready)))) : null;
-    }),
-    found.length ? null : el("p", { class: "quiet", text: "Nada na vitrine com esse nome." })];
-}
-
-function drawPackages(now) {
-  if (now.error) return [el("p", { class: "quiet", text: now.error })];
-  if (!now.items) return [];
-  if (!now.items.length) return [el("p", { class: "quiet", text: "E nenhum pacote do Termux com esse nome." })];
-  return [el("section", {}, el("h2", { text: "Todos os pacotes do Termux" }), el("ul", { class: "rows lines" }, now.items.map((item) => el("li", {},
-    el("span", { class: "what", text: item.id }), el("p", { class: "meta", text: item.about }),
-    item.installed ? status(["ok", "✓", "Instalado"]) : doing("store.install", "Instalar", { app: item.id })))))];
-}
-
-let typing = 0;
-function searchShop() {
-  sought = $("achar-app").value.trim();
-  packages = null;
-  paintHub();
-  clearTimeout(typing);
-  if (sought.length < 2 || !shop?.ready) return;
-  typing = setTimeout(async () => {
-    const asked = sought;
-    let found;
-    try { found = await ask(`/api/store/search?text=${encodeURIComponent(asked)}`); } catch (error) { found = { error: error.message }; }
-    if (asked === sought) { packages = found; paintHub(); }
-  }, 450);
-}
-
-// ---- agentes ------------------------------------------------------------------------------------
-
-const brainName = (name) => (BRAIN[name] || [name])[0];
-const every = (minutes) => (minutes % 1440 === 0 ? (minutes === 1440 ? "todo dia" : `a cada ${plural(minutes / 1440, "dia", "dias")}`) : minutes % 60 === 0 ? (minutes === 60 ? "de hora em hora" : `a cada ${number(minutes / 60)} horas`) : `a cada ${number(minutes)} min`);
-
-const answer = (item) => el("div", { class: `answer ${item.ok ? "" : "error"}` }, el("p", { class: "meta" }, when(item.at), item.ok ? "" : " · falhou"), ...spoken(item.text || ""));
-
-function drawCrew(list) {
-  const up = list.service === "RUNNING";
-  if (!list.items.length) return [el("p", { class: "say", text: "Nenhum agente ainda. Escolha um pronto aqui embaixo: em um minuto ele está trabalhando." })];
-  return [up ? el("p", {}, status(["ok", "✓", "No ar neste celular"])) : el("div", { class: "banner" }, el("p", { text: "Os agentes estão criados, mas ninguém está de pé para rodar na hora marcada." }), doing("agents.serve", "Pôr no ar", {}, "main")),
-    el("ul", { class: "crew" }, list.items.map((item) => {
-      const [last, ...older] = item.history;
-      return el("li", {},
-        el("div", { class: "title" }, el("h3", { text: item.name }), status(item.enabled ? ["ok", "✓", "Ligado"] : ["off", "–", "Pausado"])),
-        el("p", { class: "meta" }, `${brainName(item.brain)} · ${every(item.every)} · ${number(item.today)} de ${number(item.daily)} hoje`, item.next_run && up ? [" · próxima ", when(item.next_run)] : null, item.telegram ? " · avisa no Telegram" : null),
-        last ? answer(last) : el("p", { class: "quiet", text: "Ainda não rodou." }),
-        el("div", { class: "orders" }, doing("agents.once", "Rodar agora", { name: item.name }), item.enabled ? doing("agents.pause", "Pausar", { name: item.name }, "plain") : doing("agents.resume", "Voltar a rodar", { name: item.name }, "plain"), doing("agents.remove", "Apagar", { name: item.name }, "plain")),
-        el("details", { "data-key": item.name }, el("summary", { id: `a-${item.name}`, text: older.length ? `Pedido e ${plural(older.length, "resposta antiga", "respostas antigas")}` : "Ver o pedido" }), el("p", { class: "why", text: item.task }), older.map(answer)));
-    }))];
-}
-
-const drawTemplates = (list) => [el("ul", { class: "acts" }, list.templates.map((item, at) => el("li", {}, el("button", { type: "button", on: () => openAction("agents.create", { template: item.id, name: item.id }) },
-  tile(item.name, at), el("span", { class: "what", text: item.name }), el("span", { class: "meta", text: item.about })))))];
-
-function drawTools(list) {
-  const rows = [...list.tools].sort((one, two) => two.found - one.found).map((item) => {
-    const [, app] = /^ryx store install (\S+)/.exec(item.install) || [];
-    return el("li", {}, el("span", { class: "what", text: item.name }),
-      el("div", { class: "meta" }, el("p", { text: `${item.about} Conta: ${item.account}.` }), el("p", {}, item.found ? "Abra no terminal com " : app ? "" : "Instalar: ", item.found ? command(item.command) : app ? null : command(item.install))),
-      item.found ? status(["ok", "✓", "Instalado"]) : app ? doing("store.install", "Instalar", { app }) : status(["off", "–", "Não instalado"]));
-  });
-  return [lines(rows), el("p", { class: "meta", text: "Instalado quer dizer que o programa existe aqui. Entrar na conta é com você, dentro de cada um." })];
-}
-
-// ---- bots ---------------------------------------------------------------------------------------
-
-function step(done, title, text, ...rest) {
-  return el("li", { class: done ? "done" : null }, el("span", { class: "mark", role: "img", "aria-label": done ? "feito" : "falta", text: done ? "✓" : "○" }), el("div", {}, el("p", { class: "what", text: title }), el("p", { class: "meta", text }), ...rest));
-}
-
-function drawTelegram(now) {
-  const up = now.service === "RUNNING";
-  return [el("ol", { class: "steps" },
-    step(now.configured, "Ligar ao seu Telegram", now.configured ? "Token guardado neste celular." : "Crie o bot com o @BotFather e rode no Termux. O token é digitado lá, nunca aqui.", now.configured ? null : copyable("ryx bot setup --apply --yes")),
-    step(up, "Pôr no ar", up ? "De pé neste celular. Volta sozinho se cair." : "Vira serviço e responde mesmo com o computador desligado.", up || !now.configured ? null : doing("bot.serve", "Pôr no ar", {}, "main")),
-    step(Boolean(now.brain), "Dar uma IA a ele", now.brain ? `${brainName(now.brain)} responde as mensagens sem barra, até ${number(now.daily)} por dia.` : "Sem IA, o bot só entende os comandos, como /estado e /servicos.",
-      el("div", { class: "orders" }, doing("bot.brain", now.brain ? "Trocar a IA" : "Escolher a IA"), now.brain ? doing("bot.off", "Tirar a IA", {}, "plain") : null)))];
-}
-
-function drawGrok(now) {
-  if (!now.grok) return [el("p", { class: "say", text: "Desligado, até você pôr a sua chave da xAI." }),
-    el("p", { class: "quiet", text: "Crie a chave em console.x.ai e rode no Termux. A xAI cobra por uso; o ryx para em 50 perguntas por dia, e você pode mudar." }), copyable("ryx ai grok-set --apply --yes")];
-  const { model, today, daily } = now.grok;
-  return [el("ul", { class: "meters" }, meter("Perguntas hoje", Math.round((100 * today) / daily), number(today), `de ${number(daily)}, que é o teto`, 90, false)),
-    el("p", { class: "meta" }, "Modelo ", el("code", { text: model })),
-    el("div", { class: "orders" }, el("button", { type: "button", class: "main", text: "Conversar com o Grok", on: () => { chosen = "grok"; location.hash = "ia"; paint(); } })),
-    el("p", { class: "meta" }, "Para tirar a chave: ", command("ryx ai grok-remove --apply --yes"))];
-}
-
-const drawBrains = (ai) => [lines(ai.adapters.filter((item) => item.name !== "rules").map((item) => el("li", {}, el("span", { class: "what", text: brainName(item.name) }),
-  el("p", { class: "meta", text: (BRAIN[item.name] || ["", ""])[1] }), item.state === null ? status(["info", "·", "Configurado"]) : status(ADAPTER[item.state] || UNKNOWN))))];
-
-// ---- abertura e app -----------------------------------------------------------------------------
-
-function drawDoors(hub, now) {
-  const door = (id, title, text) => {
-    const icon = document.querySelector(`.tabs a[href="#${id}"] svg`).cloneNode(true);
-    return el("a", { href: `#${id}` }, icon, el("span", { class: "what", text: title }), el("span", { class: "meta", text }));
-  };
-  return [door("loja", "Loja", `${number(hub.apps)} apps na vitrine`),
-    door("agentes", "Agentes", hub.agents ? `${number(hub.agents_on)} de ${number(hub.agents)} ligados` : "Crie o primeiro"),
-    door("bots", "Bots", hub.bot ? "Telegram configurado" : "Ligue ao Telegram"),
-    door("ia", "Conversa", now.busy ? "Continue de onde parou" : "Pergunte a uma IA")];
-}
-
-const drawApp = () => [el("p", { class: "quiet", text: "Deixe o painel sempre no ar, entre uma vez pelo Termux e ponha o ícone na tela inicial. Depois é só tocar nele." }),
-  el("ol", { class: "steps" },
-    step(false, "Deixar no ar", "O painel vira serviço deste celular.", doing("app.install", "Deixar no ar", {}, "main")),
-    step(false, "Entrar pela primeira vez", "Rode no Termux: ele abre o navegador já dentro.", copyable("ryx app open --browser")),
-    step(false, "Pôr na tela inicial", "No Chrome, toque em Instalar o app, ou no menu e em Adicionar à tela inicial."))];
-
-function paintHub() {
-  if (shop) draw("loja", [shop, { picked, sought }], drawShop);
-  draw("achados-loja", [packages || {}], drawPackages);
-  if (crew) { draw("agentes", [crew], drawCrew); draw("modelos", [crew], drawTemplates); draw("programas", [crew], drawTools); }
-  if (bots) { draw("telegram", [bots], drawTelegram); draw("grok", [bots], drawGrok); }
-}
-
-/** Só busca o que a seção aberta mostra. */
-async function loadHub() {
-  const [path, keep] = { "#loja": ["/api/store", (found) => { shop = found; }], "#agentes": ["/api/agents", (found) => { crew = found; }], "#bots": ["/api/bots", (found) => { bots = found; }] }[location.hash] || [];
-  if (!path) return;
-  try { keep({ status: "ok", ...(await ask(path)) }); } catch (error) { keep({ status: "error", detail: error.message }); }
-  paintHub();
-}
-
 // ---- ações --------------------------------------------------------------------------------------
 
-const HIDDEN = { "tasks.show": { id: "tasks.show", title: "Tarefa", about: "Histórico e resultado.", writes: false, fields: [{ name: "task" }] } };
+const HIDDEN = {
+  "agents.try": { id: "agents.try", title: "Testar o agente", about: "Roda uma vez e mostra a resposta, sem guardar nada.", writes: true, fields: [] },
+  "tasks.show": { id: "tasks.show", title: "Tarefa", about: "Histórico e resultado.", writes: false, fields: [{ name: "task" }] },
+};
 
 const doing = (id, text, preset, look) => el("button", { type: "button", class: look, text, on: () => openAction(id, preset) });
 
@@ -755,17 +569,16 @@ function paintActions() {
   const busy = jobs.filter((job) => job.state === "RUNNING");
   $("rodando").hidden = !busy.length;
   $("rodando").textContent = busy.length === 1 ? `Rodando: ${busy[0].title}` : `${busy.length} ações rodando`;
-  badge("n-acoes", busy.length, "", plural(busy.length, "rodando", "rodando"));
 }
 
-/** Sem campo para preencher, já roda (ou já simula). */
-async function openAction(id, preset = {}) {
+/** Sem campo para preencher, já roda (ou já simula). `ready`: a ficha que chamou já tem tudo. */
+async function openAction(id, preset = {}, ready = false) {
   if (!catalog || catalog.status !== "ok") await loadActions();
   const item = HIDDEN[id] || (catalog.items || []).find((one) => one.id === id);
   if (!item) { notice(catalog.detail || "Essa ação está com o módulo desligado neste aparelho.", true); return; }
-  act = { item, given: { ...preset }, job: null, error: "" };
+  act = { item, given: { ...preset }, job: null, error: "", ready };
   showAction();
-  if (item.fields.every((one) => act.given[one.name])) launch();
+  if (ready || item.fields.every((one) => act.given[one.name])) launch();
 }
 
 function openJob(job) {
@@ -784,12 +597,20 @@ function showAction() {
 
 function fieldRow(field) {
   const id = `campo-${field.name}`;
+  const value = act.given[field.name] || field.start || "";
+  return entry({ ...field, id, value });
+}
+
+/** Um campo de formulário, igual em toda a página. */
+function entry(field) {
+  const props = { id: field.id, name: field.name, required: !field.optional };
   const box = field.options
-    ? el("select", { id, name: field.name, required: true }, field.options.map((one) => el("option", { value: one.value, text: one.text, selected: act.given[field.name] === one.value })))
-    : field.long ? el("textarea", { id, name: field.name, rows: 5, required: true, maxlength: 1000, text: act.given[field.name] || "" })
-    : el("input", { id, name: field.name, type: "text", required: true, maxlength: 200, value: act.given[field.name] || field.start || "", autocomplete: "off", autocapitalize: "none", spellcheck: "false" });
-  const none = field.options && !field.options.length;
-  return el("div", { class: "field" }, el("label", { for: id, text: field.label }), none ? el("p", { class: "why", text: "Nada para escolher ainda." }) : box);
+    ? el("select", props, field.optional ? el("option", { value: "", text: field.none || "Do jeito padrão" }) : null, field.options.map((one) => el("option", { value: one.value, text: one.text, selected: field.value === one.value })))
+    : field.long ? el("textarea", { ...props, rows: 4, maxlength: 3000, placeholder: field.hint, text: field.value || "" })
+      : el("input", { ...props, type: field.secret ? "password" : "text", maxlength: field.secret ? 2000 : 200, value: field.value, placeholder: field.hint, autocomplete: field.secret ? "new-password" : "off", autocapitalize: "none", spellcheck: "false" });
+  const none = field.options && !field.options.length && !field.optional;
+  return el("div", { class: "field" }, el("label", { for: field.id, text: field.optional && !field.quiet ? `${field.label} (se quiser)` : field.label }),
+    none ? el("p", { class: "why", text: "Nada para escolher ainda." }) : box, field.about ? el("p", { class: "meta", text: field.about }) : null);
 }
 
 function paintAction() {
@@ -797,9 +618,9 @@ function paintAction() {
   const running = job?.state === "RUNNING";
   const planned = job && job.mode === "simulate" && job.state === "DONE" && act.given;
   $("parar").hidden = !running;
-  const again = job && job.mode === "simulate" && job.state === "FAILED" && act.given && item.fields.length;
+  const again = job && job.mode === "simulate" && job.state === "FAILED" && act.given && item.fields.length && !act.ready;
   $("fazer").hidden = Boolean(job) && !planned && !again;
-  $("fazer").disabled = !job && item.fields.some((field) => field.options && !field.options.length);
+  $("fazer").disabled = !job && item.fields.some((field) => !field.optional && field.options && !field.options.length);
   $("fazer").className = planned && item.danger ? "danger" : "main";
   $("fazer").textContent = again ? "Mudar a resposta" : planned ? "Fazer agora" : item.writes ? "Simular" : "Rodar";
   const body = $("corpo-acao");
@@ -808,7 +629,7 @@ function paintAction() {
     return;
   }
   const said = planned ? el("p", { class: "why", text: "Nada foi feito ainda. É isto que vai acontecer:" })
-    : el("p", {}, status(JOB[job.state] || UNKNOWN), ` ${job.mode === "simulate" ? "simulação" : ""} ${span(job.seconds)}`);
+    : el("p", {}, status(JOB[job.state] || UNKNOWN), ` ${job.mode === "simulate" ? "simulação, " : ""}em ${span(job.seconds)}`);
   const old = body.querySelector("pre");
   const stick = !old || old.scrollTop + old.clientHeight >= old.scrollHeight - 8;
   const output = el("pre", { tabindex: "0", "aria-label": "Saída" }, el("code", { text: (job.lines || []).join("\n") || (running ? "…" : "Sem saída.") }));
@@ -846,11 +667,15 @@ async function watchJob(mine) {
   loadJobs();
   if (mine.job.mode === "apply" && mine.given) {
     if (!$("acao").open) notice(`${mine.item.title}: ${JOB[mine.job.state][2].toLowerCase()}.`, mine.job.state === "FAILED");
+    if (mine.job.state === "DONE" && mine.ready) $("ficha").close();
     refresh();
     loadActions();
     loadHub();
   }
 }
+
+/** Texto de várias linhas mantém as quebras: cada fonte de um agente é uma linha. */
+const tidy = (field, box) => (box?.value || "").trim().replace(field.long ? /[^\S\n]+/g : /\s+/g, " ");
 
 function submitAction(event) {
   event.preventDefault();
@@ -858,7 +683,7 @@ function submitAction(event) {
   $("fazer").disabled = true;
   if (act.job && act.job.state === "FAILED") { act.job = null; paintAction(); return; }
   if (act.job) { launch(act.job.plan); return; }
-  for (const field of act.item.fields) act.given[field.name] = $(`campo-${field.name}`)?.value.trim().replace(/\s+/g, " ") || "";
+  for (const field of act.item.fields) act.given[field.name] = tidy(field, $(`campo-${field.name}`));
   launch();
 }
 
@@ -1109,46 +934,6 @@ async function beat() {
   paintPulse();
 }
 
-function paint() {
-  const { health, node, tasks, mesh, server } = latest;
-  const named = { names: Object.fromEntries((mesh.peers || []).map((peer) => [peer.id, peer.name])) };
-  const machine = server.status === "ok" ? server : { disk_total_mb: null, load_percent: null };
-  $("t-servidor").textContent = serverTitle(server);
-  draw("servidor", [server], drawServer);
-  draw("consumo", [node, machine], drawUse);
-  draw("noar", [server], drawAfloat);
-  draw("servicos", [server], drawServices);
-  draw("resumo", [health], drawSummary);
-  draw("recentes", [tasks, named], drawRecent);
-  draw("tarefas", [tasks, named, { state: filter }], drawTasks);
-  draw("saida", [latest.outbox, named], drawOutbox);
-  draw("frota", [mesh, node.status === "ok" ? node : {}], drawFleet);
-  draw("pares", [mesh], drawMesh);
-  if (!chosen) chosen = ((latest.ai.adapters || []).find((item) => item.chosen) || {}).name || "";
-  draw("ia", [latest.ai, { chosen }], drawAi);
-  draw("backups", [latest.backups], drawBackups);
-  paintTalk();
-  draw("checagens", [health], drawChecks);
-  draw("capacidades", [health], drawCapabilities);
-  draw("limites", [latest.policy], drawPolicy);
-  draw("rotinas", [latest.routines], drawRoutines);
-  draw("modulos", [latest.modules], drawModules);
-  draw("plataforma", [latest.platform], drawPlatform);
-  draw("efeitos", [latest.gates], drawGates);
-  paintLog();
-  draw("portas", [latest.hub, { busy: talk.messages.length }], drawDoors);
-  draw("app", [], drawApp);
-  draw("cerebros", [latest.ai], drawBrains);
-  const open = (tasks.counts && (tasks.counts.QUEUED || 0) + (tasks.counts.RUNNING || 0)) || 0;
-  badge("n-tarefas", open, "", plural(open, "aberta", "abertas"));
-  const falling = (server.services || []).filter((item) => item.state === "FAILING").length;
-  badge("n-servicos", falling, "bad", plural(falling, "serviço caindo", "serviços caindo"));
-  const waiting = (mesh.waiting || []).length;
-  badge("n-mesh", waiting, "warn", plural(waiting, "decisão esperando você", "decisões esperando você"));
-  const wrong = (health.checks || []).filter((check) => check.status !== "ok");
-  badge("n-sistema", wrong.length, wrong.some((check) => check.status === "fail") ? "bad" : "warn", plural(wrong.length, "aviso", "avisos"));
-}
-
 function show(state) {
   csrf = state.csrf;
   latest = state;
@@ -1159,36 +944,17 @@ function show(state) {
   $("medido").textContent = `Lido às ${lastSeen.toLocaleTimeString("pt-BR")}`;
 }
 
-/** A aba fica no endereço: recarregar e o botão de voltar funcionam. */
-function route() {
-  const name = location.hash.slice(1).replace("geral", "servidor") || "servidor";
-  if (!VIEWS.includes(name)) return;
-  for (const view of VIEWS) $(`v-${view}`).hidden = view !== name;
-  for (const link of document.querySelectorAll(".tabs a, .parts a, #menu a")) {
-    const inside = PARTS.includes(name) && link.hash === "#sistema" && !link.closest(".parts");
-    if (link.hash === `#${name}` || inside) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
-  }
-  const extra = document.querySelector(".tabs .extra[aria-current]");
-  if (extra) $("mais").setAttribute("aria-current", "page");
-  else $("mais").removeAttribute("aria-current");
-  window.scrollTo(0, 0);
-  if (name === "processos") paintPulse();
-  if (latest && name === "registro") paintLog();
-  loadHub();
-  if ($("menu").open) $("menu").close();
-}
-
 // ---- busca --------------------------------------------------------------------------------------
 
 const plain = (text) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
 
 /** Página, ação e serviço abrem; comando só é copiado. */
 function targets() {
+  const apps = (shop?.items || []).map((item) => ({ title: item.name, about: `App da loja: ${item.about}`, go: () => openApp(item.id) }));
   const pages = PAGES.map(([id, title]) => ({ title, about: "Página", go: () => { location.hash = id; } }));
   const items = (latest?.server.services || []).map((item) => ({ title: item.name, about: `Registro do serviço, ${(SERVICE[item.state] || UNKNOWN)[2].toLowerCase()}`, go: () => openLog(item.name) }));
   const acts = (catalog?.items || []).map((item) => ({ title: item.title, about: item.about, go: () => openAction(item.id) }));
-  return [...acts, ...pages, ...items, ...(commands || []).map((item) => ({ title: item.command, about: item.help || "", copy: true }))];
+  return [...pages, ...acts, ...items, ...apps, ...(commands || []).map((item) => ({ title: item.command, about: item.help || "", copy: true }))];
 }
 
 function paintSearch() {
@@ -1252,7 +1018,7 @@ async function refresh(byHand) {
       notice(`${error.message} O que está na tela é das ${lastSeen.toLocaleTimeString("pt-BR")} e pode ter mudado.`, true, true);
     } else {
       notice(error.message, true, true);
-      $("t-servidor").textContent = "Estado do servidor desconhecido";
+      $("t-inicio").textContent = "Estado do servidor desconhecido";
       $("medido").textContent = "Nada lido ainda";
       for (const body of document.querySelectorAll("[data-body]")) body.replaceChildren(el("p", { class: "quiet", text: "Sem dados." }));
     }
@@ -1315,49 +1081,3 @@ async function confirmPending() {
   await refresh();
   ($(request.focus) || $(`f-${filter || "todas"}`))?.focus();
 }
-
-$("atualizar").addEventListener("click", () => refresh(true));
-$("voltar").addEventListener("click", () => $("confirma").close());
-$("confirmar").addEventListener("click", confirmPending);
-$("confirma").addEventListener("close", () => { pending = null; });
-$("buscar").addEventListener("click", openSearch);
-$("termo").addEventListener("input", paintSearch);
-$("busca").addEventListener("keydown", searchKeys);
-$("busca").addEventListener("click", (event) => { if (event.target === $("busca")) $("busca").close(); });
-$("achar").addEventListener("input", () => { needle = $("achar").value.trim(); if (latest) paintLog(); });
-document.addEventListener("keydown", (event) => {
-  if (event.key !== "/" || event.ctrlKey || event.altKey || event.metaKey || document.querySelector("dialog[open]") || event.target.closest("input, textarea, select")) return;
-  event.preventDefault();
-  openSearch();
-});
-$("achar-app").addEventListener("input", searchShop);
-window.addEventListener("beforeinstallprompt", (event) => { event.preventDefault(); installer = event; $("instalar").hidden = false; });
-window.addEventListener("appinstalled", () => { installer = null; $("instalar").hidden = true; });
-$("instalar").addEventListener("click", () => { installer?.prompt(); installer = null; $("instalar").hidden = true; });
-$("achar-acao").addEventListener("input", () => { wanted = $("achar-acao").value; paintActions(); });
-$("corpo-acao").addEventListener("submit", submitAction);
-$("parar").addEventListener("click", stopJob);
-$("fechar").addEventListener("click", () => $("acao").close());
-$("rodando").addEventListener("click", () => { const busy = jobs.find((job) => job.state === "RUNNING"); if (busy) openJob(busy); });
-$("mais").addEventListener("click", () => $("menu").showModal());
-$("menu").addEventListener("click", (event) => { if (event.target === $("menu") || event.target.closest("a")) $("menu").close(); });
-$("pergunta").addEventListener("submit", send);
-$("texto").addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) send(event);
-});
-$("limpar").addEventListener("click", async () => {
-  try { talk = await ask("/api/chat/clear", {}); } catch (error) { notice(error.message, true); }
-  paintTalk();
-});
-$("arquivo").addEventListener("change", chooseBackground);
-$("sem-fundo").addEventListener("click", dropBackground);
-for (const button of document.querySelectorAll("[data-do]")) button.addEventListener("click", () => openAction(button.dataset.do));
-window.addEventListener("hashchange", route);
-const idle = () => { if (!document.hidden && !document.querySelector("dialog[open]")) refresh(); };
-document.addEventListener("visibilitychange", () => { idle(); if (!document.hidden) beat(); });
-setInterval(idle, REFRESH_MS);
-setInterval(() => { if (!document.hidden) beat(); }, PULSE_MS);
-route();
-paintBackground();
-beat();
-refresh().then(() => { loadActions(); loadJobs(); watchTalk(); });

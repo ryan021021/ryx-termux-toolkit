@@ -79,6 +79,8 @@ READ_PATHS = (
     "/api/server/log",
     "/api/store",
     "/api/store/search",
+    "/api/store/info",
+    "/api/store/updates",
     "/api/agents",
     "/api/bots",
     "/api/accounts",
@@ -97,6 +99,7 @@ ASSETS = {
     "/": ("panel.html", "text/html; charset=utf-8"),
     "/panel.css": ("panel.css", "text/css; charset=utf-8"),
     "/panel.js": ("panel.js", "text/javascript; charset=utf-8"),
+    "/panel-hub.js": ("panel-hub.js", "text/javascript; charset=utf-8"),
 }
 # Só a marca, sem dado nenhum: o Android busca estes sem o cookie ao instalar o app.
 PUBLIC = {
@@ -412,6 +415,8 @@ class PanelHandler(BaseHTTPRequestHandler):
             return service.job(job) if job else service.job_list()
         if path == "/api/store/search":
             return service.store_search(self._param(query, "text"))
+        if path == "/api/store/info":
+            return service.store_info(self._param(query, "name"))
         if path == "/api/pulse":
             found = service.pulse()
             return {**found, "history": service.history()} if query == "history=1" else found
@@ -426,6 +431,7 @@ class PanelHandler(BaseHTTPRequestHandler):
             "/api/actions": service.actions,
             "/api/chat": service.conversation,
             "/api/store": service.store_state,
+            "/api/store/updates": service.store_updates,
             "/api/agents": service.agents_state,
             "/api/bots": service.bots_state,
             "/api/accounts": service.accounts_state,

@@ -5,13 +5,14 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from ryx import screen_more as more
 from ryx.screen_views import (
-    BRAIN,
     SERVICE,
     UNKNOWN,
     Data,
     ago,
     airy,
+    brain_name,
     button,
     card,
     ends,
@@ -29,14 +30,22 @@ from ryx.term import Line, Span, cut, wrap
 if TYPE_CHECKING:
     from ryx.screen import Screen
 
+EVENT = {  # curto; `agents.EVENTS` explica por extenso
+    "bateria": "quando a bateria baixar",
+    "calor": "quando esquentar",
+    "disco": "quando faltar disco",
+    "memoria": "quando faltar memória",
+    "servico": "quando um serviço cair",
+}
 OK, OFF = ("ok", "✓", "Instalado"), ("quiet", "–", "Não instalado")
 
 
-def _brain(name: str) -> str:
-    return BRAIN.get(name, (name, ""))[0]
-
-
-def _every(minutes: int) -> str:
+def _every(item: Data) -> str:
+    if item["event"]:
+        return EVENT.get(item["event"], item["event"])
+    if item["at"]:
+        return f"todo dia às {item['at']}"
+    minutes = item["every"]
     if minutes == 1440:
         return "todo dia"
     if minutes % 1440 == 0:
@@ -68,6 +77,8 @@ def shop(app: Screen, columns: int, _room: int) -> list[Line]:
     ]
     if not found["ready"]:
         lines += card("Só a vitrine", text("Instalar funciona no Termux.", inner, "warn"), columns)
+    if not words:
+        lines += more.shop_extras(app, found, columns)
     mine = [item for item in items if item["installed"]]
     groups = [("Neste aparelho", mine)] if mine else []
     for name in dict.fromkeys(item["group"] for item in items):
@@ -168,7 +179,7 @@ def crew(app: Screen, columns: int, _room: int) -> list[Line]:
 
     def mine() -> list[Line]:
         assert found is not None  # noqa: S101 — `section` já tratou
-        make = app.doing("agents.custom", "Criar do meu jeito", "accent")
+        make = app.doing("agents.create", "Criar do meu jeito", "accent")
         if not found["items"]:
             said = "Nenhum agente ainda. Escolha um pronto aqui embaixo, ou crie o seu."
             return [*text(said, inner), [], [make]]
@@ -189,7 +200,7 @@ def crew(app: Screen, columns: int, _room: int) -> list[Line]:
 
             state = "ligado" if item["enabled"] else "pausado"
             right = [Span(f"{state} ", "ok" if item["enabled"] else "quiet"), Span("›", "info")]
-            when = f"{_brain(item['brain'])}, {_every(item['every'])}"
+            when = f"{brain_name(item['brain'])}, {_every(item)}"
             row = ends([Span(name, bold=True)], right, inner)
             lines += [[], press(row, inner, f"agent:{name}", show)]
             lines.append(press([Span(when, "quiet")], inner, f"agent:{name}", show))
@@ -240,13 +251,14 @@ def agent_sheet(app: Screen, name: str, columns: int) -> list[Line]:
         return card(name, text("Esse agente não está mais na lista.", inner), columns)
     item, given = items[0], {"name": name}
     kind = ("ok", "✓", "Ligado") if item["enabled"] else ("quiet", "–", "Pausado")
-    said = f"{_brain(item['brain'])}, {_every(item['every'])}. "
+    said = f"{brain_name(item['brain'])}, {_every(item)}. "
     said += f"{number(item['today'])} de {number(item['daily'])} rodadas hoje."
     if item["next_run"] and (app.hub.get("crew") or {}).get("service") == "RUNNING":
         said += f" Próxima {ago(item['next_run'], app.now())}."
     turn = ("agents.pause", "Pausar") if item["enabled"] else ("agents.resume", "Voltar a rodar")
     buttons = [
         app.doing("agents.once", "Rodar agora", "accent", given),
+        app.doing("agents.edit", "Mudar", given=given),
         app.doing(*turn, given=given),
         app.doing("agents.remove", "Apagar", "bad", given),
     ]
@@ -283,7 +295,7 @@ def bots(app: Screen, columns: int, _room: int) -> list[Line]:
         serve = () if up or not ready else (app.doing("bot.serve", "Pôr no ar", "accent"),)
         choose = [app.doing("bot.brain", "Trocar a IA" if brain else "Escolher a IA")]
         choose += [app.doing("bot.off", "Tirar a IA", "bad")] if brain else []
-        who = f"{_brain(brain)} responde, até {found['daily']} por dia." if brain else ""
+        who = f"{brain_name(brain)} responde, até {found['daily']} por dia." if brain else ""
         note = "Volta sozinho se cair." if up else "Responde mesmo com o computador desligado."
         return [
             *step(ready, "Ligar ao Telegram", "Token guardado aqui." if ready else how, *setup),
@@ -307,7 +319,8 @@ def bots(app: Screen, columns: int, _room: int) -> list[Line]:
         return [*rows, [], [button("grok:talk", "Conversar com o Grok", go, "accent")]]
 
     return [
-        *card("Telegram", section(found, inner, telegram), columns),
+        *card("Controle do servidor", section(found, inner, telegram), columns),
+        *(more.personas(app, found, columns) if found and found["status"] == "ok" else []),
         *card("Grok", section(found, inner, grok), columns),
     ]
 
@@ -319,9 +332,10 @@ def doors(app: Screen, columns: int, go: Callable[[str], None]) -> list[Line]:
         return []
     team = f"{hub['agents_on']} de {hub['agents']} ligados" if hub["agents"] else "crie o primeiro"
     rows = [
-        ("Loja", f"{hub['apps']} apps"),
+        ("Contas", plural(hub["accounts"], "ligada", "ligadas") if hub["accounts"] else "entre"),
         ("Agentes", team),
         ("Bots", "Telegram configurado" if hub["bot"] else "ligue ao Telegram"),
+        ("Loja", f"{hub['apps']} apps"),
     ]
     inner = inside(columns)
     lines = []

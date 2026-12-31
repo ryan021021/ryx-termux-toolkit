@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import re
 import secrets
+import shlex
 import signal
 import subprocess
 import sys
@@ -27,7 +28,18 @@ from pathlib import Path
 from typing import Any
 
 import ryx
-from ryx import accounts, agents, brains, dispatch, mesh, mesh_tasks, personas, projects, store
+from ryx import (
+    accounts,
+    agents,
+    brains,
+    dispatch,
+    mesh,
+    mesh_tasks,
+    personas,
+    projects,
+    services,
+    store,
+)
 from ryx.backup import list_backups
 from ryx.modules import UserError, automation
 from ryx.permissions import Plan
@@ -52,6 +64,7 @@ SHAPES = {
     "task": re.compile(r"[0-9a-f]{12}"),
     "agent": agents.NAME_RE,
     "package": store.PACKAGE_RE,
+    "service_name": services.NAME_RE,
 }
 ON_OFF = [("on", "Ligado"), ("off", "Desligado")]
 YES_NO = [("nao", "Não"), ("sim", "Sim, libero")]
@@ -145,6 +158,8 @@ _ALL = (
     Action("server.always", "Servidor", "server", "Deixar sempre ligado",
            "Painel, guarda, agentes e bots no ar, voltando sozinhos se caírem ou se o celular "
            "reiniciar.", ("server", "always"), writes=True, danger=True),
+    Action("server.phone", "Servidor", "server", "Ver este celular",
+           "O aparelho por dentro e o que nele pode derrubar o servidor.", ("server", "phone")),
     Action("server.events", "Servidor", "server", "Ver o que aconteceu",
            "Quedas, voltas, reinícios do aparelho e avisos.", ("server", "events")),
     Action("server.space", "Servidor", "server", "Ver o que ocupa espaço",
@@ -214,6 +229,16 @@ _ALL = (
            "Pede a tarefa e guarda o resultado aqui.",
            ("node", "submit", "{peer}", "{kind}", "{path}"), (PEER, REMOTE, FILE),
            writes=True, timeout_s=300),
+    Action("node.card", "Mesh", "node", "Cartão deste aparelho",
+           "Uma linha para colar no outro celular e parear.", ("node", "card")),
+    Action("node.fleet", "Mesh", "node", "Ver todos os aparelhos",
+           "Bateria, memória e serviços de cada um, agora.", ("node", "fleet"), timeout_s=120),
+    Action("node.service", "Mesh", "node", "Comandar serviço de outro aparelho",
+           "Liga, para ou religa um serviço do ryx que ele liberou.",
+           ("node", "service", "{peer}", "{order}", "{service_name}"),
+           (PEER, Field("order", "O que fazer", "order"),
+            Field("service_name", "Nome do serviço", "service_name")),
+           writes=True, danger=True, timeout_s=60),
     Action("node.sync", "Mesh", "node", "Reenviar pedidos pendentes",
            "Tenta de novo o que não chegou.", ("node", "sync"), writes=True, timeout_s=300),
     Action("node.helpers", "Mesh", "node", "Quem está ajudando agora",
@@ -309,6 +334,16 @@ _ALL = (
     Action("store.install", "Loja", "store", "Instalar um app",
            "Da vitrine ou qualquer pacote do Termux.", ("store", "install", "{app}"),
            (Field("app", "Nome do app ou pacote", "package"),), writes=True, timeout_s=1900),
+    Action("store.kit", "Loja", "store", "Instalar um conjunto",
+           "Vários apps de uma vez, para um objetivo.", ("store", "kit", "{kit}"),
+           (Field("kit", "Conjunto", "kits"),), writes=True, timeout_s=1900),
+    Action("store.update", "Loja", "store", "Atualizar tudo",
+           "Põe os pacotes do Termux na versão mais nova. A config que você mudou fica.",
+           ("store", "update"), writes=True, danger=True, timeout_s=1900),
+    Action("store.auto", "Loja", "store", "Atualizar todo dia",
+           "A guarda atualiza tudo uma vez por dia, com o celular na tomada.",
+           ("store", "auto", "{power}"), (Field("power", "Atualização diária", "power"),),
+           writes=True, danger=True),
     Action("store.serve", "Loja", "store", "Pôr um app no ar",
            "Vira serviço e abre só neste aparelho.", ("store", "serve", "{app}"),
            (Field("app", "App", "web"),), writes=True, timeout_s=300),
@@ -343,11 +378,16 @@ def _choices(ctx: Context, source: str) -> list[tuple[str, str]] | None:
     if source == "accounts":
         return [(name, name) for name in accounts.load(ctx.paths)]
     if source == "grantable":
-        words = {mesh_tasks.HELP: "Responder por este aparelho, com a IA dele"}
+        words = {
+            mesh_tasks.HELP: "Responder por este aparelho, com a IA dele",
+            mesh_tasks.SERVICES: "Ver e comandar os serviços daqui",
+        }
         return [(name, words.get(name, f"Rodar {name} aqui")) for name in mesh_tasks.grantable()]
     pairs: dict[str, list[tuple[str, str]]] = {
         "yesno": YES_NO,
         "power": ON_OFF,
+        "order": [("start", "Ligar"), ("restart", "Religar"), ("stop", "Parar")],
+        "kits": [(key, kit.name) for key, kit in store.KITS.items()],
         "every": list(agents.EVERY.items()),
         "events": list(agents.EVENTS.items()),
         "templates": [(key, item.name) for key, item in agents.TEMPLATES.items()],
@@ -453,7 +493,7 @@ class Job:
             "id": self.id,
             "action": self.action.id,
             "title": self.action.title,
-            "command": " ".join(["ryx", *self.argv]),
+            "command": shlex.join(["ryx", *self.argv]),  # dá para colar no terminal
             "mode": self.mode,
             "state": self.state,
             "code": self.code,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import tempfile
 import unittest
 from collections.abc import Callable
@@ -9,11 +10,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from ryx import agents, store
+from ryx import accounts, agents, files, store
 from ryx import screen_views as views
 from ryx.modules import UserError
+from ryx.panel_actions import ACTIONS
 from ryx.panel_data import Service
-from ryx.screen import FIND, LOG, NAMES, TABS, TALK, Screen
+from ryx.screen import FIND, GROUPS, LOG, NAMES, TABS, TALK, Screen
 from ryx.taskqueue import QUEUED, open_queue
 from ryx.term import Event, width
 from tests.helpers import make_ctx, write
@@ -60,7 +62,8 @@ class FakeService(Service):
 
     def store_state(self) -> dict[str, Any]:
         """A vitrine fora do Termux, mesmo quando o teste roda num celular cheio de apps."""
-        return {"items": store.overview(None, {}), "ready": False}
+        found = store.overview(None, {})
+        return {"items": found, "kits": store.kits(None), "ready": False}
 
     def service_log(self, name: str) -> dict[str, Any]:
         return {"exists": True, "lines": [f"linha de {name}"]}
@@ -122,7 +125,7 @@ class PaintTest(ScreenCase):
         self.assertIn("Aumente", self.text(20, 5))
 
     def test_nome_de_fora_nao_manda_no_terminal(self) -> None:
-        self.screen.go(NAMES.index("Mesh"))
+        self.screen.go(NAMES.index("Aparelhos"))
         self.assertNotIn("\x1b", self.text())
         self.assertIn("moto", self.text())
 
@@ -163,6 +166,7 @@ class MoveTest(ScreenCase):
         self.assertEqual(self.screen.tab, 3)
         self.press("tab")
         self.assertEqual(self.screen.tab, 4)
+        self.tap("Sistema")
         self.tap("Registro")
         self.assertEqual(self.screen.tab, LOG)
         self.screen.handle(Event("text", "0"))
@@ -306,9 +310,38 @@ class HubTest(ScreenCase):
         self.assertIn("Nenhum agente ainda", self.text())
         self.tap("Vigia do servidor")
         act = self.screen._acts[-1]
-        self.assertEqual(act.given, {"template": "vigia"})
+        self.assertEqual(act.given, {"template": "vigia", "allow": "nao"})
         self.assertEqual(self.screen.texts["form:name"], "vigia")
         self.assertIn("Quem responde", self.text(rows=100))
+
+    def test_agente_do_zero_so_pede_o_que_e_obrigatorio(self) -> None:
+        self.open("Agentes")
+        self.tap("Criar do meu jeito")
+        text = self.text(rows=120)
+        self.assertIn("O pedido", text)
+        self.assertNotIn("Guardar as respostas", text)
+        act = self.screen._acts[-1]
+        self.assertEqual(act.given, {"allow": "nao"})
+        self.screen.texts |= {"form:name": "meu", "form:task": "diga oi"}
+        self.tap("○ Modelo", rows=120)
+        self.tap("Mais opções", rows=120)
+        self.assertIn("Guardar as respostas", self.text(rows=300))
+        self.tap("○ 1 hora", rows=300)
+        self.tap("● 1 hora", rows=300)
+        self.assertNotIn("every", act.given)
+        self.tap("Simular", rows=300)
+        self.assertEqual(act.error, "")
+        self.assertEqual((act.given["name"], act.given["task"]), ("meu", "diga oi"))
+
+    def test_todo_botao_da_tela_e_uma_acao_que_existe(self) -> None:
+        source = Path(views.__file__).parent
+        used = set()
+        for name in ("screen.py", "screen_views.py", "screen_hub.py", "screen_more.py"):
+            text = (source / name).read_text(encoding="utf-8")
+            used |= set(re.findall(r'(?:doing|open_action)\(\s*"([^"]+)"', text))
+            used |= set(re.findall(r'\("([a-z]+(?:\.[a-z]+)+)", "', text))
+        self.assertGreater(len(used), 30)
+        self.assertEqual(used - set(ACTIONS), set())
 
     def test_respostas_do_agente_aparecem_sem_mandar_no_terminal(self) -> None:
         agents.add(self.ctx.paths, agents.make("vigia", "llama", 60, task="oi", heavy=True))
@@ -318,6 +351,47 @@ class HubTest(ScreenCase):
         self.tap("vigia")
         self.assertIn("Rodar agora", self.text())
         self.assertNotIn("\x1b", self.text())
+
+    def test_grupos_cobrem_todas_as_secoes_na_ordem(self) -> None:
+        self.assertEqual(sum(count for _name, count in GROUPS), len(TABS))
+        for name in ("Contas", "Agentes", "Bots", "Conversa"):
+            self.tap(" IA ")
+            self.tap(f" {name} ")
+            self.assertEqual(NAMES[self.screen.tab], name)
+
+    def test_arquivos_abre_pasta_le_texto_apaga_e_devolve(self) -> None:
+        paths = self.ctx.paths
+        files.make_folder(paths, "arquivos", "casa")
+        files.save_text(paths, "arquivos", "casa/nota.txt", "linha 1\x1b[2J\nlinha 2", "")
+        self.open("Arquivos")
+        self.tap("casa")
+        self.tap("nota.txt")
+        self.assertIn("linha 2", self.text())
+        self.assertNotIn("\x1b", self.text())
+        self.tap("Pôr na lixeira")
+        self.wait()
+        self.assertEqual(files.listing(paths, "arquivos", "casa")["items"], [])
+        self.tap("Devolver")
+        self.wait()
+        self.assertEqual(files.read_text(paths, "arquivos", "casa/nota.txt")["size"], 19)
+
+    def test_pasta_que_ficou_para_tras_nao_troca_a_aberta(self) -> None:
+        self.open("Arquivos")
+        self.screen.open_folder("arquivos", "nao-existe")
+        self.screen.open_folder("arquivos", "")
+        self.wait()
+        self.assertEqual(self.screen.hub["folder"]["path"], "")
+        self.assertEqual(self.screen.hub["folder"]["status"], "ok")
+
+    def test_contas_mostram_o_uso_e_como_entrar(self) -> None:
+        paths = self.ctx.paths
+        accounts.save(paths, accounts.Account("casa", "outro", "http://127.0.0.1:9/v1", "", "mini"))
+        self.open("Contas")
+        text = self.text(rows=200)
+        self.assertIn("0 de 100 perguntas hoje", text)
+        self.assertIn("ryx accounts login openrouter --apply --yes", text.replace("\n", " "))
+        self.tap("Conversar", rows=200)
+        self.assertEqual((self.screen.tab, self.screen.chosen), (TALK, "conta:casa"))
 
     def test_bots_mostram_o_que_falta(self) -> None:
         self.open("Bots")

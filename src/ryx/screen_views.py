@@ -64,7 +64,15 @@ BRAIN = {
     "colab": ("Google Colab", "Usa o modelo do seu notebook. O pedido sai pelo seu túnel."),
     "claude": ("Claude Code", "Usa a sua conta: o pedido sai do aparelho e gasta crédito."),
     "grok": ("Grok", "Modelo da xAI, com a sua chave: o pedido sai do aparelho e é cobrado."),
+    "mesh": ("Outro aparelho seu", "Um aparelho do seu mesh empresta o modelo dele."),
 }
+
+
+def brain_name(name: str) -> str:
+    """O nome para mostrar: `conta:groq` é a conta que a pessoa chamou de groq."""
+    return BRAIN[name][0] if name in BRAIN else name.removeprefix("conta:")
+
+
 CANNOT_TALK = ("CONFIGURATION_REQUIRED", "DISABLED")
 PROFILE = {"personal": "Pessoal", "worker": "Trabalho", "dedicated": "Dedicado"}
 TOP, RECENT = 5, 4
@@ -590,7 +598,7 @@ def talk(app: Screen, columns: int, _room: int) -> list[Line]:
                 app.chosen = name
 
             on = name == app.chosen
-            label = f"{'●' if on else '○'} {BRAIN.get(name, (name, ''))[0]}"
+            label = f"{'●' if on else '○'} {brain_name(name)}"
             picks.append(button(f"brain:{name}", label, pick, "accent" if on else "text"))
         lines = flow(picks, inner)
         chosen = app.adapter()
@@ -604,7 +612,7 @@ def talk(app: Screen, columns: int, _room: int) -> list[Line]:
         ticks = []
         if chosen["external"]:
             ticks.append(app.tick_box("share", "O pedido pode sair do aparelho"))
-        if app.chosen == "llama":
+        if not chosen["external"] and app.chosen != "rules":
             ticks.append(app.tick_box("heavy", "Pode rodar modelo pesado aqui"))
         return [*lines, [], *flow(ticks, inner)] if ticks else lines
 

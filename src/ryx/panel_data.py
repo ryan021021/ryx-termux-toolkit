@@ -45,6 +45,7 @@ from ryx import (
     mesh_help,
     mesh_tasks,
     panel_actions,
+    phones,
     processes,
     projects,
     providers,
@@ -301,6 +302,22 @@ def read_ai(ctx: Context, env: Mapping[str, str]) -> Section:
         )
     built_in = [{**_adapter(ctx, name, env), "label": brains.label(name)} for name in AI_ADAPTERS]
     return {"adapters": [*others, *built_in]}
+
+
+def read_phone(ctx: Context) -> Section:
+    """Que celular é este e o que nele pode derrubar o servidor."""
+    if not ctx.platform.is_termux:
+        return {"name": None, "checks": []}
+    found = phones.look(ctx.platform)
+    return {
+        "name": " ".join(x for x in (found.brand, found.model) if x) or None,
+        "chip": found.chip,
+        "android": found.android,
+        "checks": [
+            {"name": c.name, "ok": c.status == "ok", "detail": c.detail, "how": c.fix}
+            for c in phones.checks(found)
+        ],
+    }
 
 
 def read_modules(flags: dict[str, bool]) -> Section:
@@ -584,6 +601,7 @@ class Service:
             "health": section("diagnostics", lambda: self._cached("health", lambda: measure(ctx))),
             "server": section("server", lambda: server.overview(ctx)),
             "node": section("scheduler", lambda: read_node(ctx, node())),
+            "phone": section("server", lambda: self._cached("phone", lambda: read_phone(ctx))),
             "tasks": section("tasks", lambda: read_tasks(ctx)),
             "mesh": section("node", lambda: read_mesh(ctx)),
             "outbox": section("node", lambda: read_outbox(ctx)),
@@ -720,7 +738,30 @@ class Service:
         ctx, flags = self._module("store")
         shop = store.Store()
         items = store.overview(shop.installed(), self._states(ctx, flags))
-        return clean({"items": items, "ready": shutil.which("pkg") is not None})
+        ready = shutil.which("pkg") is not None
+        return clean(
+            {
+                "items": items,
+                "kits": store.kits(shop.installed()),
+                "ready": ready,
+                "auto": upkeep.nightly(ctx.paths, upkeep.UPDATE),
+            }
+        )
+
+    def store_info(self, name: str) -> Section:
+        self._module("store")
+        return clean(store.Store().info(store.package_name(name)))
+
+    def store_updates(self) -> Section:
+        """Monta a atualização sem baixar nada. Fica guardada um tempo: o apt demora no celular."""
+        self._module("store")
+
+        def read() -> Section:
+            found = store.Store().updates()
+            rows = [{"name": n, "from": a, "to": b} for n, a, b in found.versions]
+            return {"items": rows, "adds": list(found.adds), "drops": list(found.drops)}
+
+        return clean(self._cached("updates", read))
 
     def store_search(self, text: str) -> Section:
         """Procura na lista que o aparelho já baixou: não abre conexão."""
@@ -811,7 +852,15 @@ class Service:
     def projects_state(self) -> Section:
         ctx, flags = self._module("projects")
         states = self._states(ctx, flags)
-        items = [{**x, "state": states.get(x["service"])} for x in projects.overview(ctx.paths)]
+        items = [
+            {
+                **x,
+                "state": states.get(x["service"]),
+                # `localhost`, e não 127.0.0.1: o projeto aberto não recebe o cookie do painel.
+                "url": f"http://localhost:{x['port']}" if x["web"] else None,
+            }
+            for x in projects.overview(ctx.paths)
+        ]
         return clean({"items": items, "folder": str(ctx.paths.home / "ryx-projetos")})
 
     def measures(self) -> Section:
@@ -1003,6 +1052,10 @@ class Service:
             "agents_on": sum(item["enabled"] for item in found.values()),
             "bot": bot.load(ctx.paths) is not None,
             "bots": len(personas.load(ctx.paths)),
+            "crew": [{"name": k, "on": item["enabled"]} for k, item in found.items()],
+            "personas": [
+                {"name": k, "on": item["enabled"]} for k, item in personas.load(ctx.paths).items()
+            ],
             "accounts": len(accounts.load(ctx.paths)),
             "helpers": [item.as_dict() for item in mesh_help.helpers(ctx.paths)],
         }

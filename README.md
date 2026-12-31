@@ -73,7 +73,7 @@ Referência completa: [docs/COMMANDS.md](docs/COMMANDS.md). Bots e agentes no ce
 
 - A CI roda a suíte no Ubuntu e no macOS. Em aparelho real só houve algumas checagens; o que passou e o que falta
   está em [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
-- O painel só abre neste aparelho (`127.0.0.1`). Pedir chave, cadastrar programa e parear continuam só no terminal.
+- O painel só abre neste aparelho (`127.0.0.1`). Cadastrar programa, publicar projeto e parear continuam só no terminal.
 - App da loja não fica isolado: ele lê o mesmo que o Termux lê.
 - Celular não é servidor de data center: o Android pode encerrar o Termux, e não há garantia de 24 horas no ar.
 - Sem sistema de plugins e sem agendamento por horário (o `ryx automation crontab` só
@@ -86,6 +86,7 @@ Referência completa: [docs/COMMANDS.md](docs/COMMANDS.md). Bots e agentes no ce
 ```sh
 python scripts/suite.py                       # toda a suíte, em paralelo
 python -m unittest discover -s tests -t .     # a mesma, em sequência
+python scripts/prova.py                       # milhares de casos sorteados, com falha provocada
 python -m ruff check . && python -m ruff format --check .
 ```
 

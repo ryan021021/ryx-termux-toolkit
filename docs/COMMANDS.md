@@ -56,6 +56,7 @@ O celular como servidor (ADR-0014). Só no Termux, sem root; precisa de `pkg ins
 | `ryx server guard` | fica aberto | olha os serviços, religa o que parou de responder e avisa no Telegram; feita para rodar como serviço |
 | `ryx server space` | leitura | o que ocupa o armazenamento |
 | `ryx server clean` | sensível | apaga só o que se baixa de novo: pacotes já instalados e sobras do pip e do npm |
+| `ryx server phone` | leitura | marca, chip, memória e versões deste celular, e o que pode derrubar o servidor nele |
 | `ryx server nightly on` · `ryx server nightly off` | reversível | backup de todo dia, feito pela guarda, na tomada ou com 40% de bateria ou mais |
 | `ryx server end PID` | sensível | encerra um processo do Termux; recusa serviço e o que segura o servidor |
 | `ryx projects list` | leitura | seus programas no ar |
@@ -147,12 +148,16 @@ um `sshd` rodando; chamar precisa de `ssh`.
 | `ryx node init [--apply]` | reversível | gera a identidade do nó (chave ed25519 própria do ryx, separada da sua) |
 | `ryx node identity` | leitura | mostra `node_id`, chave, impressão digital e, se achar, a chave de host do `sshd` |
 | `ryx node pair ID NOME --pubkey LINHA --fingerprint SHA256:... [--host H --user U --host-key LINHA] [--call-only] [--accept-revoked-key] [--apply --yes]` | sensível | autoriza um par só se a impressão digital digitada bater com a da chave; escreve uma linha `restrict,command="... node rpc --peer ID --key SHA256:..."` num bloco gerenciado do `~/.ssh/authorized_keys`. Recusa se a chave já estiver fora do bloco. Chave de par revogado só volta com `--accept-revoked-key`, além de `--apply --yes`. Com `--call-only`, só este aparelho chama o outro, que não ganha entrada aqui; no Windows é sempre assim |
+| `ryx node card [--name N] [--host H]` | leitura | uma linha com tudo o que o outro aparelho precisa para parear, e a conferência; não leva segredo |
+| `ryx node join CARTÃO --check CONFERÊNCIA [--name N] [--call-only] [--apply --yes]` | sensível | `pair` a partir do cartão. A conferência é lida na tela do outro e cobre a chave, o endereço e a chave do `sshd` |
+| `ryx node fleet [--json]` | leitura | pergunta a todos os pares ao mesmo tempo: medidas e serviços. Quem não responde aparece fora do ar |
+| `ryx node service ID start NOME [--apply --yes]` | sensível | liga, para (`stop`) ou religa (`restart`) um serviço de outro aparelho, se ele liberou com `grant ... servicos` |
 | `ryx node revoke ID [--apply]` | reversível | marca o par como `REVOKED`, tira a linha dele do bloco e cancela as tarefas dele que estão na fila; avisa se a chave continua fora do bloco. Tarefa já rodando não é interrompida |
 | `ryx node list` | leitura | lista pares, estado, impressão digital, endereço, tarefas liberadas e presença |
 | `ryx node call ID ping\|status\|capabilities [--json]` | leitura | manda uma mensagem tipada ao par pelo `ssh`, com a chave de host fixada no pareamento |
 | `ryx node check [ID]` | leitura | ping em um par, ou em todos os que têm endereço; sai com 1 se algum não responder |
 | `ryx node diag ID` | leitura | diz em que ponto a conexão com o par falha: endereço, porta, chave do `sshd` e ping, nesta ordem, e para no primeiro que falhar |
-| `ryx node grant ID TIPO [--apply --yes]` | sensível | deixa o par rodar `checksum` (lê arquivos da pasta de config) ou `validate-config` (só o texto que ele mandar) neste nó. `responder` deixa o par pegar perguntas daqui e responder com o modelo dele |
+| `ryx node grant ID TIPO [--apply --yes]` | sensível | deixa o par rodar `checksum` (lê arquivos da pasta de config) ou `validate-config` (só o texto que ele mandar) neste nó. `servicos` deixa ver os serviços daqui e ligar, parar ou religar os criados pelo ryx, menos a guarda. `responder` deixa o par pegar perguntas daqui e responder com o modelo dele |
 | `ryx node deny ID TIPO [--apply]` | reversível | tira a liberação e cancela as tarefas desse tipo que o par deixou na fila |
 | `ryx node submit ID checksum ARQUIVO [--apply]` | reversível | pede a tarefa ao par; `ARQUIVO` é relativo à pasta de config **do par**. Sem resposta, fica pendente |
 | `ryx node submit ID validate-config ARQUIVO [--apply]` | reversível | manda ao par o conteúdo de `ARQUIVO`, da pasta de config **deste** nó, para ele conferir |
@@ -163,7 +168,7 @@ um `sshd` rodando; chamar precisa de `ssh`.
 | `ryx node rpc --peer ID --key SHA256:...` | leitura | uso interno: é o comando forçado que o `sshd` roda; lê uma mensagem JSON da entrada, em até 10 s, com no máximo 4 conexões por par. O motivo das recusas fica em `state/rpc.log` |
 
 Limites do RPC: uma mensagem por conexão, até 64 KiB, exatamente os campos `v`, `id`, `ts`, `type` (e
-`body`, só em `submit`: `key`, `kind`, `args`); `type` só `ping`, `status`, `capabilities` ou `submit`; `ts` a até 120 s do relógio local; `id` de uso único por par (repetido é recusado como replay).
+`body`, só em `submit`: `key`, `kind`, `args`); `type` só um dos tipos de `MESSAGE_BODY` em `src/ryx/mesh.py`; `ts` a até 120 s do relógio local; `id` de uso único por par (repetido é recusado como replay).
 O comando que o par pede no `ssh` é ignorado. Par revogado é recusado mesmo que a linha volte ao `authorized_keys`.
 
 Tarefa remota: nada roda sem `ryx node grant` no nó que recebe, e parear de novo ou revogar apaga a liberação. Só
@@ -202,9 +207,9 @@ de 50% ou na tomada), `worker` ou `dedicated`. Os limites estão na ADR-0008 e a
 | `ryx panel [--port N]` | abre o painel no navegador deste aparelho, só em `127.0.0.1`, até o Ctrl-C (ADR-0012 e 0019) |
 | `ryx panel --terminal` | o mesmo painel em tela cheia no terminal, com toque ou teclado; não abre porta. Atalho: `ryx-tela` |
 
-São 15 seções no navegador e 12 no terminal: servidor, serviços, loja, agentes, bots, conversa, tarefas, mesh, ações, processos e outras.
+São 19 seções no navegador e 16 no terminal, em seis grupos: Início, Servidor (serviços, sempre ligado, projetos, arquivos, processos), Loja, IA (contas, agentes, bots, conversa), Rede e Sistema.
 O que grava simula primeiro e só vale com a confirmação. O endereço mostrado vale um acesso: para outro navegador, rode de novo.
-O que não foi medido aparece como "desconhecido". Pedir segredo, cadastrar programa, parear e restaurar backup ficam só na CLI.
+O que não foi medido aparece como "desconhecido". A chave de uma conta de IA e o token de um bot entram num campo de senha da página e não voltam a aparecer; na tela do terminal, só pelo comando. Cadastrar programa, publicar projeto, parear e restaurar backup ficam só na CLI.
 O fundo é o Kraken; troque em Sistema, Imagem de fundo.
 
 ## `app`
@@ -229,6 +234,12 @@ A loja: apps do repositório do Termux (ADR-0017).
 | `ryx store list` | leitura | a vitrine e o que já está instalado |
 | `ryx store search TEXTO` | leitura | procura em todos os pacotes |
 | `ryx store install APP` | sensível | mostra o plano do apt e, com `--apply --yes`, instala |
+| `ryx store info APP` | leitura | a ficha: versão, tamanho, site e do que ele depende |
+| `ryx store updates` | leitura | o que tem versão nova |
+| `ryx store update` | sensível | atualiza tudo junto: no Termux, atualizar um pacote só pode quebrar os outros |
+| `ryx store auto on` · `ryx store auto off` | sensível | a guarda atualiza tudo uma vez por dia, na tomada; vem desligado |
+| `ryx store kits` | leitura | conjuntos prontos de apps |
+| `ryx store kit CONJUNTO` | sensível | instala o conjunto de uma vez |
 | `ryx store serve APP` | sensível | deixa o app no ar, só neste aparelho |
 | `ryx store remove APP` | sensível | desinstala; os dados ficam |
 
