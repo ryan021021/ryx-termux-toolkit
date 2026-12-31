@@ -13,7 +13,9 @@ inclusive escutar só em `127.0.0.1`.
 5. **Como app:** `ryx app install` deixa o painel no ar em `127.0.0.1:8765`, como serviço. Aí a sessão dura entre uma partida e outra
    (`state/painel.json`, 0600). Só entra quem abrir com `ryx app open`: convite de um uso, 10 minutos, guardado só como hash.
    `ryx app logout` tira todo mundo. Sem o app, vale a regra antiga: fechou o comando, acabou.
-6. **Sem sessão, só saem a marca e o manifesto,** que o Android busca sem o cookie para pôr o ícone.
+6. **Sem sessão, só saem a marca e o manifesto,** que o Android busca sem o cookie para pôr o ícone. O ícone só
+   cuida de `/painel`: o Android entrega a ele todo endereço dentro do alcance, em qualquer porta, e com a raiz ele pegava a volta do login
+   de outros programas.
 7. **Limites por caminho:** 4 KiB para ação, 32 KiB para conversa, 4 MiB para a imagem de fundo e 1 KiB no resto.
 8. **O fundo é o Kraken** enviado pelo mantenedor (`static/fundo.webp`). Outra imagem é conferida pelos primeiros bytes; SVG não entra.
 

@@ -113,7 +113,7 @@ class SessionTest(PanelServerCase):
     def test_token_vale_uma_vez_e_sai_do_endereco(self):
         path = self.server.entry_url.removeprefix(self.server.origin)
         status, headers, body = self.ask("GET", path, session=False)
-        self.assertEqual((status, headers["Location"], body), (303, "/", b""))
+        self.assertEqual((status, headers["Location"], body), (303, "/painel", b""))
         cookie = headers["Set-Cookie"]
         for flag in ("HttpOnly", "SameSite=Lax", "Path=/"):
             self.assertIn(flag, cookie.split("; "))

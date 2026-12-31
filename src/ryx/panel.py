@@ -97,8 +97,10 @@ CSRF_HEADER = "X-Ryx-CSRF"
 APP_AGENT = "KrakenApp/"  # o app Android se apresenta assim; muda só a tela, não a permissão
 LOGIN_BACK = "/entrar"  # para onde o provedor de IA devolve a pessoa
 IMAGE_KINDS = ("image/webp", "image/png", "image/jpeg")
+HOME = "/painel"  # onde o ícone abre. Com a raiz, ele pegaria todo endereço deste aparelho
 ASSETS = {
     "/": ("panel.html", "text/html; charset=utf-8"),
+    HOME: ("panel.html", "text/html; charset=utf-8"),
     "/panel.css": ("panel.css", "text/css; charset=utf-8"),
     "/panel.js": ("panel.js", "text/javascript; charset=utf-8"),
     "/panel-hub.js": ("panel-hub.js", "text/javascript; charset=utf-8"),
@@ -375,7 +377,7 @@ class PanelHandler(BaseHTTPRequestHandler):
             done = b"Conta ligada. Pode voltar para o app Kraken."
             self._send(HTTPStatus.OK, done, "text/plain; charset=utf-8")
             return
-        where = {"Location": f"{self.server.origin}/#contas"}
+        where = {"Location": f"{self.server.origin}{HOME}#contas"}
         self._send(HTTPStatus.SEE_OTHER, b"", "text/plain; charset=utf-8", where)
 
     def _get(self) -> None:
@@ -456,7 +458,7 @@ class PanelHandler(BaseHTTPRequestHandler):
     def _enter(self, query: str) -> None:
         """Troca o token do endereço, que vale uma vez, pelo cookie, e limpa o endereço."""
         token = self._param(query, "token")
-        extra = {"Location": "/"}
+        extra = {"Location": HOME}
         if self.server.use_entry(token):
             value = f"{self._cookie_name}={self.server.session}"
             age = f"; Max-Age={YEAR_S}" if self.server.lasting else ""

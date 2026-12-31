@@ -52,7 +52,7 @@ class AccountLoginTest(LoginCase):
         self.assertEqual(query["callback_url"], f"http://localhost:{self.port}/entrar")
         status, headers, body = self.back(f"code=codigo-certo&state={query['state']}")
         self.assertEqual((status, body), (303, b""))
-        self.assertEqual(headers["Location"], f"http://127.0.0.1:{self.port}/#contas")
+        self.assertEqual(headers["Location"], f"http://127.0.0.1:{self.port}/painel#contas")
         self.assertNotIn("Set-Cookie", headers)  # a volta não dá sessão a ninguém
         self.assertEqual(accounts.get(self.paths, "openrouter").key, KEY)
         self.assertEqual(self.back(f"code=codigo-certo&state={query['state']}")[0], 409)

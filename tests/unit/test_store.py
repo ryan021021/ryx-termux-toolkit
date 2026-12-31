@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ryx import apps, store
+from ryx import apps, panel, store
 from ryx.modules import UserError, server
 from ryx.modules import store as cli
 from tests.helpers import IS_WINDOWS, make_ctx
@@ -332,7 +332,11 @@ class ManifestTest(unittest.TestCase):
     def test_app_da_pagina_e_do_celular_nao_leva_endereco_de_fora(self):
         path = Path(cli.__file__).parents[1] / "static" / "app.webmanifest"
         data = json.loads(path.read_text(encoding="utf-8"))
-        self.assertEqual((data["start_url"], data["display"]), ("/", "standalone"))
+        self.assertEqual((data["start_url"], data["display"]), (panel.HOME, "standalone"))
+        # O Android entrega ao ícone todo http://127.0.0.1 dentro do alcance, em qualquer porta: com a
+        # raiz, a volta do login do Codex abria duas vezes, e a segunda mostrava erro.
+        self.assertEqual(data["scope"], panel.HOME)
+        self.assertTrue(all(x["url"].startswith(panel.HOME + "#") for x in data["shortcuts"]))
         self.assertNotIn("http", json.dumps(data))
 
 
