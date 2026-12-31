@@ -18,7 +18,16 @@ python scripts/suite.py                            # tudo, em paralelo (-j 3 no 
 python -m unittest discover -s tests -t .          # tudo, em sequência
 python -m unittest tests.unit.test_backup          # um arquivo
 python -m unittest discover -s tests/installer -t . # instaladores (exigem sh)
+python scripts/prova.py                            # 66 mil casos sorteados, com falha provocada
+python scripts/prova.py --sabotar                  # estraga cada proteção e exige que ela perceba
 ```
+
+`scripts/prova.py` sorteia o que ninguém pensou em testar: arquivo corrompido, programa morto no
+meio da gravação, disco cheio, rede que perde a resposta, mensagem forjada, serviço de IA malicioso.
+As áreas ficam em `tests/prova.py`. Cada falha mostra a semente e o caso, e
+`--area NOME --semente N --caso N` repete só ele. Não roda na CI: use antes de mexer em gravação,
+rede, permissão ou no painel. Área nova precisa de `sabotage`, e `--sabotar` tem que percebê-la pelo
+motivo certo, que aparece na linha.
 
 | Pasta | O que cobre |
 |---|---|
