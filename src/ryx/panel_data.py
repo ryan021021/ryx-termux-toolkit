@@ -75,6 +75,7 @@ from ryx.providers import ProviderError
 from ryx.registry import Context, build_registry
 from ryx.state import StateError
 from ryx.taskqueue import QUEUED, RUNNING, TaskError, describe_args, open_queue
+from ryx.text import uncolor
 
 LIST_LIMIT = 100
 LOG_TAIL_BYTES = 64 * 1024
@@ -97,6 +98,7 @@ Section = dict[str, Any]
 def clean(value: Any) -> Any:
     """Mascara segredo e tira caractere de controle de todo texto, em qualquer nível."""
     if isinstance(value, str):
+        value = uncolor(value)
         # Duas vezes: antes do corte de tamanho e depois da troca dos caracteres de controle.
         return redact(mesh.printable(redact(value)))
     if isinstance(value, dict):
@@ -545,7 +547,7 @@ def read_node(ctx: Context, measured: Section) -> Section:
 
 def clean_text(text: str) -> str:
     """Como `clean`, mas o texto de várias linhas continua com elas."""
-    return "\n".join(clean(line) for line in redact(text).split("\n"))
+    return "\n".join(clean(line) for line in redact(uncolor(text)).split("\n"))
 
 
 class Service:

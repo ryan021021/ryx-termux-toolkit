@@ -215,7 +215,7 @@ class SnapshotTest(PanelCase):
         log = self.service.snapshot()["log"]
         self.assertEqual(len(log["lines"]), panel_data.LOG_LINES)
         self.assertNotIn(SECRET, json.dumps(log))
-        self.assertEqual(log["lines"][-1], "?[31mvermelho?")
+        self.assertEqual(log["lines"][-1], "vermelho?")
 
     def test_linha_de_log_cortada_no_comeco_nao_aparece(self):
         write(self.ctx.paths.log_file, "token=" + "z" * panel_data.LOG_TAIL_BYTES + "\nfim\n")

@@ -257,6 +257,23 @@ class JobTest(ActionCase):
         self.assertNotIn(secret, job["lines"][0])
         self.assertNotIn("\x1b", job["lines"][0])
 
+    def test_cor_do_programa_nao_gruda_no_endereco_nem_no_codigo(self):
+        """Do jeito que o Codex escreve: a cor grudada escondia o código e quebrava o link."""
+        said = "\n".join([
+            "\x1b[90mOpen this link\x1b[0m",
+            "   \x1b[94mhttps://login.example/device\x1b[0m",
+            "   \x1b[1;94mABCD-12345\x1b[0m",
+            "\x1b]8;;https://x.example\x07aqui\x1b]8;;\x07",
+        ])  # fmt: skip
+        real = panel_actions.subprocess.Popen
+        loud = [sys.executable, "-c", f"print({said!r})"]
+        with mock.patch.object(panel_actions.subprocess, "Popen", lambda _a, **o: real(loud, **o)):
+            job = self.run_action("doctor")
+        self.assertEqual(
+            job["lines"],
+            ["Open this link", "   https://login.example/device", "   ABCD-12345", "aqui"],
+        )
+
 
 class ChatTest(ActionCase):
     def talk(self, adapter, text, share=False, heavy=False):

@@ -297,7 +297,9 @@ class HeadersTest(PanelServerCase):
             (status, headers["Content-Type"]), (200, "application/json; charset=utf-8")
         )
         error = json.loads(body)["tasks"]["items"][0]["error"]
-        self.assertTrue(error.startswith('<img src=x onerror=alert(1)>"??[2J'), error)
+        self.assertTrue(error.startswith('<img src=x onerror=alert(1)>"? password='), error)
+        self.assertNotIn("\x1b", error)
+        self.assertNotIn("[2J", error)
         self.assertNotIn(b"segredo1", body)
         self.assertNotIn(task_id.encode(), self.ask("GET", "/")[2])
 
