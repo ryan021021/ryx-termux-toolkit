@@ -10,13 +10,14 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 - O bot do Telegram pode responder com uma IA (`ryx bot brain`). Vem desligado; a resposta é só texto e nunca vira comando.
 
 ### Adicionado
-- App Android (`android/`, ADR-0029): instala o que falta, prepara o Termux e abre o painel, sem comando. Provado no Galaxy A15.
+- App Android (`android/`, ADR-0029): instala o que falta, prepara o Termux e abre o painel, sem comando. Provado no Galaxy A15 com o Termux já instalado.
+  Um app mais novo atualiza o servidor e volta para a versão anterior se a nova não subir (ainda não provado no aparelho).
 - Login direto no Kilo e na Pollinations, com renovação sozinha, e um toque no app para entrar no Claude Code, Codex e outros.
 - Loja (`ryx store`): vitrine de 65 apps do Termux e busca nos demais pacotes, com o plano do apt antes de instalar.
 - Agentes (`ryx agents`): IAs que rodam no aparelho na hora marcada, com teto por dia, sem computador ligado.
 - Git pelo painel (`ryx projects search`, `get`, `pull`, `serve`, `drop`): achar no GitHub, baixar sem rodar nada e pôr no ar.
 - Grok (`ryx ai grok-set`): chave própria da xAI, com teto diário. Testado só com servidor falso.
-- App no celular (`ryx app`): o painel sempre no ar, com ícone na tela inicial. Em aparelho, ainda NOT RUN.
+- App no celular (`ryx app`): o painel sempre no ar, com ícone na tela inicial. No ar no Galaxy A15.
 - As duas linhas do ryx viraram uma. Da antiga vieram o adaptador `colab`, `ryx ai chat`, a ligação com o OpenCode,
   `ryx node diag`, o validador de apps (ADR-0007, sem comando ainda) e `scripts/suite.py`, que roda os testes em paralelo.
   O que ficou de fora e como trocar o aparelho: [guia](docs/TROCA_DE_LINHA.md).
