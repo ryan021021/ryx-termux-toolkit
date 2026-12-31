@@ -21,6 +21,7 @@ from ryx.registry import Context
 
 IDLE, JOINING, JOINED, FAILED = "IDLE", "JOINING", "JOINED", "FAILED"
 TEST_S = 40  # o outro ainda pode estar ligando o SSH
+HEARD_S = 30  # o outro pergunta a cada segundo e meio
 LIVE = (invite.WAITING, invite.ASKED)
 
 
@@ -46,7 +47,7 @@ def own_card(ctx: Context, host: str | None) -> str:
     from ryx.modules import node
 
     identity = mesh.load_identity(ctx.paths) or mesh.create_identity(ctx.paths)
-    name = phones.slug(phones.look(ctx.platform))
+    name = phones.slug(phones.look(ctx.platform)) if ctx.platform.is_termux else "computador"
     fields: dict[str, Any] = {"id": identity.node_id, "name": name, "key": identity.key.line}
     fields |= {"host": "", "port": 0, "user": "", "hostkey": ""}
     key, user = node.host_key(ctx), server.login_name()
@@ -156,14 +157,22 @@ class Joining:
             elif word in ("yes", "no"):
                 now.answer(word == "yes")
                 if word == "yes" and now.guest is not None:
-                    self._begin(now.guest, self._mine)
+                    self._begin(now, now.guest, self._mine)
             else:
                 raise MeshError("resposta inválida")
         return self.state()
 
-    def _begin(self, found: dict[str, Any], mine: dict[str, Any]) -> None:
+    def _begin(self, shown: invite.Invite, found: dict[str, Any], mine: dict[str, Any]) -> None:
         self._now = {"state": JOINING, "name": found["name"], "detail": ""}
-        self._run(lambda: self._finish(found, mine))
+
+        def work() -> None:
+            if shown.heard.wait(HEARD_S):
+                self._finish(found, mine)
+                return
+            detail = "ele não voltou para buscar a resposta; tire-o da rede e tente de novo"
+            self._now = {"state": JOINED, "name": found["name"], "detail": detail}
+
+        self._run(work)
 
     def _finish(self, found: dict[str, Any], mine: dict[str, Any]) -> None:
         detail = settle(self.ctx, found, mine)
@@ -208,7 +217,7 @@ class Joining:
     def close(self) -> None:
         self._stop.set()
         if self._invite is not None:
-            self._invite.close()
+            self._invite.close(HEARD_S)
 
     def state(self) -> dict[str, Any]:
         base = {"code": None, "name": None, "from": None, "seconds": None, "detail": ""}

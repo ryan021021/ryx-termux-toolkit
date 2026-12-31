@@ -116,6 +116,7 @@ class Invite:
         self.code = make_code(host, self._sock.getsockname()[1], self._secret)
         self.state, self.detail = WAITING, ""
         self.guest: dict[str, Any] | None = None
+        self.heard = threading.Event()  # o outro já buscou a resposta
         self._wrong = 0
         self._until = clock() + window_s
         threading.Thread(target=self._serve, daemon=True).start()
@@ -143,7 +144,10 @@ class Invite:
                 self.state = ACCEPTED
             self._until = self._clock() + AFTER_S
 
-    def close(self) -> None:
+    def close(self, wait_s: float = 0.0) -> None:
+        """`wait_s`: já respondido, espera o outro ouvir antes de fechar a porta."""
+        if self.state in (ACCEPTED, DENIED):
+            self.heard.wait(wait_s)
         with self._lock:
             if self.state in (WAITING, ASKED):
                 self.state = CLOSED
@@ -161,6 +165,8 @@ class Invite:
                 with sock, suppress(OSError, MeshError, ValueError):
                     reply = self._talk(_read_line(sock))
                     sock.sendall(json.dumps(reply).encode() + b"\n")
+                    if reply["state"] in (ACCEPTED, DENIED):
+                        self.heard.set()
         with self._lock:
             if self.state in (WAITING, ASKED):
                 self.state = CLOSED
@@ -218,6 +224,8 @@ def enter(
             if reached and not isinstance(exc, ConnectionRefusedError):
                 time.sleep(POLL_S)  # o Wi-Fi piscou; o convite continua lá
                 continue
+            if reached:
+                raise MeshError("o outro aparelho fechou o convite; nada mudou aqui") from exc
             raise MeshError(
                 "não achei o outro aparelho. Os dois precisam estar no mesmo Wi-Fi, e o código "
                 "precisa estar na tela dele"

@@ -117,6 +117,19 @@ class TalkTest(unittest.TestCase):
         with self.assertRaises(MeshError):
             host.answer(True)
 
+    def test_fechar_logo_depois_da_resposta_espera_o_outro_ouvir(self):
+        """Prova no A15 (31/12/2026): o terminal saía com o sim e o outro ficava sem resposta."""
+        for allow, expected in ((True, "ok"), (False, "no")):
+            with self.subTest(allow):
+                host = self.open()
+                thread, out = self.enter(host.code)
+                self.until(lambda host=host: host.state == invite.ASKED)
+                host.answer(allow)
+                host.close(5)
+                thread.join(8)
+                self.assertIn(expected, out)
+                self.assertNotIn("fechou", out.get("no", ""))
+
     def test_nao_e_nao(self):
         host = self.open()
         thread, out = self.enter(host.code)
@@ -300,6 +313,18 @@ class JoiningTest(unittest.TestCase):
         for now in (host, guest):
             self.assertEqual(now["state"], joining.JOINED)
             self.assertIn("ainda não respondeu: porta fechada", now["detail"])
+
+    def test_quem_nao_busca_a_resposta_aparece_no_aviso(self):
+        code = self.host.show(HOME)["code"]
+        self.guest.enter(code)
+        self.wait(self.host, invite.ASKED)
+        self.guest._stop.set()
+        time.sleep(0.2)
+        with mock.patch.object(joining, "HEARD_S", 0.2):
+            self.host.answer("yes")
+            now = self.wait(self.host, joining.JOINED)
+        self.assertIn("não voltou para buscar", now["detail"])
+        self.host._invite.heard.set()
 
     def test_dois_do_mesmo_modelo_ganham_nomes_diferentes(self):
         third = fake_identity(make_ctx(self.here.paths.home / "x")[0].paths)
