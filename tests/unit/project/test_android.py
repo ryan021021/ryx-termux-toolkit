@@ -118,9 +118,11 @@ class PrepareScriptTest(unittest.TestCase):
             folder.mkdir(parents=True)
         self.prefix.joinpath("bin", "sh").symlink_to(shutil.which("sh"))
         self.calls = self.base / "chamadas"
+        # O contêiner do Termux não tem /bin/sh: o shell pularia para o programa de verdade.
+        real_sh = shutil.which("sh")
         for name in ("am", "sv", "git", "python", "termux-reload-settings"):
             fake = self.prefix / "bin" / name
-            fake.write_text(f'#!/bin/sh\necho "{name} $*" >> "{self.calls}"\n', "utf-8")
+            fake.write_text(f'#!{real_sh}\necho "{name} $*" >> "{self.calls}"\n', "utf-8")
             fake.chmod(0o755)
         self.package = self.base / "web" / "x" / "kraken.tgz"
         with tarfile.open(self.package, "w:gz") as pack:
