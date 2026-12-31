@@ -12,19 +12,19 @@ import re
 import shlex
 import shutil
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 
-from ryx.ai import accounts, brains, colab, grok, logins, providers
-from ryx.ai.providers import Provider, ProviderError
+from ryx.ai import accounts, brains, colab, dialogue, grok, providers
+from ryx.ai.adapters.colab import Colab
+from ryx.ai.adapters.grok import Grok
+from ryx.ai.providers import ProviderError
 from ryx.core.config import AI_ADAPTERS
 from ryx.core.outcome import OK, WARN, Check, UserError, add_apply_flags, render_checks
 from ryx.core.permissions import Risk, decide, inside
 from ryx.core.platform import run_text
 from ryx.core.registry import Context, ModuleSpec
 from ryx.core.text import printable
-from ryx.network import mesh_help
-from ryx.work import facts, scheduler
 
 SPEC = ModuleSpec("ai", "IA opcional: detecta ferramentas, pergunta e propõe tarefas")
 NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
@@ -35,7 +35,6 @@ KEY_VARS = {
 }
 VERSION_MAX = 80
 ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
-MAX_CHAT_BYTES = 64 * 1024
 CHAT_HELP = "/clear limpa a conversa, /think mostra ou esconde o raciocínio, /exit sai"
 
 
@@ -135,55 +134,6 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     add_apply_flags(sync)
 
 
-def build(ctx: Context, name: str, env: Mapping[str, str]) -> Provider:
-    timeout = ctx.config.get("ai", "timeout_seconds")
-    if name == brains.MESH:
-        return mesh_help.MeshBrain(ctx.paths, timeout)
-    if name.startswith(accounts.PREFIX):
-        mine = accounts.get(ctx.paths, name)
-        fresh = (lambda: logins.current_key(ctx.paths, mine.name)) if mine.until else None
-        return providers.Compat(mine, timeout, lambda: accounts.spend(ctx.paths, mine), fresh)
-    saved = colab.load(ctx.paths) if name == "colab" else None
-    account = grok.load(ctx.paths) if name == "grok" else None
-
-    def spend() -> None:
-        if account is not None:
-            grok.spend(ctx.paths, account.daily)
-
-    return providers.build(name, ctx.config.values["ai"], env, saved, account, spend)
-
-
-def check_device(
-    ctx: Context, provider: Provider, yes: bool, how: str = "acrescente --yes"
-) -> None:
-    """Modelo local esquenta e gasta bateria: confere o aparelho antes, com os limites do perfil."""
-    if provider.name == "rules":
-        return
-    profile = ctx.config.get("worker", "profile")
-    found = facts.measure_facts(ctx.platform.is_termux, profile, ctx.paths.state_dir, 0)
-    verdict = scheduler.judge(scheduler.Requirements(scheduler.LIGHT), found, {})
-    if not verdict.ok:
-        why = "; ".join(reason.detail for reason in verdict.refusals)
-        raise UserError(f"este aparelho não aguenta agora: {why}")
-    if provider.external:
-        return  # o modelo roda fora; aqui só valem os limites acima
-    limits = scheduler.limits(found)
-    if found.mobile is not False and not (limits and limits.heavy) and not yes:
-        raise UserError(
-            "rodar modelo é tarefa pesada, e este aparelho é de perfil pessoal ou de pouca memória "
-            f"(ou não deu para saber se é móvel); se quiser mesmo assim, {how}"
-        )
-
-
-def _check_share(provider: Provider, share: bool, how: str = "acrescente --share") -> None:
-    if provider.external and not share:
-        paid = provider.name in ("claude", "grok") or provider.name.startswith(accounts.PREFIX)
-        cost = " e pode gastar a sua conta" if paid else ""
-        raise UserError(
-            f"{provider.name} manda o pedido para fora do aparelho{cost}; se quiser, {how}"
-        )
-
-
 def _cost(reply: providers.Reply) -> str:
     return "" if reply.cost_usd is None else f"; custo estimado US$ {reply.cost_usd:.4f}"
 
@@ -196,7 +146,7 @@ def _status(_args: argparse.Namespace, ctx: Context, env: Mapping[str, str]) -> 
         mine = []
     for name in (*AI_ADAPTERS, brains.MESH, *mine):
         try:
-            provider = build(ctx, name, env)
+            provider = dialogue.build(ctx, name, env)
         except UserError as exc:  # arquivo do Colab estragado não esconde os outros
             ctx.out(f"{name}: {providers.CONFIGURATION_REQUIRED} ({exc})")
             continue
@@ -221,15 +171,15 @@ def _show(ctx: Context, reply: providers.Reply, think: bool) -> None:
 
 
 def _ask(args: argparse.Namespace, ctx: Context, env: Mapping[str, str]) -> int:
-    provider = build(ctx, args.adapter or ctx.config.get("ai", "adapter"), env)
+    provider = dialogue.build(ctx, args.adapter or ctx.config.get("ai", "adapter"), env)
     if providers.GENERATE not in provider.supports:
         raise UserError(f"o adaptador {provider.name} não gera texto; use --adapter llama")
     if provider.name == "claude" and args.max_tokens is not None:
         raise UserError(f"--max-tokens não vale para {provider.name}; use ai.claude_max_usd")
     max_tokens = provider.default_tokens if args.max_tokens is None else args.max_tokens
     providers.check_prompt(args.text, max_tokens, provider.top_tokens)
-    _check_share(provider, args.share)
-    check_device(ctx, provider, args.yes)
+    dialogue.check_share(provider, args.share)
+    dialogue.check_device(ctx, provider, args.yes)
     reply = provider.generate(args.text, max_tokens)
     _show(ctx, reply, getattr(args, "show_think", False))
     note = {"limit": "; cortada no teto de tokens", "unknown": "; fim não informado"}
@@ -240,23 +190,14 @@ def _ask(args: argparse.Namespace, ctx: Context, env: Mapping[str, str]) -> int:
     return 0
 
 
-def _trim(history: list[dict[str, str]]) -> bool:
-    """Tira as trocas mais antigas até caber; a pergunta atual, a última, sempre fica."""
-    cut = False
-    while len(history) > 1 and sum(len(m["content"].encode()) for m in history) > MAX_CHAT_BYTES:
-        del history[:2]
-        cut = True
-    return cut
-
-
 def _chat(args: argparse.Namespace, ctx: Context, env: Mapping[str, str]) -> int:
-    provider = build(ctx, args.adapter or ctx.config.get("ai", "adapter"), env)
+    provider = dialogue.build(ctx, args.adapter or ctx.config.get("ai", "adapter"), env)
     if providers.CHAT not in provider.supports:
         raise UserError(f"{provider.name} não tem conversa; use colab, grok, mesh ou uma conta")
     max_tokens = provider.default_tokens if args.max_tokens is None else args.max_tokens
     providers.check_prompt("oi", max_tokens, provider.top_tokens)
-    _check_share(provider, args.share)
-    check_device(ctx, provider, args.yes)
+    dialogue.check_share(provider, args.share)
+    dialogue.check_device(ctx, provider, args.yes)
     think, history = args.show_think, []
     ctx.out(f"conversa com {brains.label(provider.name)}; {CHAT_HELP}")
     for line in iter(sys.stdin.readline, ""):
@@ -273,7 +214,7 @@ def _chat(args: argparse.Namespace, ctx: Context, env: Mapping[str, str]) -> int
             history.append({"role": "user", "content": text})
             try:
                 providers.check_prompt(text)
-                if _trim(history):
+                if dialogue.trim(history):
                     ctx.out("[a conversa ficou longa: o começo saiu]")
                 reply = provider.chat(history, max_tokens)
             except ProviderError as exc:
@@ -285,57 +226,6 @@ def _chat(args: argparse.Namespace, ctx: Context, env: Mapping[str, str]) -> int
             if reply.stop == "limit":
                 ctx.out("[cortada no teto de tokens]")
     return 0
-
-
-def converse(
-    ctx: Context,
-    name: str,
-    history: list[dict[str, str]],
-    env: Mapping[str, str],
-    share: bool,
-    heavy: bool,
-    system: str = "",
-) -> providers.Reply:
-    """Uma resposta para painel, agente e bot, com as travas de `ask` e `chat`.
-
-    Só quem sabe conversar tem memória; `system` diz ao modelo como responder.
-    """
-    provider = build(ctx, name, env)
-    text = history[-1]["content"]
-    providers.check_prompt(text)
-    _check_share(provider, share, "marque que o pedido pode sair do aparelho")
-    check_device(ctx, provider, heavy, "marque que pode rodar modelo aqui")
-    if providers.GENERATE not in provider.supports:
-        return provider.propose(text)
-    if providers.CHAT in provider.supports:
-        sent = [dict(message) for message in history]
-        _trim(sent)
-        return provider.chat(sent, provider.default_tokens, system or providers.SYSTEM)
-    if isinstance(provider, providers.ClaudeCode):
-        return provider.generate(text, provider.default_tokens, system)
-    return provider.generate(f"{system}\n\n{text}" if system else text, provider.default_tokens)
-
-
-def first_answer(
-    ctx: Context,
-    names: Sequence[str],
-    history: list[dict[str, str]],
-    env: Mapping[str, str],
-    share: bool,
-    heavy: bool,
-    system: str = "",
-) -> tuple[providers.Reply, str]:
-    """Tenta cada IA na ordem que a pessoa escolheu. Devolve a resposta e quem respondeu.
-
-    A reserva só entra se estiver em `names`: nada aqui troca de provedor por conta própria.
-    """
-    problems = []
-    for name in names:
-        try:
-            return converse(ctx, name, history, env, share, heavy, system), name
-        except (UserError, providers.ProviderError, OSError) as exc:
-            problems.append(f"{brains.label(name)}: {exc}")
-    raise UserError("; ".join(problems) or "ninguém escolhido para responder")
 
 
 def _read_token(args: argparse.Namespace, env: Mapping[str, str]) -> str:
@@ -378,7 +268,7 @@ def _colab_set(args: argparse.Namespace, ctx: Context, env: Mapping[str, str]) -
         colab.Settings(url, token, args.model or "auto", args.context, args.max_tokens)
     )
     if args.model is None:
-        name = providers.Colab(saved, providers.PROBE_TIMEOUT_S).model()
+        name = Colab(saved, providers.PROBE_TIMEOUT_S).model()
         if name is None:
             raise UserError("o servidor não disse qual é o modelo: informe com --model")
         saved = colab.check(replace(saved, model=name))
@@ -437,7 +327,7 @@ def _grok_set(args: argparse.Namespace, ctx: Context, env: Mapping[str, str]) ->
         ctx.out(f"  no máximo {args.daily} perguntas por dia; a xAI cobra por uso na sua conta")
         return 0
     saved = grok.check(grok.Settings(_read_key(args, env), args.model, args.max_tokens, args.daily))
-    status = providers.Grok(saved, providers.PROBE_TIMEOUT_S).probe()
+    status = Grok(saved, providers.PROBE_TIMEOUT_S).probe()
     if status.state != providers.HEALTHY:
         raise UserError(f"nada foi guardado: {status.detail}")
     grok.save(ctx.paths, saved)
@@ -457,10 +347,10 @@ def _grok_remove(args: argparse.Namespace, ctx: Context, _env: Mapping[str, str]
 
 
 def _propose(args: argparse.Namespace, ctx: Context, env: Mapping[str, str]) -> int:
-    provider = build(ctx, args.adapter or ctx.config.get("ai", "adapter"), env)
+    provider = dialogue.build(ctx, args.adapter or ctx.config.get("ai", "adapter"), env)
     providers.check_prompt(args.text)
-    _check_share(provider, args.share)
-    check_device(ctx, provider, args.yes)
+    dialogue.check_share(provider, args.share)
+    dialogue.check_device(ctx, provider, args.yes)
     reply = provider.propose(args.text)
     action = providers.parse_action(reply.text)
     target = ctx.paths.config_dir / action.path

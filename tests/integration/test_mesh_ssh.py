@@ -23,11 +23,13 @@ import time
 import unittest
 from pathlib import Path
 
-from ryx.core.paths import resolve_paths
+from ryx.core.paths import mesh_files, resolve_paths
 from ryx.core.state import save_state
 from ryx.desktop import remote
-from ryx.network import mesh, mesh_tasks, panel_app
-from ryx.work.taskqueue import open_queue
+from ryx.network import access, mesh_tasks, pairing, panel_app, ssh, wire
+from ryx.network.errors import LinkError, MeshError
+from ryx.network.identity import create_identity, parse_public_key
+from ryx.network.mesh_tasks import open_queue
 from tests.helpers import REPO
 
 SSHD_CANDIDATES = ("/usr/sbin/sshd", "/usr/local/sbin/sshd", "/opt/homebrew/sbin/sshd")
@@ -71,7 +73,7 @@ class SshBase(unittest.TestCase):
         if not (sshd and shutil.which("ssh") and shutil.which("ssh-keygen")):
             self.skipTest("ssh, sshd ou ssh-keygen ausente")
         self.user = getpass.getuser()
-        if not mesh.USER_RE.match(self.user):
+        if not pairing.USER_RE.match(self.user):
             self.skipTest(f"usuário fora do formato aceito pelo mesh: {self.user!r}")
         tmp = tempfile.TemporaryDirectory(prefix="ryx-mesh-")
         self.addCleanup(tmp.cleanup)
@@ -81,9 +83,9 @@ class SshBase(unittest.TestCase):
         self.env_b = {"HOME": str(self.root / "b"), "RYX_HOME": str(self.root / "b" / "ryx")}
         self.paths_a = resolve_paths(self.env_a)
         self.paths_b = resolve_paths(self.env_b)
-        self.node_a = mesh.create_identity(self.paths_a)
-        self.node_b = mesh.create_identity(self.paths_b)
-        self.command = mesh.forced_command(
+        self.node_a = create_identity(self.paths_a)
+        self.node_b = create_identity(self.paths_b)
+        self.command = access.forced_command(
             {"RYX_HOME": self.env_a["RYX_HOME"], "PYTHONPATH": self.rpc_path}
         )
         self.host_key = self.root / "host_ed25519"
@@ -95,20 +97,20 @@ class SshBase(unittest.TestCase):
 
     def _pair_a_accepts_b(self):
         key = self.node_b.key
-        plan = mesh.plan_pair(self.paths_a, self.node_b.node_id, "b", key.line, key.fingerprint)
-        mesh.apply_pair(self.paths_a, self.paths_a.home, plan, self.command)
+        plan = pairing.plan_pair(self.paths_a, self.node_b.node_id, "b", key.line, key.fingerprint)
+        pairing.apply_pair(self.paths_a, self.paths_a.home, plan, self.command)
 
     def _pair_b_calls_a(self, host_key: str):
         key = self.node_a.key
-        endpoint = mesh.make_endpoint("127.0.0.1", self.port, self.user, host_key)
-        plan = mesh.plan_pair(
+        endpoint = pairing.make_endpoint("127.0.0.1", self.port, self.user, host_key)
+        plan = pairing.plan_pair(
             self.paths_b, self.node_a.node_id, "a", key.line, key.fingerprint, endpoint
         )
-        mesh.apply_pair(self.paths_b, self.paths_b.home, plan, self.command)
+        pairing.apply_pair(self.paths_b, self.paths_b.home, plan, self.command)
 
     def _start_sshd(self, sshd: str):
         config = self.root / "sshd_config"
-        authorized = mesh.authorized_keys_path(self.paths_a.home)
+        authorized = access.authorized_keys_path(self.paths_a.home)
         config.write_text(
             "\n".join(
                 [
@@ -159,14 +161,14 @@ class SshBase(unittest.TestCase):
 
     def _raw(self, payload: str, remote: str = "ryx-rpc") -> subprocess.CompletedProcess[str]:
         """ssh direto com a chave do B, para mandar o que um par hostil mandaria."""
-        endpoint = mesh.load_peers(self.paths_b)[self.node_a.node_id]["endpoint"]
-        argv = mesh.ssh_argv(self.paths_b, endpoint, self.node_a.node_id)[:-1] + [remote]
+        endpoint = pairing.load_peers(self.paths_b)[self.node_a.node_id]["endpoint"]
+        argv = ssh.ssh_argv(self.paths_b, endpoint, self.node_a.node_id)[:-1] + [remote]
         return subprocess.run(  # noqa: S603
             argv, input=payload, capture_output=True, text=True, timeout=30, check=False
         )
 
     def _message(self, kind: str = "ping") -> str:
-        return json.dumps(mesh.new_message(kind))
+        return json.dumps(wire.new_message(kind))
 
     def _sshd_log(self) -> str:
         return (self.root / "sshd.log").read_text(encoding="utf-8", errors="replace")
@@ -174,10 +176,10 @@ class SshBase(unittest.TestCase):
 
 class MeshSshTest(SshBase):
     def test_ping_e_status_pelo_ssh(self):
-        reply = mesh.call(self.paths_b, self.node_a.node_id, "ping")
+        reply = ssh.call(self.paths_b, self.node_a.node_id, "ping")
         self.assertTrue(reply["ok"], (reply, self._sshd_log()))
         self.assertEqual(reply["result"], {"pong": True})
-        status = mesh.call(self.paths_b, self.node_a.node_id, "status")
+        status = ssh.call(self.paths_b, self.node_a.node_id, "status")
         self.assertEqual(status["result"]["node_id"], self.node_a.node_id)
 
     def test_comando_pedido_pelo_par_e_ignorado(self):
@@ -208,12 +210,12 @@ class MeshSshTest(SshBase):
 
     def test_revogado_nao_entra_nem_com_a_linha_de_volta(self):
         # M2: revogar tira a linha (o ssh nem autentica)...
-        mesh.revoke(self.paths_a, self.paths_a.home, self.node_b.node_id, self.command)
-        with self.assertRaisesRegex(mesh.MeshError, "sem resposta válida"):
-            mesh.call(self.paths_b, self.node_a.node_id, "ping")
+        pairing.revoke(self.paths_a, self.paths_a.home, self.node_b.node_id, self.command)
+        with self.assertRaisesRegex(MeshError, "sem resposta válida"):
+            ssh.call(self.paths_b, self.node_a.node_id, "ping")
         # ...e, se alguém devolver a linha à mão, o RPC ainda recusa o par revogado.
-        line = mesh.authorized_line(self.node_b.node_id, self.node_b.key, self.command)
-        mesh.save_text_private(mesh.authorized_keys_path(self.paths_a.home), line + "\n")
+        line = access.authorized_line(self.node_b.node_id, self.node_b.key, self.command)
+        access.save_text_private(access.authorized_keys_path(self.paths_a.home), line + "\n")
         reply = json.loads(self._raw(self._message()).stdout)
         self.assertFalse(reply["ok"])
         self.assertEqual(reply["error"], "par não autorizado")
@@ -236,16 +238,16 @@ class MeshSshTest(SshBase):
         self.assertEqual(done["result"]["sha256"], hashlib.sha256(content).hexdigest())
         # A mesma chave de novo (resposta perdida): devolve o registro, sem segunda tarefa.
         body = {"key": key, "kind": "checksum", "args": args}
-        again = mesh.call(self.paths_b, peer, "submit", body=body)
+        again = ssh.call(self.paths_b, peer, "submit", body=body)
         self.assertEqual(again["result"]["result"], done["result"])
         self.assertEqual(len(open_queue(self.paths_a).list_tasks()), 1)
-        found = mesh.call(self.paths_b, peer, "capabilities")
+        found = ssh.call(self.paths_b, peer, "capabilities")
         self.assertEqual(found["result"]["task_kinds"], ["checksum"])
 
     def test_painel_pelo_tunel_e_so_a_porta_dele(self):
         """O túnel de verdade: recusa sem permissão, abre com ela e não alcança outra porta."""
         peer = self.node_a.node_id
-        with self.assertRaisesRegex(mesh.MeshError, "falta a permissão"):
+        with self.assertRaisesRegex(MeshError, "falta a permissão"):
             remote.Tunnel(self.paths_b, peer).open()
         with socketserver.TCPServer(("127.0.0.1", 0), _Hello) as panel_there:
             threading.Thread(target=panel_there.serve_forever, daemon=True).start()
@@ -255,7 +257,7 @@ class MeshSshTest(SshBase):
                 {"version": 1, "port": port, "session": "s" * 43},
             )
             mesh_tasks.grant(self.paths_a, self.node_b.node_id, mesh_tasks.PANEL)
-            mesh.reach_panel(
+            pairing.reach_panel(
                 self.paths_a, self.paths_a.home, self.node_b.node_id, port, self.command
             )
             tunnel = remote.Tunnel(self.paths_b, peer)
@@ -266,9 +268,9 @@ class MeshSshTest(SshBase):
             tunnel.close()
             self.assertFalse(tunnel.alive)
             # Outra porta do celular, com a mesma chave: o sshd fecha.
-            endpoint = mesh.load_peers(self.paths_b)[peer]["endpoint"]
+            endpoint = pairing.load_peers(self.paths_b)[peer]["endpoint"]
             here = remote.free_port()
-            argv = mesh.tunnel_argv(self.paths_b, endpoint, peer, here, self.port)
+            argv = ssh.tunnel_argv(self.paths_b, endpoint, peer, here, self.port)
             bad = subprocess.Popen(argv, stderr=subprocess.DEVNULL)  # noqa: S603
             self.addCleanup(self._stop, bad)
             self.assertEqual(self._hear(here), b"")
@@ -344,13 +346,13 @@ class MeshSshTest(SshBase):
         _keygen(other)
         self._pair_b_calls_a(other.with_suffix(".pub").read_text(encoding="utf-8"))
         _keygen(self.root / "no_m")
-        key = mesh.parse_public_key((self.root / "no_m.pub").read_text(encoding="utf-8"))
-        endpoint = mesh.make_endpoint("127.0.0.1", self.port, self.user, real)
-        plan = mesh.plan_pair(self.paths_b, "f" * 16, "m", key.line, key.fingerprint, endpoint)
-        mesh.apply_pair(self.paths_b, self.paths_b.home, plan, self.command)
-        with self.assertRaisesRegex(mesh.LinkError, "sem resposta válida"):
-            mesh.call(self.paths_b, self.node_a.node_id, "ping")
-        self.assertTrue(mesh.call(self.paths_b, "f" * 16, "ping")["ok"])
+        key = parse_public_key((self.root / "no_m.pub").read_text(encoding="utf-8"))
+        endpoint = pairing.make_endpoint("127.0.0.1", self.port, self.user, real)
+        plan = pairing.plan_pair(self.paths_b, "f" * 16, "m", key.line, key.fingerprint, endpoint)
+        pairing.apply_pair(self.paths_b, self.paths_b.home, plan, self.command)
+        with self.assertRaisesRegex(LinkError, "sem resposta válida"):
+            ssh.call(self.paths_b, self.node_a.node_id, "ping")
+        self.assertTrue(ssh.call(self.paths_b, "f" * 16, "ping")["ok"])
 
     def test_pasta_com_espaco_e_porcentagem_no_nome(self):
         """O ssh separa por espaço e troca `%x`; o caminho tem de ir inteiro."""
@@ -359,37 +361,37 @@ class MeshSshTest(SshBase):
             shutil.copytree(self.root / "b", home)
             paths = resolve_paths({"HOME": str(home), "RYX_HOME": str(home / "ryx")})
             with self.subTest(name=name):
-                self.assertTrue(mesh.call(paths, self.node_a.node_id, "ping")["ok"])
+                self.assertTrue(ssh.call(paths, self.node_a.node_id, "ping")["ok"])
 
     def test_known_hosts_antigo_continua_funcionando(self):
-        files = mesh.mesh_files(self.paths_b)
+        files = mesh_files(self.paths_b)
         line = self.host_key.with_suffix(".pub").read_text(encoding="utf-8").strip()
-        mesh.save_text_private(files.known_hosts, f"[127.0.0.1]:{self.port} {line}\n")
-        self.assertTrue(mesh.call(self.paths_b, self.node_a.node_id, "ping")["ok"])
+        access.save_text_private(files.known_hosts, f"[127.0.0.1]:{self.port} {line}\n")
+        self.assertTrue(ssh.call(self.paths_b, self.node_a.node_id, "ping")["ok"])
 
     def test_chave_antiga_nao_vale_pela_nova(self):
         # B1: A troca a chave de B, e a linha antiga volta ao authorized_keys.
-        target = mesh.authorized_keys_path(self.paths_a.home)
+        target = access.authorized_keys_path(self.paths_a.home)
         old = target.read_text(encoding="utf-8")
         _keygen(self.root / "nova")
-        key = mesh.parse_public_key((self.root / "nova.pub").read_text(encoding="utf-8"))
-        plan = mesh.plan_pair(self.paths_a, self.node_b.node_id, "b", key.line, key.fingerprint)
-        mesh.apply_pair(self.paths_a, self.paths_a.home, plan, self.command)
-        mesh.save_text_private(target, old)
+        key = parse_public_key((self.root / "nova.pub").read_text(encoding="utf-8"))
+        plan = pairing.plan_pair(self.paths_a, self.node_b.node_id, "b", key.line, key.fingerprint)
+        pairing.apply_pair(self.paths_a, self.paths_a.home, plan, self.command)
+        access.save_text_private(target, old)
         reply = json.loads(self._raw(self._message()).stdout)
         self.assertIn("pareie de novo", reply["error"])
         self.assertFalse(reply["ok"])
 
     def test_linha_antiga_sem_a_chave_e_recusada_ate_parear_de_novo(self):
-        target = mesh.authorized_keys_path(self.paths_a.home)
+        target = access.authorized_keys_path(self.paths_a.home)
         text = target.read_text(encoding="utf-8")
         start = text.index(" --key ")
         legacy = text[:start] + text[text.index('"', start) :]
-        mesh.save_text_private(target, legacy)
-        with self.assertRaisesRegex(mesh.LinkError, "pareie de novo"):
-            mesh.call(self.paths_b, self.node_a.node_id, "ping")
+        access.save_text_private(target, legacy)
+        with self.assertRaisesRegex(LinkError, "pareie de novo"):
+            ssh.call(self.paths_b, self.node_a.node_id, "ping")
         self._pair_a_accepts_b()
-        self.assertTrue(mesh.call(self.paths_b, self.node_a.node_id, "ping")["ok"])
+        self.assertTrue(ssh.call(self.paths_b, self.node_a.node_id, "ping")["ok"])
 
     def test_nada_do_no_volta_pelo_stderr(self):
         bad = json.loads(self._message())
@@ -407,12 +409,12 @@ class MeshSshTest(SshBase):
         # Sem confiar na primeira conexão: host key diferente da fixada no pareamento falha.
         other = self.root / "outra_host"
         _keygen(other)
-        files = mesh.mesh_files(self.paths_b)
-        other_key = mesh.parse_public_key(other.with_suffix(".pub").read_text(encoding="utf-8"))
-        alias = mesh.host_alias(self.node_a.node_id)
-        mesh.save_text_private(files.known_hosts, f"{alias} {other_key.line}\n")
-        with self.assertRaisesRegex(mesh.MeshError, "sem resposta válida"):
-            mesh.call(self.paths_b, self.node_a.node_id, "ping")
+        files = mesh_files(self.paths_b)
+        other_key = parse_public_key(other.with_suffix(".pub").read_text(encoding="utf-8"))
+        alias = access.host_alias(self.node_a.node_id)
+        access.save_text_private(files.known_hosts, f"{alias} {other_key.line}\n")
+        with self.assertRaisesRegex(MeshError, "sem resposta válida"):
+            ssh.call(self.paths_b, self.node_a.node_id, "ping")
 
 
 if __name__ == "__main__":

@@ -5,7 +5,7 @@ inclusive escutar só em `127.0.0.1`.
 
 ## Decisão
 
-1. **As ações vêm de uma lista fechada** (`panel_actions.py`). A página manda o nome da ação e os campos, nunca um comando. O programa é o
+1. **As ações vêm de uma lista fechada** (`dashboard/service/actions.py`). A página manda o nome da ação e os campos, nunca um comando. O programa é o
    próprio `ryx`, sem shell. O que grava simula primeiro, e confirmar exige o plano daquela simulação.
 2. **Fica só na CLI:** pedir segredo (`grok-set`, `colab-set`, `bot setup`), cadastrar programa, parear aparelho e restaurar backup.
 3. **Conversa com IA** fica na memória e some ao fechar. Sair do aparelho pede a marca em cada conversa.

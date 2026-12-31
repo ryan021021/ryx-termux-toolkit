@@ -8,7 +8,7 @@ import re
 import tomllib
 import unittest
 
-from ryx.cli import build_parser
+from ryx.core.commands import build_parser
 from ryx.core.registry import MODULE_NAMES, build_registry
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]

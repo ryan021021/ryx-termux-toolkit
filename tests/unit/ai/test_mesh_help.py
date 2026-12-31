@@ -11,10 +11,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from ryx.ai import mesh_help
 from ryx.ai.providers import ProviderError
 from ryx.core.locks import exclusive
-from ryx.network import mesh, mesh_help, mesh_tasks
-from ryx.network.mesh import LinkError, MeshError, RefusedError
+from ryx.network import access, mesh_tasks, pairing, wire
+from ryx.network.errors import LinkError, MeshError, RefusedError
 from ryx.work.scheduler import Facts
 from tests.helpers import make_ctx, write
 from tests.unit.network.test_mesh import fake_identity, key_line
@@ -47,18 +48,18 @@ class HelpCase(unittest.TestCase):
     def join(self, name, grant=True):
         ctx, _ = make_ctx(self.root / name)
         identity = fake_identity(ctx.paths)
-        plan = mesh.plan_pair(
+        plan = pairing.plan_pair(
             self.paths, identity.node_id, name, identity.key.line, identity.key.fingerprint
         )
-        mesh.apply_pair(self.paths, self.paths.home, plan, "cmd")
+        pairing.apply_pair(self.paths, self.paths.home, plan, "cmd")
         if grant:
             mesh_tasks.grant(self.paths, identity.node_id, mesh_tasks.HELP)
-        endpoint = mesh.make_endpoint("127.0.0.1", 22, "user", key_line())
-        back = mesh.plan_pair(
+        endpoint = pairing.make_endpoint("127.0.0.1", 22, "user", key_line())
+        back = pairing.plan_pair(
             ctx.paths, self.me.node_id, "celular", self.me.key.line, self.me.key.fingerprint,
             endpoint,
         )  # fmt: skip
-        mesh.apply_pair(ctx.paths, ctx.paths.home, back, None, calls_only=True)
+        pairing.apply_pair(ctx.paths, ctx.paths.home, back, None, calls_only=True)
         return identity.node_id, ctx.paths
 
     def take(self, peer, facts=STRONG, wait=0, models=("modelo",)):
@@ -233,7 +234,7 @@ class PermissionTest(HelpCase):
         self.assertEqual(mesh_help.helpers(self.paths, self.clock), [])
 
     def test_ajudar_nao_da_o_direito_de_mandar_tarefa(self):
-        peer = mesh.load_peers(self.paths)[self.pc]
+        peer = pairing.load_peers(self.paths)[self.pc]
         self.assertEqual(
             [kind for kind in mesh_tasks.granted(self.pc, peer) if kind != mesh_tasks.HELP], []
         )
@@ -344,13 +345,13 @@ class HelperTest(HelpCase):
 
 class CallOnlyTest(HelpCase):
     def test_par_so_para_chamar_nao_entra_aqui(self):
-        peer = mesh.load_peers(self.pc_paths)[self.me.node_id]
+        peer = pairing.load_peers(self.pc_paths)[self.me.node_id]
         self.assertTrue(peer["calls_only"])
-        self.assertFalse(mesh.receives(peer))
-        keys = mesh.authorized_keys_path(self.pc_paths.home)
+        self.assertFalse(access.receives(peer))
+        keys = access.authorized_keys_path(self.pc_paths.home)
         self.assertNotIn("ssh-ed25519", keys.read_text() if keys.exists() else "")
         message = json.dumps({"v": 1, "id": "a" * 32, "ts": int(time.time()), "type": "status"})
-        reply = mesh.handle_rpc(self.pc_paths, self.me.node_id, message.encode(), "1")
+        reply = wire.handle_rpc(self.pc_paths, self.me.node_id, message.encode(), "1")
         self.assertFalse(reply["ok"])
         self.assertIn("não autorizado", reply["error"])
 
@@ -358,9 +359,9 @@ class CallOnlyTest(HelpCase):
         ctx, _ = make_ctx(self.root / "novo")
         fake_identity(ctx.paths)
         key = self.me.key
-        plan = mesh.plan_pair(ctx.paths, self.me.node_id, "x", key.line, key.fingerprint)
+        plan = pairing.plan_pair(ctx.paths, self.me.node_id, "x", key.line, key.fingerprint)
         with self.assertRaisesRegex(MeshError, "precisa de endereço"):
-            mesh.apply_pair(ctx.paths, ctx.paths.home, plan, None, calls_only=True)
+            pairing.apply_pair(ctx.paths, ctx.paths.home, plan, None, calls_only=True)
 
 
 if __name__ == "__main__":

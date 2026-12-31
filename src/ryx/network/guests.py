@@ -19,7 +19,7 @@ from ryx.core.locks import exclusive
 from ryx.core.paths import Paths
 from ryx.core.state import save_state
 from ryx.network import mesh_tasks
-from ryx.work.taskqueue import TaskError
+from ryx.work.kinds import TaskError
 
 ENTRY_S = 60
 SESSION_S = 12 * 3600

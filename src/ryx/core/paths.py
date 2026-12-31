@@ -67,3 +67,45 @@ def find_resource(relative: str, paths: Paths, env: Mapping[str, str] | None = N
         if candidate.exists():
             return candidate
     return None
+
+
+@dataclass(frozen=True)
+class MeshFiles:
+    root: Path
+
+    @property
+    def key(self) -> Path:
+        return self.root / "id_ed25519"
+
+    @property
+    def pub(self) -> Path:
+        return self.root / "id_ed25519.pub"
+
+    @property
+    def node(self) -> Path:
+        return self.root / "node.json"
+
+    @property
+    def peers(self) -> Path:
+        return self.root / "peers.json"
+
+    @property
+    def nonces(self) -> Path:
+        return self.root / "nonces.json"
+
+    @property
+    def known_hosts(self) -> Path:
+        return self.root / "known_hosts"
+
+    @property
+    def lock(self) -> Path:
+        return self.root / "mesh.lock"
+
+
+def mesh_files(paths: Paths) -> MeshFiles:
+    return MeshFiles(paths.state_dir / "mesh")
+
+
+def agent_files(paths: Paths) -> Path:
+    """Onde a pessoa deixa os arquivos que os agentes podem ler."""
+    return paths.data_dir / "agentes" / "arquivos"

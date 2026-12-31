@@ -15,15 +15,21 @@ from unittest import mock
 
 from ryx.ai import accounts, colab, grok
 from ryx.core.outcome import UserError
+from ryx.core.paths import mesh_files
 from ryx.core.permissions import Risk
+from ryx.core.profiles import PROFILES
 from ryx.core.state import update_state
-from ryx.dashboard import panel_data
-from ryx.dashboard.panel_data import Service
+from ryx.dashboard.service import Service, base, gates, readings
+from ryx.dashboard.service.gates import packages_gate
+from ryx.dashboard.service.readings import LOG_LINES, LOG_TAIL_BYTES
 from ryx.host import upkeep
-from ryx.modules import automation, packages
-from ryx.network import mesh, mesh_tasks
+from ryx.modules import packages
+from ryx.network import mesh_tasks, ssh
+from ryx.network.mesh_tasks import open_queue
+from ryx.network.meshstore import save_peers
+from ryx.ops import routines
 from ryx.work import scheduler
-from ryx.work.taskqueue import TaskError, open_queue
+from ryx.work.kinds import TaskError
 from tests.helpers import make_ctx, write
 
 PEER = "a1b2c3d4e5f60718"
@@ -56,7 +62,7 @@ class PanelCase(unittest.TestCase):
     def add_peer(self, **extra):
         peer = {"name": "bancada", "key": KEY, "state": "AUTHORIZED", "fingerprint": "SHA256:x"}
         endpoint = {"host": "10.0.0.9", "port": 8022, "user": "u0", "host_key": KEY}
-        mesh.save_peers(self.ctx.paths, {PEER: {**peer, "endpoint": endpoint, **extra}})
+        save_peers(self.ctx.paths, {PEER: {**peer, "endpoint": endpoint, **extra}})
 
 
 class SnapshotTest(PanelCase):
@@ -73,9 +79,9 @@ class SnapshotTest(PanelCase):
 
     def test_medida_ausente_sai_como_nula_e_nao_como_zero(self):
         empty = self.root / "nada"
-        real = panel_data.measure_facts
+        real = readings.measure_facts
         with mock.patch.object(
-            panel_data,
+            readings,
             "measure_facts",
             lambda *args: real(*args, meminfo=empty, supply=empty),
         ):
@@ -121,7 +127,7 @@ class SnapshotTest(PanelCase):
     def test_lista_longa_diz_quantas_ficaram_de_fora(self):
         for _ in range(4):
             last = self.queued()
-        with mock.patch.object(panel_data, "LIST_LIMIT", 3):
+        with mock.patch.object(readings, "LIST_LIMIT", 3):
             tasks = self.service.snapshot()["tasks"]
         self.assertEqual((tasks["total"], len(tasks["items"])), (4, 3))
         self.assertEqual(tasks["items"][0]["id"], last)
@@ -165,11 +171,15 @@ class SnapshotTest(PanelCase):
         colab.save(self.ctx.paths, settings)
         grok.save(self.ctx.paths, grok.Settings("xai-" + "a" * 40))
         with (
-            mock.patch.object(mesh, "call", side_effect=AssertionError("rede")),
-            mock.patch("ryx.ai.providers.Grok.probe", side_effect=AssertionError("grok")),
-            mock.patch("ryx.ai.providers.Colab.probe", side_effect=AssertionError("colab")),
-            mock.patch("ryx.ai.providers.LlamaServer.probe", side_effect=AssertionError("llama")),
-            mock.patch("ryx.ai.providers.ClaudeCode.probe", side_effect=AssertionError("claude")),
+            mock.patch.object(ssh, "call", side_effect=AssertionError("rede")),
+            mock.patch("ryx.ai.adapters.grok.Grok.probe", side_effect=AssertionError("grok")),
+            mock.patch("ryx.ai.adapters.colab.Colab.probe", side_effect=AssertionError("colab")),
+            mock.patch(
+                "ryx.ai.adapters.llama.LlamaServer.probe", side_effect=AssertionError("llama")
+            ),
+            mock.patch(
+                "ryx.ai.adapters.claude.ClaudeCode.probe", side_effect=AssertionError("claude")
+            ),
         ):
             found = self.service.snapshot()
         states = {item["name"]: item["state"] for item in found["ai"]["adapters"]}
@@ -185,7 +195,7 @@ class SnapshotTest(PanelCase):
 
     def test_secao_ilegivel_vira_erro_e_nao_vazio(self):
         write(self.queue.path, "{")
-        write(mesh.mesh_files(self.ctx.paths).peers, "[]")
+        write(mesh_files(self.ctx.paths).peers, "[]")
         found = self.service.snapshot()
         self.assertEqual(found["tasks"]["status"], "error")
         self.assertNotIn("items", found["tasks"])
@@ -208,7 +218,7 @@ class SnapshotTest(PanelCase):
         self.assertIn("lista de tarefas inválida", tasks["detail"])  # o mesmo aviso da CLI
 
     def test_erro_inesperado_na_leitura_nao_vaza_detalhe(self):
-        with mock.patch.object(panel_data, "read_tasks", side_effect=KeyError("segredo")):
+        with mock.patch.object(readings, "read_tasks", side_effect=KeyError("segredo")):
             tasks = self.service.snapshot()["tasks"]
         self.assertEqual(
             (tasks["status"], tasks["detail"]), ("error", "dado com formato inesperado")
@@ -218,20 +228,20 @@ class SnapshotTest(PanelCase):
         lines = [f"linha {n}" for n in range(9000)] + [f"token={SECRET}", "\x1b[31mvermelho\u202e"]
         write(self.ctx.paths.log_file, "\n".join(lines) + "\n")
         log = self.service.snapshot()["log"]
-        self.assertEqual(len(log["lines"]), panel_data.LOG_LINES)
+        self.assertEqual(len(log["lines"]), LOG_LINES)
         self.assertNotIn(SECRET, json.dumps(log))
         self.assertEqual(log["lines"][-1], "vermelho?")
 
     def test_linha_de_log_cortada_no_comeco_nao_aparece(self):
-        write(self.ctx.paths.log_file, "token=" + "z" * panel_data.LOG_TAIL_BYTES + "\nfim\n")
+        write(self.ctx.paths.log_file, "token=" + "z" * LOG_TAIL_BYTES + "\nfim\n")
         self.assertEqual(self.service.snapshot()["log"]["lines"], ["fim"])
 
     def test_medida_repetida_usa_a_guardada_ate_vencer(self):
-        with mock.patch.object(panel_data, "measure", wraps=panel_data.measure) as measure:
+        with mock.patch.object(readings, "measure", wraps=readings.measure) as measure:
             self.service.snapshot()
             self.service.snapshot()
             self.assertEqual(measure.call_count, 1)
-            self.now += panel_data.MEASURE_TTL_S + 1
+            self.now += base.MEASURE_TTL_S + 1
             self.service.snapshot()
             self.assertEqual(measure.call_count, 2)
 
@@ -251,9 +261,9 @@ class SnapshotTest(PanelCase):
             found = self.service.snapshot()
             return found["health"]["result"], found["renewing"]
 
-        with mock.patch.object(panel_data, "measure", slow):
+        with mock.patch.object(readings, "measure", slow):
             self.assertEqual(seen(), (0, False))
-            self.now += panel_data.MEASURE_TTL_S + 1
+            self.now += base.MEASURE_TTL_S + 1
             self.assertEqual(seen(), (0, True))  # não esperou a medida lenta
             self.assertEqual(seen()[0], 0)  # nem abriu uma terceira
             go.set()
@@ -263,7 +273,7 @@ class SnapshotTest(PanelCase):
                     break
                 time.sleep(0.01)
             self.assertEqual(seen(), (1, False))
-            self.now += panel_data.STALE_S + 1
+            self.now += base.STALE_S + 1
             self.assertEqual(seen()[0], 2)  # velha demais: espera a nova
 
     def test_loja_diz_desligado_quando_ninguem_ligou(self):
@@ -277,16 +287,16 @@ class PolicyTest(PanelCase):
         write(self.ctx.paths.user_config, text)
 
     def policy(self, **facts):
-        base = dict.fromkeys(scheduler.Facts().as_dict())
-        with mock.patch.object(panel_data, "measure_node", lambda _ctx: {**base, **facts}):
-            self.now += panel_data.MEASURE_TTL_S + 1
+        empty = dict.fromkeys(scheduler.Facts().as_dict())
+        with mock.patch.object(readings, "measure_node", lambda _ctx: {**empty, **facts}):
+            self.now += base.MEASURE_TTL_S + 1
             return self.service.snapshot()["policy"]
 
     def test_limites_do_perfil_que_esta_na_config(self):
         self.assertEqual(self.policy(mem_total_mb=8000)["profile"], "personal")
         self.config('[worker]\nprofile = "worker"\n[ai]\nclaude_max_usd = 0.25\n')
         found = self.policy(mem_total_mb=8000, mobile=True)
-        wanted = scheduler.PROFILES["worker"]
+        wanted = PROFILES["worker"]
         self.assertEqual(found["limits"], {name: getattr(wanted, name) for name in found["limits"]})
         self.assertIn("max_open_tasks", found["limits"])
         self.assertEqual((found["tightened"], found["mobile"]), (False, True))
@@ -311,11 +321,11 @@ class PolicyTest(PanelCase):
 
     def routines(self, **budget):
         """O que o painel diz de `backup-config` com esse orçamento."""
-        old = automation.ROUTINES["backup-config"]
+        old = routines.ROUTINES["backup-config"]
         new = replace(old, budget=replace(old.budget, **budget))
-        with mock.patch.dict(automation.ROUTINES, {old.name: new}):
+        with mock.patch.dict(routines.ROUTINES, {old.name: new}):
             items = self.service.snapshot()["routines"]["items"]
-        self.assertEqual([item["name"] for item in items], list(automation.ROUTINES))
+        self.assertEqual([item["name"] for item in items], list(routines.ROUTINES))
         return next(item for item in items if item["name"] == old.name)
 
     def test_rotina_traz_o_orcamento_inteiro(self):
@@ -335,14 +345,14 @@ class PolicyTest(PanelCase):
         self.assertFalse(self.routines(require_confirmation=False)["needs_yes"])
         self.assertTrue(self.routines(require_confirmation=True)["needs_yes"])
         for item in self.service.snapshot()["routines"]["items"]:
-            if automation.ROUTINES[item["name"]].risk is Risk.SENSITIVE:
+            if routines.ROUTINES[item["name"]].risk is Risk.SENSITIVE:
                 self.assertTrue(item["needs_yes"], item["name"])
 
     def test_rotina_desligada_ou_em_pausa_traz_o_motivo_da_cli(self):
         off = self.routines(enabled=False)
         self.assertFalse(off["enabled"])
         self.assertIn("desligada", off["refusal"])
-        run = {"last_run_at": automation._now()}
+        run = {"last_run_at": routines._now()}
         update_state(
             self.ctx.paths.state_file,
             lambda state: state["automation"].update({"backup-config": run}),
@@ -356,19 +366,17 @@ class PolicyTest(PanelCase):
 
     def test_tomada_e_medida_uma_vez_por_janela(self):
         reply = (None, "sem medida")
-        with mock.patch.object(
-            automation.capabilities, "read_charging", return_value=reply
-        ) as read:
+        with mock.patch.object(routines.capabilities, "read_charging", return_value=reply) as read:
             for _ in range(2):
                 self.assertIn("exige carregador", self.routines(require_charging=True)["refusal"])
             self.assertEqual(read.call_count, 1)
-            self.now += panel_data.MEASURE_TTL_S + 1
+            self.now += base.MEASURE_TTL_S + 1
             self.routines(require_charging=True)
             self.assertEqual(read.call_count, 2)
 
     def test_abrir_nao_roda_rotina_nem_grava(self):
         before = tree(self.root)
-        with mock.patch.object(automation, "_execute", side_effect=AssertionError("rodou")):
+        with mock.patch.object(routines, "_execute", side_effect=AssertionError("rodou")):
             found = self.service.snapshot()
         self.assertEqual(found["routines"]["status"], "ok")
         self.assertEqual(tree(self.root), before)
@@ -448,7 +456,7 @@ class CompatibilityTest(PanelCase):
 
     def test_no_termux_nao_abre_conexao_com_o_sshd(self):
         self.use(is_termux=True)
-        with mock.patch("ryx.modules.server.run_checks", side_effect=AssertionError("conexão")):
+        with mock.patch("ryx.host.sshd.run_checks", side_effect=AssertionError("conexão")):
             self.assertIn("Manter serviços de pé", self.gates())
 
     def test_instalar_pacotes_segue_a_mesma_condicao_do_comando(self):
@@ -469,12 +477,12 @@ class CompatibilityTest(PanelCase):
                         accepted = True
                     except UserError:
                         accepted = False
-                    self.assertEqual(panel_data._packages_gate(self.ctx)[0], accepted)
+                    self.assertEqual(packages_gate(self.ctx)[0], accepted)
 
     def test_sem_flock_e_sem_sigalrm_fica_bloqueado(self):
         with (
-            mock.patch.object(panel_data.locks, "KERNEL_LOCK", False),
-            mock.patch.object(panel_data, "signal", object()),
+            mock.patch.object(gates.locks, "KERNEL_LOCK", False),
+            mock.patch.object(gates, "signal", object()),
         ):
             found = self.gates()
         self.assertFalse(found["Limite de tempo das rotinas"][0])
@@ -543,7 +551,7 @@ class CancelTest(PanelCase):
         task_id = self.queued()
         plan = self.service.cancel(task_id, None)["plan"]
         denied = mock.Mock(execute=False, reason="negado")
-        with mock.patch("ryx.modules.tasks.decide", return_value=denied) as decide:
+        with mock.patch("ryx.ops.queue.decide", return_value=denied) as decide:
             self.service.cancel(task_id, plan)
         decide.assert_called_once()
         self.assertEqual(self.state(task_id), "QUEUED")

@@ -17,10 +17,14 @@ from unittest import mock
 
 from ryx.core.locks import exclusive
 from ryx.core.outcome import UserError
+from ryx.core.paths import mesh_files
 from ryx.host import backup
 from ryx.modules import node, tasks
-from ryx.network import mesh, mesh_tasks
+from ryx.network import mesh_tasks, pairing, ssh, wire
+from ryx.network.errors import LinkError, MeshBusy, MeshError
+from ryx.network.identity import parse_public_key
 from ryx.work import taskqueue
+from ryx.work.kinds import KINDS, Kind, TaskError
 from ryx.work.scheduler import HEAVY, Facts, Requirements
 from tests.helpers import make_ctx, write
 from tests.unit.network.test_mesh import NOW, fake_identity, key_line
@@ -46,31 +50,33 @@ class Base(unittest.TestCase):
         self.a, self.b = self.ctx_a.paths, self.ctx_b.paths
         self.id_a, self.id_b = fake_identity(self.a), fake_identity(self.b)
         self.pair_b_accepts_a()
-        endpoint = mesh.make_endpoint("127.0.0.1", 22, "user", key_line())
+        endpoint = pairing.make_endpoint("127.0.0.1", 22, "user", key_line())
         key = self.id_b.key
-        plan = mesh.plan_pair(self.a, self.id_b.node_id, "b", key.line, key.fingerprint, endpoint)
-        mesh.apply_pair(self.a, self.a.home, plan, "cmd")
+        plan = pairing.plan_pair(
+            self.a, self.id_b.node_id, "b", key.line, key.fingerprint, endpoint
+        )
+        pairing.apply_pair(self.a, self.a.home, plan, "cmd")
         write(self.b.config_dir / "config.toml", CONTENT)
         self.now = NOW
         self.facts = GOOD
         self.cut: str | None = None
         self.delivered = 0
         self.executions = 0
-        real = taskqueue.KINDS["checksum"]
+        real = KINDS["checksum"]
 
         def execute(base, args):
             self.executions += 1
             return real.execute(base, args)
 
         self.kind = replace(real, execute=execute)
-        patcher = mock.patch.dict(taskqueue.KINDS, {"checksum": self.kind})
+        patcher = mock.patch.dict(KINDS, {"checksum": self.kind})
         patcher.start()
         self.addCleanup(patcher.stop)
 
     def pair_b_accepts_a(self):
         key = self.id_a.key
-        plan = mesh.plan_pair(self.b, self.id_a.node_id, "a", key.line, key.fingerprint)
-        mesh.apply_pair(self.b, self.b.home, plan, "cmd")
+        plan = pairing.plan_pair(self.b, self.id_a.node_id, "a", key.line, key.fingerprint)
+        pairing.apply_pair(self.b, self.b.home, plan, "cmd")
 
     def clock(self):
         return self.now
@@ -89,10 +95,10 @@ class Base(unittest.TestCase):
 
     def receive(self, raw: bytes):
         handlers = mesh_tasks.handlers(self.b, "0.1.0", False, measure=self.measure)
-        return mesh.handle_rpc(self.b, self.id_a.node_id, raw, "0.1.0", self.clock, handlers)
+        return wire.handle_rpc(self.b, self.id_a.node_id, raw, "0.1.0", self.clock, handlers)
 
     def caller(self, paths, peer_id, kind, now, body=None):
-        return mesh.call(paths, peer_id, kind, self.runner, now, body)
+        return ssh.call(paths, peer_id, kind, self.runner, now, body)
 
     def grant(self):
         mesh_tasks.grant(self.b, self.id_a.node_id, "checksum")
@@ -108,10 +114,10 @@ class Base(unittest.TestCase):
 
     def submit_raw(self, **changes):
         body = {"key": secrets.token_hex(16), "kind": "checksum", "args": ARGS, **changes}
-        return self.receive(json.dumps(mesh.new_message("submit", self.clock, body)).encode())
+        return self.receive(json.dumps(wire.new_message("submit", self.clock, body)).encode())
 
     def queue_b(self):
-        return taskqueue.open_queue(self.b)
+        return mesh_tasks.open_queue(self.b)
 
 
 class PermissaoTest(Base):
@@ -126,7 +132,7 @@ class PermissaoTest(Base):
         self.assertTrue(self.submit_raw()["ok"])
         mesh_tasks.deny(self.b, self.id_a.node_id, "checksum")
         self.assertIn("não liberada", self.submit_raw()["error"])
-        with self.assertRaisesRegex(mesh.MeshError, "não está liberado"):
+        with self.assertRaisesRegex(MeshError, "não está liberado"):
             mesh_tasks.deny(self.b, self.id_a.node_id, "checksum")
 
     def test_revogar_ou_parear_de_novo_apaga_a_liberacao(self):
@@ -134,13 +140,13 @@ class PermissaoTest(Base):
         self.pair_b_accepts_a()
         self.assertFalse(self.submit_raw()["ok"])
         self.grant()
-        mesh.revoke(self.b, self.b.home, self.id_a.node_id, "cmd")
-        self.assertNotIn("grants", mesh.load_peers(self.b)[self.id_a.node_id])
+        pairing.revoke(self.b, self.b.home, self.id_a.node_id, "cmd")
+        self.assertNotIn("grants", pairing.load_peers(self.b)[self.id_a.node_id])
         self.assertEqual(self.submit_raw()["error"], "par não autorizado")
 
     def test_liberacao_e_presa_ao_par_a_chave_e_ao_protocolo(self):
         self.grant()
-        peers = mesh.load_peers(self.b)
+        peers = pairing.load_peers(self.b)
         peer = peers[self.id_a.node_id]
         self.assertEqual(mesh_tasks.granted(self.id_a.node_id, peer), ["checksum"])
         self.assertEqual(mesh_tasks.granted("0" * 16, peer), [])
@@ -148,7 +154,7 @@ class PermissaoTest(Base):
             mesh_tasks.granted(self.id_a.node_id, {**peer, "key": key_line()}),
             [],
         )
-        with mock.patch.object(mesh, "MESH_VERSION", 2):
+        with mock.patch.object(mesh_tasks, "MESH_VERSION", 2):
             self.assertEqual(mesh_tasks.granted(self.id_a.node_id, peer), [])
         for broken in (None, [], {"checksum": True}, {"checksum": "x"}):
             with self.subTest(broken=broken):
@@ -156,15 +162,15 @@ class PermissaoTest(Base):
                 self.assertEqual(mesh_tasks.granted(self.id_a.node_id, bad), [])
 
     def test_tipo_com_efeito_nunca_e_remoto(self):
-        effect = taskqueue.Kind("apagar", 1, 60, dict, lambda _r, _a: {})
-        with mock.patch.dict(taskqueue.KINDS, {"apagar": effect}):
-            with self.assertRaises(mesh.MeshError):
+        effect = Kind("apagar", 1, 60, dict, lambda _r, _a: {})
+        with mock.patch.dict(KINDS, {"apagar": effect}):
+            with self.assertRaises(MeshError):
                 mesh_tasks.grant(self.b, self.id_a.node_id, "apagar")
-            with self.assertRaisesRegex(taskqueue.TaskError, "tem efeito"):
+            with self.assertRaisesRegex(TaskError, "tem efeito"):
                 self.queue_b().submit_remote("p", "k", "apagar", {})
 
     def test_liberar_par_desconhecido(self):
-        with self.assertRaises(mesh.MeshError):
+        with self.assertRaises(MeshError):
             mesh_tasks.grant(self.b, "0" * 16, "checksum")
 
 
@@ -193,9 +199,9 @@ class RecebeTest(Base):
         self.assertEqual(self.executions, 0)
 
     def test_ping_com_body_e_submit_sem_body_sao_recusados(self):
-        ping = mesh.new_message("ping", self.clock, {"x": 1})
+        ping = wire.new_message("ping", self.clock, {"x": 1})
         self.assertIn("não leva body", self.receive(json.dumps(ping).encode())["error"])
-        bare = mesh.new_message("submit", self.clock)
+        bare = wire.new_message("submit", self.clock)
         self.assertIn("precisa ter exatamente", self.receive(json.dumps(bare).encode())["error"])
 
     def test_link_simbolico_nao_escapa_da_pasta_de_config(self):
@@ -275,7 +281,7 @@ class RecebeTest(Base):
         self.assertIn("sem espaço", reply["error"])
 
     def test_capacidades_sem_evidencia(self):
-        message = json.dumps(mesh.new_message("capabilities", self.clock)).encode()
+        message = json.dumps(wire.new_message("capabilities", self.clock)).encode()
         result = self.receive(message)["result"]
         self.assertEqual(result["task_kinds"], ["checksum"])
         self.assertEqual(result["capabilities"]["runtime.python"], "SUPPORTED")
@@ -294,7 +300,7 @@ class RecebeTest(Base):
         self.assertTrue(self.submit_raw()["ok"])
         # Perfil pessoal nega tarefa pesada (M7): repetir não adianta.
         heavy = replace(self.kind, needs=Requirements(HEAVY))
-        with mock.patch.dict(taskqueue.KINDS, {"checksum": heavy}):
+        with mock.patch.dict(KINDS, {"checksum": heavy}):
             reply = self.submit_raw()
         self.assertIn("não aceita tarefa pesada", reply["error"])
         self.assertNotIn("retry", reply)
@@ -321,8 +327,8 @@ class RecebeTest(Base):
 
     def test_no_sem_atendentes_recusa_submit(self):
         body = {"key": "0" * 32, "kind": "checksum", "args": ARGS}
-        raw = json.dumps(mesh.new_message("submit", self.clock, body)).encode()
-        reply = mesh.handle_rpc(self.b, self.id_a.node_id, raw, "0.1.0", self.clock)
+        raw = json.dumps(wire.new_message("submit", self.clock, body)).encode()
+        reply = wire.handle_rpc(self.b, self.id_a.node_id, raw, "0.1.0", self.clock)
         self.assertIn("não atende", reply["error"])
 
 
@@ -407,7 +413,7 @@ class FilaDeSaidaTest(Base):
         key = self.enqueue()
 
         def late(paths, peer_id, kind, now, body=None):
-            return mesh.call(paths, peer_id, kind, self.runner, lambda: now() - 500, body)
+            return ssh.call(paths, peer_id, kind, self.runner, lambda: now() - 500, body)
 
         item, answered = mesh_tasks.deliver(self.a, key, self.clock, late)
         self.assertEqual((item["state"], answered), ("PENDING", False))
@@ -489,7 +495,7 @@ class FilaDeSaidaTest(Base):
         with mock.patch.object(mesh_tasks, "OUTBOX_PENDING_LIMIT", 2):
             self.enqueue()
             self.enqueue()
-            with self.assertRaisesRegex(mesh.MeshError, "cheia"):
+            with self.assertRaisesRegex(MeshError, "cheia"):
                 self.enqueue()
         self.sync()
         with mock.patch.object(mesh_tasks, "OUTBOX_HISTORY", 1):
@@ -498,26 +504,26 @@ class FilaDeSaidaTest(Base):
         self.assertEqual(states, ["SUCCEEDED", "PENDING"])
 
     def test_pedido_invalido_nem_entra(self):
-        with self.assertRaises(mesh.MeshError):
+        with self.assertRaises(MeshError):
             self.enqueue({"path": "../x"})
-        with self.assertRaises(mesh.MeshError):
+        with self.assertRaises(MeshError):
             mesh_tasks.enqueue(self.a, "0" * 16, "checksum", ARGS, self.clock)
-        with self.assertRaisesRegex(mesh.MeshError, "sem endereço"):
+        with self.assertRaisesRegex(MeshError, "sem endereço"):
             mesh_tasks.enqueue(self.b, self.id_a.node_id, "checksum", ARGS, self.clock)
         self.assertEqual(mesh_tasks.load_outbox(self.a), [])
 
     def test_par_revogado_deste_lado_vira_falha(self):
         key = self.enqueue()
-        mesh.revoke(self.a, self.a.home, self.id_b.node_id, "cmd")
+        pairing.revoke(self.a, self.a.home, self.id_b.node_id, "cmd")
         self.assertEqual(self.deliver(key)[0]["state"], "FAILED")
         self.assertEqual(self.delivered, 0)
 
     def test_outbox_corrompida_e_erro_claro(self):
-        path = mesh.mesh_files(self.a).root / "outbox.json"
+        path = mesh_files(self.a).root / "outbox.json"
         for text in ("{", '{"version": 9, "items": []}', '{"version": 1, "items": [{}]}'):
             with self.subTest(text=text):
                 path.write_text(text, encoding="utf-8")
-                with self.assertRaises(mesh.MeshError):
+                with self.assertRaises(MeshError):
                     mesh_tasks.load_outbox(self.a)
 
 
@@ -529,7 +535,7 @@ class FalhaTest(Base):
         self.grant()
 
     def mesh_file(self, name):
-        return mesh.mesh_files(self.a).root / name
+        return mesh_files(self.a).root / name
 
     def test_registro_de_presenca_estragado_nao_estraga_o_pedido(self):
         for text in ("{", "[]", '{"version": 1, "items": {"x": 3}}'):
@@ -546,7 +552,7 @@ class FalhaTest(Base):
         peers = self.mesh_file("peers.json")
         good = peers.read_text(encoding="utf-8")
         peers.write_text(good[:40], encoding="utf-8")
-        with self.assertRaisesRegex(mesh.MeshError, "peers.json"):
+        with self.assertRaisesRegex(MeshError, "peers.json"):
             self.sync()
         self.assertEqual([i["state"] for i in mesh_tasks.load_outbox(self.a)], ["PENDING"] * 2)
         peers.write_text(good, encoding="utf-8")
@@ -560,7 +566,7 @@ class FalhaTest(Base):
                 raise problem
             real(paths, name, items)
 
-        for problem in (OSError(28, "sem espaço"), mesh.MeshBusy("mesh ocupado")):
+        for problem in (OSError(28, "sem espaço"), MeshBusy("mesh ocupado")):
             with (
                 self.subTest(problem=problem),
                 mock.patch.object(mesh_tasks, "_save_store", save),
@@ -572,7 +578,7 @@ class FalhaTest(Base):
 
     def test_problema_deste_no_nao_queima_os_pedidos(self):
         """Sem ssh (no meio de um pkg upgrade) ou com a chave estragada, nada saiu daqui."""
-        files = mesh.mesh_files(self.a)
+        files = mesh_files(self.a)
 
         def no_ssh(*_args, **_kwargs):
             raise FileNotFoundError("ssh")
@@ -600,7 +606,7 @@ class FalhaTest(Base):
             keys = [self.enqueue(), self.enqueue()]
             undo = apply()
             with self.subTest(name=name):
-                with self.assertRaises(mesh.MeshError):
+                with self.assertRaises(MeshError):
                     self.sync()
                 waiting = [i for i in mesh_tasks.load_outbox(self.a) if i["state"] == "PENDING"]
                 self.assertEqual([i["key"] for i in waiting], keys)
@@ -689,13 +695,13 @@ class FalhaTest(Base):
         self.submit_raw()
         put_back = self.restore(self.b, ["mesh/nonces.json"])
         body = {"key": secrets.token_hex(16), "kind": "checksum", "args": ARGS}
-        raw = json.dumps(mesh.new_message("submit", self.clock, body)).encode()
+        raw = json.dumps(wire.new_message("submit", self.clock, body)).encode()
         self.assertTrue(self.receive(raw)["ok"])
         self.assertIn("replay", self.receive(raw)["error"])
         put_back()
         self.assertTrue(self.receive(raw)["ok"])
         self.assertEqual(self.executions, 2)  # uma por chave, não três
-        self.now += mesh.CLOCK_SKEW_S + 1
+        self.now += wire.CLOCK_SKEW_S + 1
         self.assertIn("janela de tempo", self.receive(raw)["error"])
 
 
@@ -705,9 +711,7 @@ class RevogaTest(Base):
     def setUp(self):
         super().setUp()
         self.grant()
-        self.kinds = mock.patch.dict(
-            taskqueue.KINDS, {"checksum": replace(self.kind, execute=self.flaky)}
-        )
+        self.kinds = mock.patch.dict(KINDS, {"checksum": replace(self.kind, execute=self.flaky)})
 
     def flaky(self, _root, _args):
         self.executions += 1
@@ -737,7 +741,7 @@ class RevogaTest(Base):
             taskqueue.TaskQueue, "cancel_remote", side_effect=taskqueue.TaskBusy("ocupada")
         )
         self.leave_queued()
-        with busy, self.assertRaisesRegex(mesh.MeshError, "continuam na fila"):
+        with busy, self.assertRaisesRegex(MeshError, "continuam na fila"):
             mesh_tasks.deny(self.b, self.id_a.node_id, "checksum")
         mesh_tasks.deny(self.b, self.id_a.node_id, "checksum")
         self.assertEqual(self.states(), ["CANCELLED"])
@@ -749,13 +753,13 @@ class RevogaTest(Base):
         done = mesh_tasks.revoke(self.b, self.b.home, self.id_a.node_id, "cmd")
         self.assertEqual((done.cancelled, done.problem), (1, None))
         self.assertEqual(self.queue_b().open_count(), 0)
-        with self.assertRaisesRegex(mesh.MeshError, "já revogado"):
+        with self.assertRaisesRegex(MeshError, "já revogado"):
             mesh_tasks.revoke(self.b, self.b.home, self.id_a.node_id, "cmd")
 
     def test_tarefa_de_par_revogado_nao_roda_mesmo_que_tenha_ficado(self):
         self.leave_queued()
         before = self.executions
-        mesh.revoke(self.b, self.b.home, self.id_a.node_id, "cmd")  # sem limpar a fila
+        pairing.revoke(self.b, self.b.home, self.id_a.node_id, "cmd")  # sem limpar a fila
         (task,) = self.queue_b().run_pending()
         self.assertEqual((task["state"], self.executions), ("CANCELLED", before))
         self.assertIn("liberação", task["error"])
@@ -763,7 +767,7 @@ class RevogaTest(Base):
     def test_pares_ilegiveis_nao_rodam_nem_apagam_a_tarefa(self):
         self.leave_queued()
         before = self.executions
-        mesh.mesh_files(self.b).peers.write_text("{", encoding="utf-8")
+        mesh_files(self.b).peers.write_text("{", encoding="utf-8")
         self.assertEqual(self.queue_b().run_pending(), [])
         self.assertEqual((self.states(), self.executions), (["QUEUED"], before))
 
@@ -771,14 +775,14 @@ class RevogaTest(Base):
         write(self.b.state_dir / taskqueue.QUEUE_FILE, "{")
         done = mesh_tasks.revoke(self.b, self.b.home, self.id_a.node_id, "cmd")
         self.assertIn("continuam na fila", done.problem)
-        self.assertEqual(mesh.load_peers(self.b)[self.id_a.node_id]["state"], "REVOKED")
+        self.assertEqual(pairing.load_peers(self.b)[self.id_a.node_id]["state"], "REVOKED")
 
     def test_revogar_no_meio_do_pedido_impede_a_execucao(self):
         def deny():
             mesh_tasks.deny(self.b, self.id_a.node_id, "checksum")
 
         def revoke():
-            mesh.revoke(self.b, self.b.home, self.id_a.node_id, "cmd")
+            pairing.revoke(self.b, self.b.home, self.id_a.node_id, "cmd")
 
         real = self.measure
         for cut in (deny, revoke):
@@ -807,10 +811,10 @@ class ParHostilTest(Base):
         super().setUp()
         self.grant()
         self.bad = "f" * 16
-        endpoint = mesh.make_endpoint("127.0.0.1", 23, "user", key_line())
-        key = mesh.parse_public_key(key_line())
-        plan = mesh.plan_pair(self.a, self.bad, "mau", key.line, key.fingerprint, endpoint)
-        mesh.apply_pair(self.a, self.a.home, plan, "cmd")
+        endpoint = pairing.make_endpoint("127.0.0.1", 23, "user", key_line())
+        key = parse_public_key(key_line())
+        plan = pairing.plan_pair(self.a, self.bad, "mau", key.line, key.fingerprint, endpoint)
+        pairing.apply_pair(self.a, self.a.home, plan, "cmd")
         self.asked = 0
 
     def queue_up(self, count):
@@ -869,7 +873,7 @@ class PresencaTest(Base):
         self.now += mesh_tasks.PRESENCE_TTL_S + 1
         self.assertEqual(self.state(), ("UNKNOWN", 121))
         self.cut = "ida"
-        with self.assertRaises(mesh.LinkError):
+        with self.assertRaises(LinkError):
             self.ping()
         self.assertEqual(self.state(), ("OFFLINE", 121))
         self.now += mesh_tasks.PRESENCE_TTL_S + 1
@@ -900,7 +904,7 @@ class CliTest(Base):
         for flags in ({}, {"apply": True}):
             self.run_a("grant", self.ctx_b, peer_id=self.id_a.node_id, **flags)
         self.assertEqual(mesh_tasks.load_outbox(self.a), [])
-        self.assertNotIn("grants", mesh.load_peers(self.b)[self.id_a.node_id])
+        self.assertNotIn("grants", pairing.load_peers(self.b)[self.id_a.node_id])
         self.assertEqual(self.delivered, 0)
         self.assertTrue(all("[simulação]" in line for line in self.lines + self.lines_b))
 

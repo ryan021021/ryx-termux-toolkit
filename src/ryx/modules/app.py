@@ -9,7 +9,7 @@ import subprocess  # noqa: S404
 from ryx.core.outcome import UserError, add_apply_flags
 from ryx.core.permissions import Risk, decide
 from ryx.core.registry import Context, ModuleSpec
-from ryx.modules import server
+from ryx.host import device, hosting
 from ryx.network import panel_app
 
 SPEC = ModuleSpec("app", "O painel como app no celular, sempre no ar")
@@ -28,7 +28,7 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
 
 def _up(ctx: Context) -> bool:
     found = panel_app.load(ctx.paths)
-    return found is not None and server.port_open(found[0])
+    return found is not None and device.port_open(found[0])
 
 
 def _open(ctx: Context, browser: bool) -> int:
@@ -64,8 +64,8 @@ def run(args: argparse.Namespace, ctx: Context) -> int:
         return 0
     if args.action == "install":
         notes = ["abre só neste aparelho, em 127.0.0.1", "só entra quem abrir com ryx app open"]
-        command, home = server.own_command("panel", "--app"), ctx.paths.home
-        if server.host(ctx, panel_app.SERVICE, command, home, args.apply, args.yes, notes):
+        command, home = hosting.own_command("panel", "--app"), ctx.paths.home
+        if hosting.host(ctx, panel_app.SERVICE, command, home, args.apply, args.yes, notes):
             ctx.out("para entrar pela primeira vez: ryx app open")
         return 0
     decision = decide(Risk.SENSITIVE, args.apply, args.yes)

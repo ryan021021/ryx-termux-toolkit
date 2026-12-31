@@ -13,8 +13,8 @@ from typing import Any
 
 from ryx.core.registry import Context
 from ryx.core.text import printable
-from ryx.network import fleet, joining, mesh, mesh_tasks, panel_app
-from ryx.network.mesh import MeshError
+from ryx.network import access, fleet, joining, mesh_tasks, pairing, panel_app, ssh, wire
+from ryx.network.errors import MeshError
 
 MAX_OTHERS = 20
 NEW, KNOWN, REFUSED = "NEW", "KNOWN", "REFUSED"
@@ -32,8 +32,8 @@ def card_of(peer_id: str, peer: Mapping[str, Any], calls_only: bool = False) -> 
 
 
 def handlers(
-    ctx: Context, call: Callable[..., dict[str, Any]] = mesh.call
-) -> dict[str, mesh.Handler]:
+    ctx: Context, call: Callable[..., dict[str, Any]] = ssh.call
+) -> dict[str, wire.Handler]:
     paths = ctx.paths
 
     def on_others(asker: str, peer: Mapping[str, Any], _body: object) -> dict[str, Any]:
@@ -43,7 +43,7 @@ def handlers(
         card = card_of(asker, peer, calls_only=True)
         found = [
             (key, item)
-            for key, item in sorted(mesh.load_peers(paths).items())
+            for key, item in sorted(pairing.load_peers(paths).items())
             if key != asker and item["state"] == "AUTHORIZED" and "endpoint" in item
         ][:MAX_OTHERS]
 
@@ -72,13 +72,13 @@ def handlers(
         if not isinstance(body["card"], str):
             raise MeshError("cartão inválido")
         guest = {**fleet.read_card(body["card"]), **NOWHERE}
-        before = mesh.load_peers(paths).get(guest["id"])
+        before = pairing.load_peers(paths).get(guest["id"])
         if before is not None and before["key"] == guest["key"]:
             if before["state"] == "AUTHORIZED":
                 return {"state": KNOWN}  # o que a pessoa já decidiu aqui sobre ele não muda
             raise MeshError("este aparelho já foi tirado daqui; junte de novo na tela")
         plan = joining.plan(ctx, guest, can_enter=True)
-        mesh.apply_pair(paths, paths.home, plan, mesh.forced_command(), via=sender)
+        pairing.apply_pair(paths, paths.home, plan, access.forced_command(), via=sender)
         open_panel(ctx, guest["id"])
         ctx.logger.info("mesh: %s entrou, trazido por %s", plan.name, sender)
         return {"state": NEW}
@@ -89,7 +89,7 @@ def handlers(
 def open_panel(ctx: Context, peer_id: str) -> None:
     """A permissão `painel` inteira: a liberação e o caminho até a porta."""
     mesh_tasks.grant(ctx.paths, peer_id, mesh_tasks.PANEL)
-    mesh.reach_panel(ctx.paths, ctx.paths.home, peer_id, panel_app.key(ctx.paths)[0])
+    pairing.reach_panel(ctx.paths, ctx.paths.home, peer_id, panel_app.key(ctx.paths)[0])
 
 
 def bring(
@@ -121,13 +121,13 @@ def bring(
 
 def _take(ctx: Context, card: str, through: str) -> str:
     found = fleet.read_card(card)
-    if not mesh.nearby(found["host"]):
+    if not pairing.nearby(found["host"]):
         raise MeshError("o endereço dele não é da sua rede")
-    before = mesh.load_peers(ctx.paths).get(found["id"])
+    before = pairing.load_peers(ctx.paths).get(found["id"])
     if before is not None and before["state"] == "AUTHORIZED":
         return KNOWN
     if before is not None:
         raise MeshError("você já tirou este aparelho daqui")
     plan = joining.plan(ctx, found, can_enter=False)
-    mesh.apply_pair(ctx.paths, ctx.paths.home, plan, None, calls_only=True, via=through)
+    pairing.apply_pair(ctx.paths, ctx.paths.home, plan, None, calls_only=True, via=through)
     return NEW

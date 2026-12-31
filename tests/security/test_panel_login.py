@@ -11,8 +11,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from ryx.ai import accounts, bot, personas
 from ryx.ai.telegram import TelegramError
-from ryx.modules import server as server_module
-from ryx.network import joining, mesh
+from ryx.host import device
+from ryx.network import joining, pairing
 from ryx.network.invite import make_code
 from tests.security.test_panel_http import PanelServerCase
 from tests.unit.ai.test_accounts import KEY, MODELS
@@ -172,8 +172,8 @@ class MeshJoinTest(LoginCase):
 
     def show(self, network=("127.0.0.1", False)):
         with (
-            mock.patch.object(server_module, "network", return_value=network),
-            mock.patch.object(mesh, "nearby", return_value=True),
+            mock.patch.object(device, "network", return_value=network),
+            mock.patch.object(pairing, "nearby", return_value=True),
             mock.patch.object(joining, "own_card", return_value=card("casa")),
         ):
             return self.order("/api/mesh/invite", {})

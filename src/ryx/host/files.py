@@ -23,9 +23,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any
 
-from ryx.ai import agents
 from ryx.core.outcome import UserError
-from ryx.core.paths import Paths
+from ryx.core.paths import Paths, agent_files
 
 TRASH = ".lixeira"
 MAX_DEPTH, MAX_NAME_BYTES, MAX_LISTED = 20, 200, 1000
@@ -51,7 +50,7 @@ def shelves(paths: Paths) -> dict[str, Shelf]:
         Shelf("arquivos", "Arquivos", "O que você quiser guardar no servidor",
               paths.data_dir / "arquivos", True),
         Shelf("agentes", "Agentes", "O que os agentes e bots podem ler",
-              agents.folder(paths), True),
+              agent_files(paths), True),
         Shelf("respostas", "Respostas", "O que os agentes escreveram",
               paths.data_dir / "agentes" / "respostas", False),
         Shelf("projetos", "Projetos", "Os seus programas no ar",

@@ -13,11 +13,11 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
-from ryx.ai import accounts, brains, providers
+from ryx.ai import accounts, brains, dialogue, providers, signin
+from ryx.ai.adapters.compat import Compat
 from ryx.ai.providers import ProviderError
 from ryx.core.outcome import UserError
 from ryx.modules import accounts as cli
-from ryx.modules import ai
 from tests.helpers import IS_WINDOWS, make_ctx, write
 from tests.unit.ai.test_providers import FakeServer
 
@@ -100,7 +100,7 @@ class StoreTest(AccountCase):
 
     def test_teto_do_dia_barra_antes_de_mandar_e_vira_a_noite(self):
         account = self.account(daily=2)
-        client = providers.Compat(account, 5, lambda: accounts.spend(self.paths, account))
+        client = Compat(account, 5, lambda: accounts.spend(self.paths, account))
         for _ in range(2):
             client.generate("oi", 10)
         with self.assertRaisesRegex(UserError, "teto de 2"):
@@ -141,7 +141,7 @@ class LoginTest(AccountCase):
     def test_troca_o_codigo_escolhe_um_gratis_e_guarda(self):
         with mock.patch.object(accounts, "PROVIDERS", self._here()):
             login = accounts.start_login("openrouter")
-            found = cli.finish(self.ctx, login, "codigo-certo", "")
+            found = signin.finish(self.ctx, login, "codigo-certo", "")
         self.assertEqual(
             (found.name, found.model, found.key), ("openrouter", "bom/gratis:free", KEY)
         )
@@ -154,9 +154,9 @@ class LoginTest(AccountCase):
         with mock.patch.object(accounts, "PROVIDERS", self._here()):
             login = accounts.start_login("openrouter")
             with self.assertRaisesRegex(UserError, "venceu ou já foi usado"):
-                cli.finish(self.ctx, login, "codigo-vencido", "")
+                signin.finish(self.ctx, login, "codigo-vencido", "")
             with self.assertRaises(UserError):
-                cli.finish(self.ctx, login, "tem espaço no meio", "")
+                signin.finish(self.ctx, login, "tem espaço no meio", "")
         self.assertEqual(accounts.load(self.paths), {})
 
     def _here(self):
@@ -168,7 +168,7 @@ class LoginTest(AccountCase):
 
 class ClientTest(AccountCase):
     def client(self, **extra):
-        return providers.Compat(self.account(**extra), 5)
+        return Compat(self.account(**extra), 5)
 
     def test_lista_os_gratis_primeiro_e_descarta_nome_perigoso(self):
         found = self.client().models()
@@ -251,10 +251,10 @@ class CommandTest(AccountCase):
             return lambda _argv: (code, "conta de fulano@exemplo.com")
 
         for code, wanted in ((0, providers.AUTHENTICATED), (1, providers.AUTHENTICATION_REQUIRED)):
-            found = cli.program_state("claude", lambda _c: "/bin/claude", ask(code))
+            found = signin.program_state("claude", lambda _c: "/bin/claude", ask(code))
             self.assertEqual(found, wanted)
-        self.assertEqual(cli.program_state("claude", lambda _c: None), providers.UNAVAILABLE)
-        found = cli.program_state("grok", lambda _c: "/bin/grok")
+        self.assertEqual(signin.program_state("claude", lambda _c: None), providers.UNAVAILABLE)
+        found = signin.program_state("grok", lambda _c: "/bin/grok")
         self.assertEqual(found, "NOT_VERIFIED")
 
 
@@ -284,19 +284,19 @@ class BrainTest(AccountCase):
         self.assertFalse(brains.stays(self.paths, "conta:sumiu"))
         history = [{"role": "user", "content": "oi"}]
         with self.assertRaisesRegex(UserError, "para fora do aparelho"):
-            ai.converse(self.ctx, "conta:groq", history, {}, False, True)
-        reply = ai.converse(self.ctx, "conta:casa", history, {}, False, True)
+            dialogue.converse(self.ctx, "conta:groq", history, {}, False, True)
+        reply = dialogue.converse(self.ctx, "conta:casa", history, {}, False, True)
         self.assertEqual(reply.text, "oi")
 
     def test_reserva_so_entra_se_a_primeira_falhar_e_diz_quem_foi(self):
         accounts.save(self.paths, self.account())
         history = [{"role": "user", "content": "oi"}]
-        found, by = ai.first_answer(
+        found, by = dialogue.first_answer(
             self.ctx, ["conta:sumiu", "conta:casa"], history, {}, False, True
         )
         self.assertEqual((found.text, by), ("oi", "conta:casa"))
         with self.assertRaisesRegex(UserError, "sumiu"):
-            ai.first_answer(self.ctx, ["conta:sumiu"], history, {}, False, True)
+            dialogue.first_answer(self.ctx, ["conta:sumiu"], history, {}, False, True)
 
 
 if __name__ == "__main__":

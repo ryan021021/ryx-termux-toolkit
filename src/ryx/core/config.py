@@ -12,8 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ryx.core.profiles import PROFILES
 from ryx.core.text import printable
-from ryx.work.scheduler import PROFILES
 
 BUILTIN_DEFAULTS: dict[str, dict[str, Any]] = {
     "core": {"log_level": "info"},

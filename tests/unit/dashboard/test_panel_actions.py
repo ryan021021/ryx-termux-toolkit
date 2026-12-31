@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -10,16 +11,15 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ryx.ai import providers
-from ryx.cli import build_parser
+from ryx.ai import dialogue, providers
+from ryx.core.commands import build_parser
 from ryx.core.outcome import UserError
 from ryx.core.registry import MODULE_NAMES, build_registry
-from ryx.dashboard import panel_actions
-from ryx.dashboard.panel_actions import ACTIONS, Jobs
-from ryx.dashboard.panel_data import Service
+from ryx.dashboard.service import Service, actions
+from ryx.dashboard.service.actions import ACTIONS
+from ryx.dashboard.service.jobs import Jobs
 from ryx.host import processes
-from ryx.modules import ai
-from ryx.work.taskqueue import open_queue
+from ryx.network.mesh_tasks import open_queue
 from tests.helpers import REPO, make_ctx, write
 
 FLAGS = dict.fromkeys(MODULE_NAMES, True)
@@ -118,14 +118,14 @@ class CatalogueTest(ActionCase):
 
     def test_por_no_ar_so_aceita_o_que_ja_foi_baixado(self):
         (self.ctx.paths.home / "ryx-git" / "robo" / ".git").mkdir(parents=True)
-        build = lambda name: panel_actions.build(self.ctx, FLAGS, "projects.serve", {"clone": name})  # noqa: E731
+        build = lambda name: actions.build(self.ctx, FLAGS, "projects.serve", {"clone": name})  # noqa: E731
         self.assertEqual(build("robo"), ["projects", "serve", "robo"])
         for bad in ("https://github.com/a/b", "/etc", "../robo", "outro", "--apply", ""):
             with self.subTest(bad), self.assertRaises(UserError):
                 build(bad)
 
     def test_endereco_do_git_e_so_https_e_nao_vira_opcao(self):
-        build = lambda url: panel_actions.build(self.ctx, FLAGS, "projects.get", {"repo": url})  # noqa: E731
+        build = lambda url: actions.build(self.ctx, FLAGS, "projects.get", {"repo": url})  # noqa: E731
         self.assertEqual(build("https://github.com/a/b")[-1], "https://github.com/a/b")
         for bad in ("--upload-pack=x", "http://a.com/b", "ssh://a/b", "file:///etc", "git@a:b",
                     "https://a.com/b c", "https://a.com/b\n--apply", "ext::sh -c x"):  # fmt: skip
@@ -134,10 +134,10 @@ class CatalogueTest(ActionCase):
 
     def test_modulo_desligado_some_e_fecha_a_acao(self):
         flags = {**FLAGS, "node": False}
-        found = {item["group"] for item in panel_actions.catalogue(self.ctx, flags)}
+        found = {item["group"] for item in actions.catalogue(self.ctx, flags)}
         self.assertNotIn("Mesh", found)
         with self.assertRaisesRegex(UserError, "desligado"):
-            panel_actions.build(self.ctx, flags, "node.check", {})
+            actions.build(self.ctx, flags, "node.check", {})
 
     def test_campo_nao_vira_opcao_nem_sai_das_escolhas(self):
         bad = [
@@ -154,26 +154,26 @@ class CatalogueTest(ActionCase):
         ]
         for name, fields in bad:
             with self.subTest(name, fields=fields), self.assertRaises(UserError):
-                panel_actions.build(self.ctx, FLAGS, name, fields)
+                actions.build(self.ctx, FLAGS, name, fields)
 
     def test_campo_opcional_vira_um_argumento_so(self):
         fields = {"name": "a", "brain": "llama", "task": "--apply --yes\nx", "daily": "",
                   "source": "aparelho\n\n  memoria"}  # fmt: skip
         with self.assertRaisesRegex(UserError, "não aceito"):
-            panel_actions.build(self.ctx, FLAGS, "agents.create", fields)
+            actions.build(self.ctx, FLAGS, "agents.create", fields)
         fields["task"] = "diga oi --apply\nem duas linhas"
-        argv = panel_actions.build(self.ctx, FLAGS, "agents.create", fields)
+        argv = actions.build(self.ctx, FLAGS, "agents.create", fields)
         self.assertEqual(argv[:5], ["agents", "create", "a", "--brain", "llama"])
         self.assertEqual(
             argv[5:],
             ["--task=diga oi --apply\nem duas linhas", "--source=aparelho", "--source=memoria"],
         )
         with self.assertRaisesRegex(UserError, "faltou"):
-            panel_actions.build(self.ctx, FLAGS, "agents.create", {"name": "a"})
+            actions.build(self.ctx, FLAGS, "agents.create", {"name": "a"})
 
     def test_chaves_no_texto_nao_sao_interpretadas(self):
         fields = {"kind": "checksum", "path": "{kind}{0}"}
-        argv = panel_actions.build(self.ctx, FLAGS, "tasks.submit", fields)
+        argv = actions.build(self.ctx, FLAGS, "tasks.submit", fields)
         self.assertEqual(argv[-1], "{kind}{0}")
 
 
@@ -209,14 +209,14 @@ class JobTest(ActionCase):
 
     def test_uma_gravacao_por_vez_para_e_nao_deixa_processo(self):
         slow = [sys.executable, "-c", "import time; print('oi', flush=True); time.sleep(60)"]
-        real = panel_actions.subprocess.Popen
+        real = subprocess.Popen
         started = []
 
         def fake(_argv, **options):
             started.append(real(slow, **options))
             return started[-1]
 
-        with mock.patch.object(panel_actions.subprocess, "Popen", fake):
+        with mock.patch.object(subprocess, "Popen", fake):
             job = self.service.run_action("backup.create", {}, None)
             with self.assertRaisesRegex(UserError, "já tem uma ação"):
                 self.service.run_action("tasks.run", {}, None)
@@ -239,11 +239,11 @@ class JobTest(ActionCase):
 
     def test_prazo_vencido_interrompe(self):
         slow = [sys.executable, "-c", "import time; time.sleep(60)"]
-        real = panel_actions.subprocess.Popen
-        action = panel_actions.Action("x", "x", None, "x", "x", ("x",), timeout_s=1)
+        real = subprocess.Popen
+        action = actions.Action("x", "x", None, "x", "x", ("x",), timeout_s=1)
         jobs = Jobs(self.env, self.ctx.paths.home)
         self.addCleanup(jobs.close)
-        with mock.patch.object(panel_actions.subprocess, "Popen", lambda _a, **o: real(slow, **o)):
+        with mock.patch.object(subprocess, "Popen", lambda _a, **o: real(slow, **o)):
             job = jobs.start(action, ["x"], None)
             until = time.monotonic() + 15
             while jobs.get(job.id)["state"] == "RUNNING" and time.monotonic() < until:
@@ -254,9 +254,9 @@ class JobTest(ActionCase):
 
     def test_saida_sai_mascarada(self):
         secret = "sk-" + "a1B2" * 8
-        real = panel_actions.subprocess.Popen
+        real = subprocess.Popen
         loud = [sys.executable, "-c", f"print('chave {secret} \\x1b[2J')"]
-        with mock.patch.object(panel_actions.subprocess, "Popen", lambda _a, **o: real(loud, **o)):
+        with mock.patch.object(subprocess, "Popen", lambda _a, **o: real(loud, **o)):
             job = self.run_action("doctor")
         self.assertNotIn(secret, job["lines"][0])
         self.assertNotIn("\x1b", job["lines"][0])
@@ -269,9 +269,9 @@ class JobTest(ActionCase):
             "   \x1b[1;94mABCD-12345\x1b[0m",
             "\x1b]8;;https://x.example\x07aqui\x1b]8;;\x07",
         ])  # fmt: skip
-        real = panel_actions.subprocess.Popen
+        real = subprocess.Popen
         loud = [sys.executable, "-c", f"print({said!r})"]
-        with mock.patch.object(panel_actions.subprocess, "Popen", lambda _a, **o: real(loud, **o)):
+        with mock.patch.object(subprocess, "Popen", lambda _a, **o: real(loud, **o)):
             job = self.run_action("doctor")
         self.assertEqual(
             job["lines"],
@@ -281,7 +281,7 @@ class JobTest(ActionCase):
     def test_pagina_do_login_vem_inteira_e_some_no_fim(self):
         """O endereço do Codex tem 465 letras: a saída limpa corta, o campo `link` não."""
         page = "https://login.example/oauth?" + "&".join(f"x{n}=abcdefghij" for n in range(40))
-        real = panel_actions.subprocess.Popen
+        real = subprocess.Popen
         loud = (
             "import sys, time; print('http://localhost:1455'); "
             f"print('\\x1b[94m{page}\\x1b[0m', flush=True); time.sleep(float(sys.argv[1]))"
@@ -290,11 +290,9 @@ class JobTest(ActionCase):
         self.addCleanup(jobs.close)
         self.service.jobs = jobs
         for name, shown in (("accounts.login", page), ("doctor", None)):
-            action = panel_actions.ACTIONS[name]
+            action = actions.ACTIONS[name]
             fake = [sys.executable, "-c", loud, "3"]
-            with mock.patch.object(
-                panel_actions.subprocess, "Popen", lambda _a, _f=fake, **o: real(_f, **o)
-            ):
+            with mock.patch.object(subprocess, "Popen", lambda _a, _f=fake, **o: real(_f, **o)):
                 job = jobs.start(action, ["x"], None)
                 until = time.monotonic() + 20
                 while len(jobs.get(job.id)["lines"]) < 2 and jobs.get(job.id)["link"] is None:
@@ -326,8 +324,8 @@ class ChatTest(ActionCase):
         fake.name = "claude"
         fake.generate.return_value = providers.Reply("linha 1\nlinha 2", "end", cost_usd=0.01)
         with (
-            mock.patch.object(ai, "build", return_value=fake),
-            mock.patch.object(ai, "check_device"),
+            mock.patch.object(dialogue, "build", return_value=fake),
+            mock.patch.object(dialogue, "check_device"),
         ):
             self.assertIn("pode sair do aparelho", self.talk("claude", "oi")[-1]["text"])
             fake.generate.assert_not_called()

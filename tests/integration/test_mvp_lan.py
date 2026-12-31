@@ -30,8 +30,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from ryx.core.paths import resolve_paths
-from ryx.network import mesh, mesh_tasks
-from ryx.work.taskqueue import open_queue
+from ryx.network import access, mesh_tasks, pairing, ssh
+from ryx.network.mesh_tasks import open_queue
 from tests.helpers import REPO, write
 from tests.integration.test_failures import wait_for
 from tests.integration.test_mesh_ssh import _keygen, _sshd
@@ -332,7 +332,7 @@ class MvpLanTest(unittest.TestCase):
         # 6. Impressão digital que não é a da tela do outro aparelho: não pareia.
         wrong = self.pair_args(self.b, self.id_b, fingerprint=self.id_a["impressão digital"])
         self.a.ryx(*wrong, code=1)
-        self.assertEqual(mesh.load_peers(self.a.paths), {})
+        self.assertEqual(pairing.load_peers(self.a.paths), {})
         # 5. Pareia nos dois sentidos, e cada um confirma quem está do outro lado.
         self.pair()
         for here, there, peer in ((self.a, self.b, self.peer_b), (self.b, self.a, self.peer_a)):
@@ -400,7 +400,7 @@ class MvpLanTest(unittest.TestCase):
         self.assertIsNone(sender.poll(), "B não podia ter resposta com o cabo solto")
         out = self.b.finish(sender)
         self.assertIn("PENDING", out)
-        self.assertIn(f"não respondeu em {mesh.CALL_TIMEOUT_S}s", out)
+        self.assertIn(f"não respondeu em {ssh.CALL_TIMEOUT_S}s", out)
         self.assertEqual(self.outbox(), [("PENDING", 1)])
         self.assertIn("OFFLINE", self.b.ryx("node", "check", self.peer_a, code=1))
 
@@ -429,7 +429,7 @@ class MvpLanTest(unittest.TestCase):
     def test_passo_12_par_revogado_nao_reconecta(self):
         self.pair_and_grant()
         self.assert_result(self.b.ryx(*self.submit))
-        authorized = mesh.authorized_keys_path(self.a.home)
+        authorized = access.authorized_keys_path(self.a.home)
         line = authorized.read_text(encoding="utf-8")
         # B fora do ar não recebe o aviso de saída e segue com A na lista: é quem vai insistir.
         self.a.net("down")

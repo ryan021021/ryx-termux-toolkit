@@ -39,9 +39,10 @@ import sys
 if sys.version_info < (3, 11):
     raise SystemExit("o Kraken precisa do Python 3.11 ou mais novo")
 
+from ryx.cli import main
 from ryx.desktop.remote_window import launch
 
-sys.exit(launch(sys.argv[1:]))
+sys.exit(launch(main, sys.argv[1:]))
 '''
 WINDOWS = """@echo off
 setlocal

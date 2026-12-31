@@ -18,7 +18,7 @@ from ryx.core.config import is_local_url
 from ryx.core.outcome import UserError
 from ryx.core.paths import Paths
 from ryx.core.state import save_state
-from ryx.network.mesh import save_text_private
+from ryx.network import access
 
 VERSION = 1
 DEFAULT_CONTEXT = 32768
@@ -207,7 +207,7 @@ def write_opencode(paths: Paths, config: Mapping[str, Any]) -> Path | None:
         original.chmod(0o600)
     guide = instructions_path(paths)
     if not guide.exists():
-        save_text_private(guide, INSTRUCTIONS)
+        access.save_text_private(guide, INSTRUCTIONS)
     # Sem ordenar as chaves: em `permission` do OpenCode, a ordem das regras vale.
-    save_text_private(path, json.dumps(config, indent=2, ensure_ascii=False) + "\n")
+    access.save_text_private(path, json.dumps(config, indent=2, ensure_ascii=False) + "\n")
     return original if original.exists() else None

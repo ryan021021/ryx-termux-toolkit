@@ -11,9 +11,11 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from ryx.ai import agents, bot
+from ryx.ai import agents, bot, dialogue, duty, templates
 from ryx.core.outcome import UserError
+from ryx.core.paths import agent_files
 from ryx.modules import agents as cli
+from ryx.work.facts import active_events
 from ryx.work.scheduler import Facts
 from tests.helpers import make_ctx, write
 
@@ -42,7 +44,7 @@ class AgentCase(unittest.TestCase):
             self.asked.append(text)
             return "tudo certo", "grok"
 
-        return agents.run_one(
+        return duty.run_one(
             self.paths,
             name,
             answer or reply,
@@ -100,7 +102,7 @@ class MakeTest(AgentCase):
             agents.overview(self.paths)
 
     def test_modelo_pronto_que_precisa_de_fonte_cobra(self):
-        for name, item in agents.TEMPLATES.items():
+        for name, item in templates.TEMPLATES.items():
             value = {"pagina": "https://exemplo.com/", "arquivo": "a.txt", "registro": "sshd",
                      "agente": "outro"}  # fmt: skip
             source = [f"{item.needs}:{value[item.needs]}"] if item.needs else []
@@ -121,19 +123,19 @@ class MakeTest(AgentCase):
             agents.make("a", "grok", task="oi", share=True, sources=["agente:a"])
 
     def test_arquivo_so_da_pasta_dos_agentes(self):
-        write(agents.folder(self.paths) / "nota.txt", "oi")
-        self.assertEqual(agents.read_file(self.paths, "nota.txt"), "oi")
-        write(agents.folder(self.paths).parent / "fora.txt", "não")
+        write(agent_files(self.paths) / "nota.txt", "oi")
+        self.assertEqual(duty.read_file(self.paths, "nota.txt"), "oi")
+        write(agent_files(self.paths).parent / "fora.txt", "não")
         for name in ("../fora.txt", "sumiu.txt", "", "."):
             with self.subTest(name), self.assertRaises(UserError):
-                agents.read_file(self.paths, name)
-        link = agents.folder(self.paths) / "atalho.txt"
+                duty.read_file(self.paths, name)
+        link = agent_files(self.paths) / "atalho.txt"
         try:
-            link.symlink_to(agents.folder(self.paths).parent / "fora.txt")
+            link.symlink_to(agent_files(self.paths).parent / "fora.txt")
         except OSError:
             self.skipTest("este sistema não deixa criar atalho")
         with self.assertRaises(UserError):
-            agents.read_file(self.paths, "atalho.txt")
+            duty.read_file(self.paths, "atalho.txt")
 
     def test_agente_da_versao_1_continua_valendo(self):
         self.add()
@@ -156,12 +158,12 @@ class MakeTest(AgentCase):
         self.assertEqual(agents.next_run(agent, late, (), zone), late)
 
     def test_gatilhos_so_com_medida_de_verdade(self):
-        self.assertEqual(agents.active_events(Facts(), False), set())
+        self.assertEqual(active_events(Facts(), False), set())
         bad = Facts(battery_percent=9, charging=False, temperature_c=45.0, disk_free_mb=100,
                     mem_available_mb=50, mem_total_mb=4000)  # fmt: skip
-        self.assertEqual(agents.active_events(bad, True), set(agents.EVENTS))
+        self.assertEqual(active_events(bad, True), set(agents.EVENTS))
         plugged = Facts(battery_percent=9, charging=True)
-        self.assertEqual(agents.active_events(plugged, False), set())
+        self.assertEqual(active_events(plugged, False), set())
 
 
 class RunTest(AgentCase):
@@ -236,7 +238,7 @@ class RunTest(AgentCase):
         self.add("dois")
         agents.switch(self.paths, "dois", False)
         ran = []
-        agents.loop(
+        duty.loop(
             self.paths, lambda name, _on: ran.append(name), LOGGER, sleep=lambda _s: None, rounds=1
         )
         self.assertEqual(ran, ["um"])
@@ -254,7 +256,7 @@ class RunTest(AgentCase):
             return {"bateria"}
 
         self.now += timedelta(hours=2)
-        agents.loop(
+        duty.loop(
             self.paths, lambda name, on: ran.append((name, on)), LOGGER, lambda _s: None, 3, events
         )
         self.assertEqual(len(looks), 1)  # medir a cada volta gastaria bateria à toa
@@ -273,7 +275,7 @@ class RunTest(AgentCase):
     def test_dados_tem_tamanho_e_segredo_sai_mascarado(self):
         self.add("grande", sources=["arquivo:x.txt"])
         self.go("grande", arquivo=lambda _name: "sk-or-v1-" + "a" * 40 + "ç" * 60_000)
-        self.assertLess(len(self.asked[0].encode()), agents.MAX_DATA_BYTES + 4000)
+        self.assertLess(len(self.asked[0].encode()), duty.MAX_DATA_BYTES + 4000)
         self.assertNotIn("a" * 40, self.asked[0])
 
     def test_lembra_das_proprias_respostas_e_guarda_em_arquivo(self):
@@ -290,13 +292,13 @@ class RunTest(AgentCase):
 
     def test_disco_cheio_ao_guardar_nao_perde_a_resposta(self):
         self.add("memo", save=True)
-        with mock.patch.object(agents, "_keep_answer", side_effect=OSError(28, "cheio")):
+        with mock.patch.object(duty, "_keep_answer", side_effect=OSError(28, "cheio")):
             self.assertEqual(self.go("memo"), (True, "tudo certo"))
         self.assertEqual(self.sent, [("memo", "tudo certo")])
 
     def test_arquivo_ruim_nao_derruba_o_laco(self):
         write(agents.path_of(self.paths), "x")
-        agents.loop(self.paths, self.fail, LOGGER, sleep=lambda _s: None, rounds=2)
+        duty.loop(self.paths, self.fail, LOGGER, sleep=lambda _s: None, rounds=2)
 
 
 class CommandTest(AgentCase):
@@ -326,12 +328,12 @@ class CommandTest(AgentCase):
         self.add(telegram=False)
         self.assertIn("[simulação]", self.ryx("once", apply=True)[1])
         found = mock.Mock(text="linha 1\n\x1b[2Jlinha 2")
-        with mock.patch.object(cli.ai, "converse", return_value=found) as asked:
+        with mock.patch.object(dialogue, "converse", return_value=found) as asked:
             code, out = self.ryx("once", apply=True, yes=True)
         self.assertEqual(code, 0)
         self.assertNotIn("\x1b", out)
         self.assertEqual(asked.call_args.args[1], "grok")
-        self.assertEqual(asked.call_args.args[-1], agents.SYSTEM)
+        self.assertEqual(asked.call_args.args[-1], duty.SYSTEM)
 
     def test_mudar_e_ver(self):
         self.add()
@@ -346,7 +348,7 @@ class CommandTest(AgentCase):
 
     def test_testar_nao_guarda_nada(self):
         found = mock.Mock(text="resposta de teste")
-        with mock.patch.object(cli.ai, "converse", return_value=found):
+        with mock.patch.object(dialogue, "converse", return_value=found):
             self.assertIn("[simulação]", self.ryx("try", brain="grok")[1])
             _, out = self.ryx("try", brain="grok", apply=True, yes=True)
         self.assertIn("resposta de teste", out)

@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from ryx.terminal import screen_more as more
-from ryx.terminal.screen_views import (
+from ryx.terminal.screen_bits import (
     SERVICE,
     UNKNOWN,
     Data,

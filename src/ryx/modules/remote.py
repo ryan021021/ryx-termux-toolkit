@@ -22,7 +22,7 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
 
 def run(args: argparse.Namespace, ctx: Context) -> int:
     from ryx.desktop import remote
-    from ryx.network.mesh import MeshError
+    from ryx.network.errors import MeshError
 
     try:
         return _run(args, ctx, remote)

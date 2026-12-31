@@ -78,7 +78,7 @@ class SessionTest(AppCase):
 
 class CommandTest(AppCase):
     def test_fora_do_ar_nao_da_convite(self):
-        with mock.patch.object(cli.server, "port_open", return_value=False):
+        with mock.patch.object(cli.device, "port_open", return_value=False):
             self.assertIn("fora do ar", self.ryx("status")[1])
             with self.assertRaisesRegex(UserError, "ryx app install"):
                 self.ryx("open")
@@ -87,7 +87,7 @@ class CommandTest(AppCase):
         panel_app.key(self.paths)
         done = mock.Mock(returncode=0)
         with (
-            mock.patch.object(cli.server, "port_open", return_value=True),
+            mock.patch.object(cli.device, "port_open", return_value=True),
             mock.patch.object(cli.shutil, "which", return_value="/bin/termux-open-url"),
             mock.patch.object(cli.subprocess, "run", return_value=done) as ran,
         ):

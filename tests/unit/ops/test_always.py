@@ -9,9 +9,10 @@ from argparse import Namespace
 from unittest import mock
 
 from ryx.core.outcome import UserError
-from ryx.host import always, boot, guard, services
+from ryx.host import boot, device, guard, hosting, services
 from ryx.host.services import FAILING, RUNNING, STOPPED, ServiceInfo
 from ryx.modules import server
+from ryx.ops import always
 from ryx.work import journal
 from ryx.work.scheduler import Facts
 from tests.helpers import IS_WINDOWS, make_ctx, write
@@ -236,10 +237,9 @@ class AlwaysTest(RunitCase):
         super().setUp()
         self.ctx, self.lines = make_ctx(self.root, termux=True)
         self.home = self.ctx.paths.home
-        for target, value in ((server, "runit"),):
-            patch = mock.patch.object(target, value, lambda *_a: self.unit)
-            patch.start()
-            self.addCleanup(patch.stop)
+        patch = mock.patch.object(hosting, "runit", lambda *_a: self.unit)
+        patch.start()
+        self.addCleanup(patch.stop)
         patch = mock.patch.object(always, "boot_app", lambda: True)
         patch.start()
         self.addCleanup(patch.stop)
@@ -284,7 +284,7 @@ class AlwaysTest(RunitCase):
         from ryx.network import panel_app
 
         with mock.patch.object(panel_app, "load", lambda _p: (8799, "s")):
-            with mock.patch.object(server, "port_open", lambda _p: False):
+            with mock.patch.object(device, "port_open", lambda _p: False):
                 self.assertIsNone(always.probe(self.ctx, "painel", self.unit))
                 self.add("painel")
                 self.assertEqual(always.probe(self.ctx, "painel", self.unit), "porta 8799")

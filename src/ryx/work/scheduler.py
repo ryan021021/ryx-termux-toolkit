@@ -15,6 +15,7 @@ from dataclasses import dataclass, fields, replace
 from typing import Any
 
 from ryx.core.capabilities import SUPPORTED, TEMPORARILY_UNAVAILABLE, UNKNOWN
+from ryx.core.profiles import PROFILES, Profile
 
 LIGHT = "light"
 HEAVY = "heavy"
@@ -28,26 +29,6 @@ class Requirements:
     min_memory_mb: int = 0
     min_disk_mb: int = 0
     capabilities: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class Profile:
-    """Limites que o dono do aparelho escolhe em `[worker] profile`."""
-
-    rank: int  # menor é preferido
-    heavy: bool
-    min_battery_percent: int
-    max_temperature_c: float
-    reserve_memory_mb: int
-    max_open_tasks: int
-
-
-# Números iniciais, conservadores; nenhum foi calibrado em aparelho real ainda.
-PROFILES: dict[str, Profile] = {
-    "personal": Profile(2, False, 50, 38.0, 256, 2),
-    "worker": Profile(1, True, 30, 42.0, 128, 5),
-    "dedicated": Profile(0, True, 20, 45.0, 64, 10),
-}
 
 
 # O Android chama de "pouca RAM" o aparelho de até 2 GB; o kernel mostra um pouco menos que isso.

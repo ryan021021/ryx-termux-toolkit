@@ -34,27 +34,33 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from ryx.ai import accounts, agents, grok, logins, personas, providers
+from ryx.ai import accounts, agents, duty, grok, logins, personas, providers
 from ryx.ai.accounts import Account
+from ryx.ai.adapters.compat import Compat
 from ryx.ai.providers import ProviderError
 from ryx.core import config as config_module
 from ryx.core import logger as logger_module
 from ryx.core import state
 from ryx.core.config import BUILTIN_DEFAULTS, ConfigError
 from ryx.core.outcome import UserError
-from ryx.dashboard import panel_actions
+from ryx.core.paths import mesh_files
+from ryx.core.profiles import PROFILES
 from ryx.dashboard.panel import PanelServer
-from ryx.dashboard.panel_data import Service
+from ryx.dashboard.service import Service, actions
 from ryx.host import appdata, backup, files, guard, projects, services, upkeep, web
-from ryx.network import mesh, mesh_tasks
-from ryx.terminal import screen
+from ryx.network import mesh_tasks, pairing, ssh, wire
+from ryx.network.errors import MeshError
+from ryx.network.identity import load_identity, parse_public_key
+from ryx.network.meshstore import MESH_VERSION
+from ryx.terminal import screen, screen_map
 from ryx.terminal.term import Event, width
 from ryx.work import journal, scheduler, taskqueue
+from ryx.work.kinds import TaskError
 from tests.helpers import REPO, make_ctx, write
 from tests.unit.network.test_mesh import fake_identity, key_line
 
 NOW = 1_800_000_000
-KNOWN = (UserError, state.StateError, mesh.MeshError, taskqueue.TaskError, ConfigError)
+KNOWN = (UserError, state.StateError, MeshError, TaskError, ConfigError)
 FULL = OSError(errno.ENOSPC, "No space left on device")
 WEIRD = "\x00\x1b[2J\r\n\t\u202e\ud800é日🐙\\/\"'%"
 
@@ -186,12 +192,12 @@ class Estragados(Area):
     def prepare(self) -> None:
         paths = self.paths
         fake_identity(paths)
-        key = mesh.parse_public_key(key_line())
-        end = mesh.make_endpoint("127.0.0.1", 22, "user", key_line())
-        plan = mesh.plan_pair(paths, "ab" * 8, "par", key.line, key.fingerprint, end)
-        mesh.apply_pair(paths, paths.home, plan, "cmd")
+        key = parse_public_key(key_line())
+        end = pairing.make_endpoint("127.0.0.1", 22, "user", key_line())
+        plan = pairing.plan_pair(paths, "ab" * 8, "par", key.line, key.fingerprint, end)
+        pairing.apply_pair(paths, paths.home, plan, "cmd")
         write(paths.config_dir / "config.toml", "")
-        queue = taskqueue.open_queue(paths)
+        queue = mesh_tasks.open_queue(paths)
         queue.submit("checksum", {"path": "config.toml"})
         queue.run_pending()
         accounts.save(
@@ -219,9 +225,9 @@ class Estragados(Area):
             (accounts.secret_path(paths), lambda: accounts.load(paths)),
             (agents.path_of(paths), lambda: agents.overview(paths)),
             (personas.path_of(paths), lambda: personas.overview(paths)),
-            (mesh.mesh_files(paths).root / "peers.json", lambda: mesh.load_peers(paths)),
-            (mesh.mesh_files(paths).node, lambda: mesh.load_identity(paths)),
-            (mesh.mesh_files(paths).root / "outbox.json", lambda: mesh_tasks.load_outbox(paths)),
+            (mesh_files(paths).root / "peers.json", lambda: pairing.load_peers(paths)),
+            (mesh_files(paths).node, lambda: load_identity(paths)),
+            (mesh_files(paths).root / "outbox.json", lambda: mesh_tasks.load_outbox(paths)),
             (projects.state_path(paths), lambda: projects.overview(paths)),
             (upkeep.nightly_path(paths), lambda: upkeep.nightly_due(paths, cool, NOW)),
             (grok.secret_path(paths), lambda: grok.load(paths)),
@@ -261,13 +267,13 @@ class Mensagens(Area):
     def prepare(self) -> None:
         fake_identity(self.paths)
         self.peer = "cd" * 8
-        key = mesh.parse_public_key(key_line())
+        key = parse_public_key(key_line())
         self.print = key.fingerprint
-        plan = mesh.plan_pair(self.paths, self.peer, "par", key.line, key.fingerprint)
-        mesh.apply_pair(self.paths, self.paths.home, plan, "cmd")
+        plan = pairing.plan_pair(self.paths, self.peer, "par", key.line, key.fingerprint)
+        pairing.apply_pair(self.paths, self.paths.home, plan, "cmd")
 
     def send(self, raw: bytes, peer: str | None = None, key: str | None = None) -> dict[str, Any]:
-        found = mesh.handle_rpc(
+        found = wire.handle_rpc(
             self.paths, peer or self.peer, raw, "0.1.0", lambda: NOW, key=key or self.print
         )
         need(isinstance(found.get("ok"), bool), "resposta sem veredito")
@@ -276,14 +282,14 @@ class Mensagens(Area):
         return found
 
     def case(self, rng: random.Random) -> None:
-        message = mesh.new_message(rng.choice(["ping", "status"]), lambda: NOW)
+        message = wire.new_message(rng.choice(["ping", "status"]), lambda: NOW)
         raw = json.dumps(message).encode()
         way = rng.randrange(6)
         if way == 0:
             need(self.send(raw)["ok"], "mensagem boa recusada")
             need(not self.send(raw)["ok"], "a mesma mensagem valeu duas vezes")
         elif way == 1:
-            far = rng.choice([-1, 1]) * rng.randrange(mesh.CLOCK_SKEW_S + 1, 10**6)
+            far = rng.choice([-1, 1]) * rng.randrange(wire.CLOCK_SKEW_S + 1, 10**6)
             need(not self.send(json.dumps({**message, "ts": NOW + far}).encode())["ok"], "velha")
         elif way == 2:
             need(not self.send(raw, peer=rng.randbytes(8).hex())["ok"], "estranho foi atendido")
@@ -293,7 +299,7 @@ class Mensagens(Area):
             bent = spoil(rng, message)
             if self.send(json.dumps(bent).encode())["ok"]:
                 need(set(bent) == set(message), "campo a mais ou a menos foi aceito")
-                need(bent["v"] == mesh.MESH_VERSION, "outra versão foi aceita")
+                need(bent["v"] == MESH_VERSION, "outra versão foi aceita")
         else:
             bad = spoil_bytes(rng, raw)
             if self.send(bad)["ok"]:
@@ -301,7 +307,7 @@ class Mensagens(Area):
 
     @staticmethod
     def sabotage() -> AbstractContextManager[Any]:
-        return swap(mesh, "_consume_nonce", lambda *_a: None)
+        return swap(wire, "_consume_nonce", lambda *_a: None)
 
 
 class Agendador(Area):
@@ -355,7 +361,7 @@ class Agendador(Area):
 
     @staticmethod
     def sabotage() -> AbstractContextManager[Any]:
-        loose = {**scheduler.PROFILES, "personal": replace(scheduler.PROFILES["worker"], rank=2)}
+        loose = {**PROFILES, "personal": replace(PROFILES["worker"], rank=2)}
         return swap(scheduler, "PROFILES", loose)
 
 
@@ -379,7 +385,7 @@ class Fila(Area):
             tasks = one.list_tasks()
             pick = rng.choice(tasks)["id"] if tasks else ""
             way = rng.randrange(7)
-            with contextlib.suppress(taskqueue.TaskError):
+            with contextlib.suppress(TaskError):
                 if way <= 1:
                     path = rng.choice(["a.txt", "sumiu.txt", "../fora", noise(rng)])
                     known.add(queue.submit("checksum", {"path": path})["id"])
@@ -428,11 +434,11 @@ class Rede(Area):
         root = Path(tempfile.mkdtemp(dir=self.folder))
         a, b = make_ctx(root / "a")[0].paths, make_ctx(root / "b")[0].paths
         me, other = fake_identity(a), fake_identity(b)
-        plan = mesh.plan_pair(b, me.node_id, "a", me.key.line, me.key.fingerprint)
-        mesh.apply_pair(b, b.home, plan, "cmd")
-        end = mesh.make_endpoint("127.0.0.1", 22, "user", key_line())
-        plan = mesh.plan_pair(a, other.node_id, "b", other.key.line, other.key.fingerprint, end)
-        mesh.apply_pair(a, a.home, plan, "cmd")
+        plan = pairing.plan_pair(b, me.node_id, "a", me.key.line, me.key.fingerprint)
+        pairing.apply_pair(b, b.home, plan, "cmd")
+        end = pairing.make_endpoint("127.0.0.1", 22, "user", key_line())
+        plan = pairing.plan_pair(a, other.node_id, "b", other.key.line, other.key.fingerprint, end)
+        pairing.apply_pair(a, a.home, plan, "cmd")
         mesh_tasks.grant(b, me.node_id, "checksum")
         write(b.config_dir / "config.toml", "x = 1\n")
         clock, bad = [NOW], [True]
@@ -448,7 +454,7 @@ class Rede(Area):
             )
             times = 2 if luck > 0.9 and bad[0] else 1  # a rede entregou duas vezes
             for _ in range(times):
-                reply = mesh.handle_rpc(
+                reply = wire.handle_rpc(
                     b, me.node_id, input.encode(), "0.1.0", lambda: clock[0], serve
                 )
             if luck < 0.6 or times == 2:
@@ -456,7 +462,7 @@ class Rede(Area):
             return subprocess.CompletedProcess(argv, 0, json.dumps(reply), "")
 
         def call(paths: Any, peer: str, kind: str, now: Any, body: Any = None) -> Any:
-            return mesh.call(paths, peer, kind, wire, now, body)
+            return ssh.call(paths, peer, kind, wire, now, body)
 
         def tick() -> int:
             return clock[0]
@@ -472,7 +478,7 @@ class Rede(Area):
         sent = {item["key"]: item for item in mesh_tasks.load_outbox(a)}
         for key in keys:
             need(sent[key]["state"] == "SUCCEEDED", f"pedido parou em {sent[key]['state']}")
-        there = [task["origin"]["key"] for task in taskqueue.open_queue(b).list_tasks()]
+        there = [task["origin"]["key"] for task in mesh_tasks.open_queue(b).list_tasks()]
         need(sorted(there) == sorted(keys), "a mesma tarefa foi guardada mais de uma vez")
 
     @staticmethod
@@ -620,7 +626,7 @@ class DiscoCheio(Area):
     def prepare(self) -> None:
         paths = self.paths
         write(paths.config_dir / "config.toml", "")
-        self.queue = taskqueue.open_queue(paths)
+        self.queue = mesh_tasks.open_queue(paths)
         self.queue.submit("checksum", {"path": "config.toml"})
         self.account = accounts.Account(
             "casa", "outro", "http://127.0.0.1:9/v1", "chave-de-teste", "m"
@@ -709,7 +715,7 @@ class Painel(Area):
 
     def prepare(self) -> None:
         write(self.paths.config_dir / "a.txt", "oi")
-        self.queue = taskqueue.open_queue(self.paths)
+        self.queue = mesh_tasks.open_queue(self.paths)
         self.task = self.queue.submit("checksum", {"path": "a.txt"})["id"]
         self.server = PanelServer(Service(self.ctx, {"PATH": ""}))
         threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
@@ -863,7 +869,7 @@ class Provedor(Area):
         limit = 0.4 if slow else 3.0
         started = time.monotonic()
         try:
-            found = providers.Compat(self.account, limit).generate("oi", 10)
+            found = Compat(self.account, limit).generate("oi", 10)
         except providers.ProviderError as exc:
             need(str(exc), "erro sem motivo")
         else:
@@ -949,7 +955,7 @@ class Segredos(Area):
         around = [noise(rng, 30).replace("-", " ") for _ in range(2)]
         whole = f"{around[0]} {text} {around[1]}"
         need(key not in logger_module.redact(whole), f"passou: {text[:12]}…")
-        from ryx.dashboard.panel_data import clean
+        from ryx.dashboard.service.readings import clean
 
         shown = clean({"a": [whole]})["a"][0]
         need(key not in shown and all(ch.isprintable() for ch in shown), "vazou no painel")
@@ -1098,7 +1104,7 @@ class Agentes(Area):
             forced = rng.random() < 0.3
             ran = None
             with contextlib.suppress(UserError):
-                ran = agents._reserve(paths, "vigia", now, forced, active)
+                ran = duty._reserve(paths, "vigia", now, forced, active)
             if ran is None:
                 continue
             need(forced or (due is not None and due <= now), "rodou antes da hora")
@@ -1137,7 +1143,7 @@ class Tela(Area):
     def case(self, rng: random.Random) -> None:
         view = self.view
         if rng.random() < 0.15:
-            view.go(rng.randrange(len(screen.TABS)))
+            view.go(rng.randrange(len(screen_map.TABS)))
         columns, rows = rng.choice([(50, 40), (28, 10), (80, 24), (130, 40), (33, 15), (9, 3)])
         for _ in range(rng.randrange(1, 5)):
             way = rng.randrange(4)
@@ -1167,10 +1173,10 @@ class Tela(Area):
 class Acoes(Area):
     about = "o que chega do navegador nunca vira opção de comando nem valor fora da lista"
     total = 6000
-    CHOICES = staticmethod(panel_actions._choices)
+    CHOICES = staticmethod(actions._choices)
 
     def case(self, rng: random.Random) -> None:
-        action = rng.choice(list(panel_actions.ACTIONS.values()))
+        action = rng.choice(list(actions.ACTIONS.values()))
         evil = ["--apply", "-x", "; rm -rf /", "$(id)", "a\nb", "\0", "../../etc", "--yes=1", ""]
         given = {}
         for field in action.fields:
@@ -1179,9 +1185,9 @@ class Acoes(Area):
             given[field.name] = rng.choice([*evil, noise(rng), "1", *good, *good, *good])
         if rng.random() < 0.1:
             given[noise(rng, 5)] = "x"
-        flags = dict.fromkeys({x.module for x in panel_actions.ACTIONS.values() if x.module}, True)
+        flags = dict.fromkeys({x.module for x in actions.ACTIONS.values() if x.module}, True)
         try:
-            argv = panel_actions.build(self.ctx, flags, action.id, given)
+            argv = actions.build(self.ctx, flags, action.id, given)
         except KNOWN as exc:
             need(str(exc), "recusa sem motivo")
             return
@@ -1200,7 +1206,7 @@ class Acoes(Area):
 
     @staticmethod
     def sabotage() -> AbstractContextManager[Any]:
-        return swap(panel_actions, "_choices", lambda _ctx, _source: None)
+        return swap(actions, "_choices", lambda _ctx, _source: None)
 
 
 class Desk:

@@ -11,10 +11,12 @@ from ryx.core.registry import Context, ModuleSpec
 from ryx.core.state import StateError
 from ryx.core.text import printable
 from ryx.network import dispatch, mesh_tasks
-from ryx.network.mesh import MeshError
+from ryx.network.errors import MeshError
+from ryx.network.mesh_tasks import open_queue
 from ryx.work import scheduler
+from ryx.work.kinds import KINDS, MAX_LINE, TaskError, describe_args
 from ryx.work.scheduler import Candidate
-from ryx.work.taskqueue import FAILED, KINDS, MAX_LINE, TaskError, describe_args, open_queue
+from ryx.work.taskqueue import FAILED
 
 SPEC = ModuleSpec("scheduler", "escolhe em que nó rodar uma tarefa e explica a escolha")
 

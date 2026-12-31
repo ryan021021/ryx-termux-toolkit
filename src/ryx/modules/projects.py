@@ -13,8 +13,7 @@ from pathlib import Path
 from ryx.core.outcome import UserError, add_apply_flags
 from ryx.core.permissions import Risk, decide
 from ryx.core.registry import Context, ModuleSpec
-from ryx.host import projects, services
-from ryx.modules import server
+from ryx.host import hosting, projects, services
 from ryx.shop import repos
 
 SPEC = ModuleSpec("projects", "Git e projetos: baixar, pôr no ar, atualizar e voltar atrás")
@@ -79,28 +78,28 @@ def answers(port: int, seconds: float) -> bool:
 
 def hands(ctx: Context) -> projects.Hands:
     def restart(name: str) -> None:
-        unit, service = server.runit(ctx), projects.service_name(name)
+        unit, service = hosting.runit(ctx), projects.service_name(name)
         if service in unit.names():
             unit.act(service, "restart")
             unit.act(service, "enable")
             return
-        command = server.own_command("projects", "exec", name)
-        server.host(ctx, service, command, ctx.paths.home, True, True, [])
+        command = hosting.own_command("projects", "exec", name)
+        hosting.host(ctx, service, command, ctx.paths.home, True, True, [])
 
     def alive(name: str) -> bool:
-        return server.runit(ctx).info(projects.service_name(name)).state == services.RUNNING
+        return hosting.runit(ctx).info(projects.service_name(name)).state == services.RUNNING
 
     return projects.Hands(restart, answers, alive, ctx.out)
 
 
 def _list(ctx: Context) -> int:
     items = projects.overview(ctx.paths)
-    unit = server.runit(ctx) if ctx.platform.is_termux else None
+    unit = hosting.runit(ctx) if ctx.platform.is_termux else None
     known = unit.names() if unit else []
     for item in items:
         state = "sem serviço"
         if unit and item["service"] in known:
-            state = server.STATE_TEXT[unit.info(item["service"]).state]
+            state = hosting.STATE_TEXT[unit.info(item["service"]).state]
         where = f", http://127.0.0.1:{item['port']}" if item["web"] else ""
         ctx.out(f"{item['name']}: {state} ({item['kind']}{where})")
         ctx.out(f"  de {item['source']}; {item['versions']} versão(ões) guardada(s)")
@@ -112,7 +111,7 @@ def _list(ctx: Context) -> int:
 def _publish(ctx: Context, name: str, source: str, port: int | None, args) -> int:
     kind, where = projects.check_source(source)
     projects.root(ctx.paths, name)
-    server.runit(ctx).require()
+    hosting.runit(ctx).require()
     decision = decide(Risk.SENSITIVE, args.apply, args.yes)
     if not decision.execute:
         ctx.out(f"[simulação] publicar {name} ({decision.reason}):")
@@ -264,7 +263,7 @@ def run(args: argparse.Namespace, ctx: Context) -> int:
     if not decision.execute:
         ctx.out(f"[simulação] tirar {args.name} do ar e apagar as cópias dele ({decision.reason})")
         return 0
-    unit, service = server.runit(ctx), projects.service_name(args.name)
+    unit, service = hosting.runit(ctx), projects.service_name(args.name)
     if service in unit.names():
         if not unit.managed(service):
             raise UserError(f"o serviço {service} mudou depois de cadastrado; não apago")

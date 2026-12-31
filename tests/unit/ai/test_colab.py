@@ -11,9 +11,10 @@ from argparse import ArgumentParser
 from pathlib import Path
 from unittest import mock
 
-from ryx.ai import colab, providers
+from ryx.ai import colab, dialogue, providers
+from ryx.ai.adapters.colab import Colab
 from ryx.core.outcome import UserError
-from ryx.dashboard import panel_data
+from ryx.dashboard.service.readings import read_ai
 from ryx.host import backup
 from ryx.modules import ai
 from ryx.work.scheduler import Facts
@@ -47,7 +48,7 @@ class Base(unittest.TestCase):
         args = parser.parse_args(["ai", *argv])
         facts = Facts("personal", True, 2000, 9000, 80, False, 30.0, 0)
         with (
-            mock.patch.object(ai.facts, "measure_facts", lambda *_a: facts),
+            mock.patch.object(dialogue.facts, "measure_facts", lambda *_a: facts),
             mock.patch.object(ai.sys, "stdin", io.StringIO(typed)),
         ):
             return ai.run(args, self.ctx, env or {})
@@ -141,7 +142,7 @@ class GuardarTest(Base):
         self.assertEqual(self.cli("status"), 0)
         self.assertIn("colab: CONFIGURATION_REQUIRED", self.text)
         self.assertIn("rules: HEALTHY", self.text)
-        shown = {item["name"]: item for item in panel_data.read_ai(self.ctx, {})["adapters"]}
+        shown = {item["name"]: item for item in read_ai(self.ctx, {})["adapters"]}
         self.assertEqual(shown["colab"]["state"], providers.CONFIGURATION_REQUIRED)
 
     def test_remover(self):
@@ -195,7 +196,7 @@ class PerguntaTest(Base):
 
     def test_https_confere_o_certificado(self):
         saved = colab.Settings(URL, TOKEN, "m")
-        connection = providers.Colab(saved, 5)._connection(5)
+        connection = Colab(saved, 5)._connection(5)
         self.assertEqual((connection.host, connection.port), ("exemplo.trycloudflare.com", 443))
         self.assertTrue(connection._context.check_hostname)
 
@@ -235,7 +236,7 @@ class ConversaTest(Base):
 
     def test_conversa_longa_perde_o_comeco(self):
         self.set_up()
-        with mock.patch.object(ai, "MAX_CHAT_BYTES", 10):
+        with mock.patch.object(dialogue, "MAX_CHAT_BYTES", 10):
             self.chat("primeira\nsegunda\n")
         self.assertEqual(self.sent(), ["segunda"])
         self.assertIn("o começo saiu", self.text)
