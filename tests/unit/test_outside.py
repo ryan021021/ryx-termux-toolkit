@@ -59,11 +59,11 @@ class OutsideTest(unittest.TestCase):
     def test_nada_do_pacote_executa_na_instalacao_e_a_versao_e_fixa(self):
         [npm] = outside.steps(CLAW, self.root)
         self.assertIn("--ignore-scripts", npm)
-        self.assertEqual(npm[npm.index("--before") + 1], CLAW.day)
+        self.assertEqual(npm[npm.index("--before") + 1], "2026-12-31T23:59:59Z")
         self.assertEqual(npm[-1], "@casa/bot@1.2.3")
         _venv, pip = outside.steps(BOOK, self.root)
         self.assertIn("--only-binary=:all:", pip)
-        self.assertEqual(pip[pip.index("--uploaded-prior-to") + 1], BOOK.day)
+        self.assertEqual(pip[pip.index("--uploaded-prior-to") + 1], "2026-12-31T23:59:59Z")
         self.assertEqual(pip[-1], "agenda==3.9.4")
 
     def test_troca_so_depois_de_abrir_e_da_para_desfazer(self):

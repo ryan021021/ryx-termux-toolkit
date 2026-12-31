@@ -124,19 +124,24 @@ def _npm() -> list[str]:
     return [node, str(Path(npm).resolve())]
 
 
+def until(item: Outside) -> str:
+    """O dia da prova inteiro: só a data cortaria à meia-noite o que saiu nele."""
+    return f"{item.day}T23:59:59Z"
+
+
 def steps(item: Outside, place: Path) -> list[list[str]]:
     if item.registry == NPM:
         return [
             [*_npm(), "install", "--prefix", str(place), "--cache", str(place / ".cache"),
              "--registry", "https://registry.npmjs.org/", "--ignore-scripts", "--omit=dev",
-             "--no-audit", "--no-fund", "--before", item.day, f"{item.name}@{item.version}"]
+             "--no-audit", "--no-fund", "--before", until(item), f"{item.name}@{item.version}"]
         ]  # fmt: skip
     python = str(place / "v" / "bin" / "python")
     return [
         venv(str(place / "v")),
         [python, "-m", "pip", "--isolated", "install", "--index-url", "https://pypi.org/simple",
          "--only-binary=:all:", "--no-cache-dir", "--disable-pip-version-check",
-         "--uploaded-prior-to", item.day, f"{item.name}=={item.version}"],
+         "--uploaded-prior-to", until(item), f"{item.name}=={item.version}"],
     ]  # fmt: skip
 
 

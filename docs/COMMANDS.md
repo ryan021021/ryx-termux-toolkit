@@ -233,20 +233,22 @@ Depois de entrar, no Chrome: menu ⋮, Adicionar à tela inicial.
 
 ## `store`
 
-A loja: apps do repositório do Termux (ADR-0017).
+A loja: apps do repositório do Termux (ADR-0017) e, com versão fixa, alguns do npm e do PyPI (ADR-0031).
 
 | Comando | Risco | O que faz |
 |---|---|---|
 | `ryx store list` | leitura | a vitrine e o que já está instalado |
 | `ryx store search TEXTO` | leitura | procura em todos os pacotes |
-| `ryx store install APP [--serve]` | sensível | mostra o plano do apt e o peso e, com `--apply --yes`, instala; `--serve` já deixa no ar |
+| `ryx store install APP [--serve]` | sensível | mostra o plano e o peso e, com `--apply --yes`, instala; `--serve` já deixa no ar. Repetir atualiza o que veio do npm ou do PyPI |
 | `ryx store info APP` | leitura | a ficha: versão, tamanho, site e do que ele depende |
 | `ryx store updates` | leitura | o que tem versão nova |
 | `ryx store update` | sensível | atualiza tudo junto: no Termux, atualizar um pacote só pode quebrar os outros |
 | `ryx store auto on` · `ryx store auto off` | sensível | a guarda atualiza tudo uma vez por dia, na tomada; vem desligado |
+| `ryx store sources` | leitura | as fontes de programas e quantos cada uma tem |
+| `ryx store source FONTE on` · `ryx store source FONTE off` | sensível | liga ou desliga uma fonte inteira: `grafico`, `comunidade` ou `root` (ADR-0032) |
 | `ryx store kits` | leitura | conjuntos prontos de apps |
 | `ryx store kit CONJUNTO` | sensível | instala o conjunto de uma vez |
-| `ryx store serve APP` | sensível | deixa o app no ar, só neste aparelho |
+| `ryx store serve APP` | sensível | deixa o app no ar, só neste aparelho; se a porta dele já é de outro programa, vai para uma livre |
 | `ryx store remove APP` | sensível | tira do ar e desinstala; os dados ficam |
 | `ryx store copy APP` | sensível | copia os dados do app; se estiver no ar, ele para e volta |
 | `ryx store copies APP` | leitura | as cópias que existem |

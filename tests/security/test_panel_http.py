@@ -517,8 +517,8 @@ class ActionTest(PanelServerCase):
             with self.subTest(path):
                 self.assertEqual(self.ask("GET", path)[0], 200)
                 self.assertEqual(self.ask("GET", path, session=False)[0], 401)
-        for text in ("--config", "a;id", ""):
-            query = urlencode({"text": text})
+        for asked in ({"text": "--config"}, {"text": "a;id"}, {"source": "../x"}):
+            query = urlencode(asked)
             self.assertEqual(self.ask("GET", f"/api/store/search?{query}")[0], 409)
         self.assertEqual(self.ask("GET", "/api/jobs?id=" + "0" * 16)[0], 409)
         self.assertEqual(self.order("/api/jobs/stop", {"id": "../x"})[0], 400)

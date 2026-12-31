@@ -241,6 +241,49 @@ class CommandTest(unittest.TestCase):
         cli.run(args, self.ctx)
         self.assertEqual(self.ran, [["pkg", "install", "-y", "aichat"]])
 
+    def test_fonte_so_liga_com_as_duas_confirmacoes_e_nao_passa_na_frente_do_termux(self):
+        prefix = self.ctx.paths.home / "usr"
+        folder = prefix / "etc" / "apt" / "sources.list.d"
+        folder.mkdir(parents=True)
+        pinned = prefix / "etc" / "apt" / "preferences.d" / cli.sources.PIN
+        seen = []
+
+        def pkg(_ctx, verb, *options):
+            seen.append((verb, *options))
+            if verb == "install":
+                self.assertTrue(pinned.exists())  # antes de a lista chegar
+                (folder / "tur.list").write_text("deb x")
+                self.apt.packages += "ii |tur-repo\n"
+            elif verb == "uninstall":
+                (folder / "tur.list").unlink()
+
+        def ask(power, go=True):
+            args = argparse.Namespace(
+                action="source", source="comunidade", power=power, apply=go, yes=go
+            )
+            return cli.run(args, self.ctx)
+
+        with (
+            mock.patch.object(cli.store, "prefix", lambda: str(prefix)),
+            mock.patch.object(cli, "_pkg", side_effect=pkg),
+        ):
+            ask("on", go=False)
+            self.assertEqual((seen, pinned.exists()), ([], False))
+            ask("on")
+            self.assertEqual(seen, [("install", "-y", "tur-repo"), ("update",)])
+            self.assertIn("Pin-Priority: 400", pinned.read_text())
+            ask("on")
+            self.assertEqual(len(seen), 2)
+            self.apt.plan = (0, "Remv tur-repo [1.0]\n")
+            ask("off")
+            self.assertFalse(pinned.exists())
+            (folder / "x11.list").write_text("deb à mão")
+            args = argparse.Namespace(
+                action="source", source="grafico", power="off", apply=True, yes=True
+            )
+            with self.assertRaisesRegex(UserError, "à mão"):
+                cli.run(args, self.ctx)
+
     def test_atualizar_confere_de_novo_com_a_lista_nova(self):
         def update(action="update", go=True):
             args = argparse.Namespace(action=action, apply=go, yes=go)

@@ -65,6 +65,7 @@ class CatalogueTest(ActionCase):
                 "{pid}": "321",
                 "{power}": "on",
                 "{kit}": "ia",
+                "{source}": "comunidade",
                 "{order}": "stop",
                 "{service_name}": "dufs",
             }

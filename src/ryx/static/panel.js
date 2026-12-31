@@ -717,6 +717,7 @@ async function watchJob(mine) {
     if (mine.job.state === "DONE" && LOGINS.includes(mine.item.id) && mine === act && $("acao").open) { $("acao").close(); notice("Conta ligada."); }
     refresh();
     loadActions();
+    if (packages) packages.page = 0;
     loadHub();
   }
 }

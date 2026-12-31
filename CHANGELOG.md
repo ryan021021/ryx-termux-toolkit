@@ -20,6 +20,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 - Loja aberta ao npm e ao PyPI, só com versão fixa já aberta num celular e sem script de instalação (ADR-0031): OpenClaw, Node-RED,
   Qwen Code, Gemini CLI, Radicale, TiddlyWiki e gallery-dl. Atualização que não abre volta sozinha, com os dados.
 - Vitrine com destaques e prateleiras que rolam de lado.
+- Loja com as fontes assinadas do Termux inteiras, por assunto: a principal, e a gráfica, a da comunidade (TUR) e a de root, que se
+  ligam com um toque (ADR-0032).
 - Servidor: memória e processador de cada serviço na tela, e o aviso de memória baixa diz quem mais usa.
 - Agentes (`ryx agents`): IAs que rodam no aparelho na hora marcada, com teto por dia, sem computador ligado.
 - Git pelo painel (`ryx projects search`, `get`, `pull`, `serve`, `drop`): achar no GitHub, baixar sem rodar nada e pôr no ar.

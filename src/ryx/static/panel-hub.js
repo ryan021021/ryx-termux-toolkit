@@ -362,7 +362,7 @@ async function openApp(id) {
     const found = await ask(`/api/store/info?name=${encodeURIComponent(item.package)}`);
     kept.replaceChildren(...appData(item, found.data));
     const origin = found.tried ? note(`Vem do ${item.from}, na versão que foi aberta num celular em ${found.tried.split("-").reverse().join("/")}. Nada do pacote executa durante a instalação.`) : null;
-    more.replaceChildren(el("h3", { text: "Pacote" }), tiles([["Versão", found.version], ["Ocupa", known(found.mb) ? size(found.mb) : null], ["Baixa", known(found.download_mb) ? size(found.download_mb) : null]]),
+    more.replaceChildren(el("h3", { text: "Pacote" }), tiles([["Versão", found.version], ["Ocupa", known(found.mb) ? size(found.mb) : null], ...(found.tried ? [] : [["Baixa", known(found.download_mb) ? size(found.download_mb) : null]])]),
       ...[origin, found.depends.length ? note(`Precisa de: ${found.depends.join(", ")}`) : null, found.keeper ? note(`Empacotado por ${found.keeper}`) : null,
         web(found.site) ? el("p", {}, el("a", { href: found.site, target: "_blank", rel: "noreferrer", text: "Site do programa" })) : null].filter(Boolean));
   } catch (error) {
@@ -413,27 +413,51 @@ function drawShop(list, now) {
     found.length ? null : el("p", { class: "quiet", text: "Nada na vitrine com esse nome." })];
 }
 
+/** Uma linha por fonte: quantos programas ela traz, e o botão que liga a fonte inteira. */
+const drawSources = (rows) => el("ul", { class: "kits sources", tabindex: "0", "aria-label": "Fontes: role para o lado" }, rows.map((item) => el("li", {},
+  el("p", { class: "what", text: item.name }), note(item.about),
+  item.on ? status(["ok", "✓", known(item.count) ? plural(item.count, "pacote", "pacotes") : "Ligada"]) : null,
+  el("div", { class: "orders" }, item.on && item.count ? press(browse.source === item.id ? "Ver todas as fontes" : "Ver só esta", () => leaf({ source: browse.source === item.id ? "" : item.id, subject: "" }), "plain") : null,
+    item.fixed ? null : doing("store.source", item.on ? "Desligar" : "Ligar", { source: item.id, power: item.on ? "off" : "on" }, "plain")))));
+
 function drawPackages(now) {
   if (now.error) return [el("p", { class: "quiet", text: now.error })];
   if (!now.items) return [];
-  if (!now.items.length) return [el("p", { class: "quiet", text: "E nenhum pacote do Termux com esse nome." })];
-  return [el("section", {}, el("h2", { text: "Todos os pacotes do Termux" }), lines(now.items.map((item) => el("li", {},
-    el("span", { class: "what", text: item.id }), note(item.about), item.installed ? status(["ok", "✓", "Instalado"]) : doing("store.install", "Instalar", { app: item.id })))))];
+  const subject = (name, count) => el("button", { type: "button", "aria-pressed": String(name === browse.subject), on: () => leaf({ subject: name }) }, `${name || "Tudo"} `, count ? el("b", { text: number(count) }) : null);
+  return [el("section", {}, el("h2", { id: "t-todos", text: sought ? "Em todas as fontes" : "Todos os programas" }),
+    sought ? null : drawSources(now.sources),
+    now.topics.length > 1 ? el("div", { class: "filters", role: "group", "aria-label": "Assuntos" }, subject("", 0), now.topics.map((item) => subject(item.name, item.count))) : null,
+    now.items.length ? note(`${plural(now.total, "programa", "programas")}. A descrição é a do próprio pacote, em inglês.`) : el("p", { class: "quiet", text: "Nenhum programa com esse nome nas fontes ligadas." }),
+    lines(now.items.map((item) => el("li", {}, el("span", { class: "what", text: item.id }), note(item.about), note([item.from, known(item.mb) ? size(item.mb) : null].filter(Boolean).join(", ")),
+      item.installed ? status(["ok", "✓", "Instalado"]) : doing("store.install", "Instalar", { app: item.id })))),
+    now.more ? el("div", {}, press("Mostrar mais", () => readPackages(true))) : null)];
+}
+
+const browse = { source: "", subject: "" };
+function leaf(change) {
+  Object.assign(browse, change);
+  readPackages();
+}
+
+/** Lê uma página de todos os programas; `more` acrescenta a próxima à lista. */
+async function readPackages(more = false) {
+  const asked = { text: sought, ...browse, page: more ? packages.page + 1 : 0 };
+  const before = more ? packages.items : [];
+  let found;
+  try { found = await ask(`/api/store/search?${new URLSearchParams(asked)}`); } catch (error) { found = { error: error.message }; }
+  if (asked.text !== sought || asked.source !== browse.source || asked.subject !== browse.subject) return;
+  packages = found.error ? found : { ...found, items: [...before, ...found.items] };
+  paintHub();
 }
 
 let typing = 0;
 function searchShop() {
   sought = $("achar-app").value.trim();
-  packages = null;
   paintHub();
   clearTimeout(typing);
-  if (sought.length < 2 || !shop?.ready) return;
-  typing = setTimeout(async () => {
-    const asked = sought;
-    let found;
-    try { found = await ask(`/api/store/search?text=${encodeURIComponent(asked)}`); } catch (error) { found = { error: error.message }; }
-    if (asked === sought) { packages = found; paintHub(); }
-  }, 450);
+  if (sought.length === 1 || !shop?.ready) return;
+  browse.subject = "";
+  typing = setTimeout(() => readPackages(), 450);
 }
 
 // ---- contas -------------------------------------------------------------------------------------
@@ -736,7 +760,7 @@ async function fetched(path, keep) {
 
 const READS = {
   inicio: () => [fetched("/api/history", (found) => { measures = found; })],
-  loja: () => [fetched("/api/store", (found) => { shop = found; })],
+  loja: () => [fetched("/api/store", (found) => { shop = found; if (found.ready && (!packages || !packages.page)) readPackages(); })],
   contas: () => [fetched("/api/accounts", (found) => { keyring = found; }), fetched("/api/agents", (found) => { crew = found; })],
   agentes: () => [fetched("/api/agents", (found) => { crew = found; })],
   bots: () => [fetched("/api/bots", (found) => { bots = found; })],

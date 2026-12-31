@@ -422,7 +422,8 @@ class PanelHandler(BaseHTTPRequestHandler):
             job = self._param(query, "id")
             return service.job(job) if job else service.job_list()
         if path == "/api/store/search":
-            return service.store_search(self._param(query, "text"))
+            asked = ("text", "source", "subject", "page")
+            return service.store_search(*(self._param(query, name) for name in asked))
         if path == "/api/projects/search":
             return service.repo_search(self._param(query, "text"))
         if path == "/api/store/info":

@@ -56,6 +56,7 @@ from ryx import (
     repos,
     scheduler,
     services,
+    sources,
     store,
     upkeep,
 )
@@ -853,17 +854,33 @@ class Service:
 
         return clean(self._cached("updates", read))
 
-    def store_search(self, text: str) -> Section:
-        """Procura na lista que o aparelho já baixou: não abre conexão."""
+    def store_search(
+        self, text: str, source: str = "", subject: str = "", page: str = ""
+    ) -> Section:
+        """Navega ou procura na lista que o aparelho já baixou: não abre conexão."""
         self._module("store")
-        shop = store.Store()
-        found = shop.search(text.strip())
-        have = shop.installed()
-        items = [
-            {"id": name, "about": about, "installed": None if have is None else name in have}
-            for name, about in found
+        text, shop, prefix = text.strip(), store.Store(), Path(store.prefix())
+        if text and not store.QUERY_RE.fullmatch(text):
+            raise UserError("busque por letras, números, espaço, +, . ou -")
+        if source and source not in sources.CATALOGUE:
+            raise UserError("fonte desconhecida")
+        everything = sources.packages(prefix)
+        if not everything:  # sem a lista em texto, só o apt sabe procurar
+            rows = shop.search(text) if text else []
+            everything = [sources.Package(name, about, None, "termux", "") for name, about in rows]
+        at = int(page) if page.isascii() and page.isdecimal() and len(page) < 5 else 0
+        found, have = sources.browse(everything, text, source, subject, at), shop.installed()
+        found["items"] = [
+            {
+                "id": item.name,
+                "about": item.about,
+                "mb": item.mb,
+                "from": sources.CATALOGUE[item.source].name,
+                "installed": None if have is None else item.name in have,
+            }
+            for item in found["items"]
         ]
-        return clean({"items": items})
+        return clean({**found, "page": at, "sources": sources.overview(prefix)})
 
     def agents_state(self) -> Section:
         ctx, flags = self._module("agents")

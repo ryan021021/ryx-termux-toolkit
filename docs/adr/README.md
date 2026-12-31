@@ -36,3 +36,4 @@ Mudar uma decisão aceita exige ADR nova que aponte a antiga.
 | [0029](0029-app-android.md) | Um app que prepara tudo e abre o painel | ACEITA (celular sem Termux pendente) |
 | [0030](0030-dados-dos-apps.md) | Dados dos apps: cópia, volta e um toque só | ACEITA |
 | [0031](0031-programas-de-fora-do-termux.md) | Programas de fora do Termux na loja | ACEITA |
+| [0032](0032-fontes-inteiras-na-loja.md) | Fontes inteiras na loja | ACEITA |

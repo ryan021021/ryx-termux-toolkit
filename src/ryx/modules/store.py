@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from ryx import appdata, capabilities, journal, outside, services, store, upkeep
+from ryx import appdata, capabilities, journal, outside, services, sources, store, upkeep
 from ryx.modules import UserError, add_apply_flags, server
 from ryx.permissions import Risk, decide
 from ryx.projects import free_port, run_command
@@ -34,6 +34,11 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     auto = actions.add_parser("auto", help="liga ou desliga a atualização de todo dia")
     auto.add_argument("power", choices=("on", "off"))
     add_apply_flags(auto)
+    actions.add_parser("sources", help="as fontes de programas e quantos cada uma tem")
+    source = actions.add_parser("source", help="liga ou desliga uma fonte inteira")
+    source.add_argument("source", choices=tuple(x.id for x in sources.SOURCES if x.package))
+    source.add_argument("power", choices=("on", "off"))
+    add_apply_flags(source)
     actions.add_parser("kits", help="conjuntos prontos de apps")
     kit = actions.add_parser("kit", help="instala um conjunto de uma vez")
     kit.add_argument("kit", choices=tuple(store.KITS))
@@ -229,6 +234,51 @@ def _auto(ctx: Context, args: argparse.Namespace) -> int:
         return 0
     upkeep.set_nightly(ctx.paths, on, upkeep.UPDATE)
     ctx.out(f"atualização de todo dia {'ligada; quem faz é a guarda' if on else 'desligada'}")
+    return 0
+
+
+def _sources(ctx: Context) -> int:
+    store.Store().require()
+    for item in sources.overview(Path(store.prefix())):
+        have = f"{item['count'] or 'não sei quantos'} pacotes" if item["on"] else "desligada"
+        ctx.out(f"{item['id']}: {item['name']} ({have})")
+        ctx.out(f"  {item['about']}")
+    return 0
+
+
+def _source(ctx: Context, args: argparse.Namespace) -> int:
+    source, active = sources.find(args.source), args.power == "on"
+    shop, prefix = store.Store(), Path(store.prefix())
+    shop.require()
+    if sources.on(prefix, source) == active:
+        ctx.out(f"{source.name}: já está {'ligada' if active else 'desligada'}")
+        return 0
+    if not active and source.package not in (shop.installed() or set()):
+        raise UserError(f"{source.name} foi ligada à mão, sem o pacote {source.package}; "
+                        "não mexo nela")  # fmt: skip
+    change = shop.change("install" if active else "remove", source.package)
+    decision = decide(Risk.SENSITIVE, args.apply, args.yes)
+    if not decision.execute:
+        verb = "ligar" if active else "desligar"
+        ctx.out(f"[simulação] {verb} a fonte {source.name} ({decision.reason}):")
+        for line in change.lines():
+            ctx.out(line)
+        if active:
+            ctx.out("  depois baixa a lista dela; cada pacote é conferido pela chave da fonte")
+            if source.pin:
+                ctx.out("  o que o Termux também tem continua vindo do Termux")
+        else:
+            ctx.out("  o que você instalou dela fica, mas para de receber atualização")
+        return 0
+    if active:
+        sources.pin(prefix, source, True)  # antes de a lista chegar
+    try:
+        _pkg(ctx, "install" if active else "uninstall", "-y", source.package)
+    finally:
+        if not sources.on(prefix, source):
+            sources.pin(prefix, source, False)
+    _pkg(ctx, "update")
+    ctx.out(f"{source.name}: {'ligada' if active else 'desligada'}")
     return 0
 
 
@@ -692,6 +742,10 @@ def run(args: argparse.Namespace, ctx: Context) -> int:
         return _updates(ctx, args)
     if args.action == "auto":
         return _auto(ctx, args)
+    if args.action == "sources":
+        return _sources(ctx)
+    if args.action == "source":
+        return _source(ctx, args)
     if args.action == "kits":
         return _kits(ctx)
     if args.action == "kit":
