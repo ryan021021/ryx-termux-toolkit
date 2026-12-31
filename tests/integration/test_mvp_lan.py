@@ -431,7 +431,12 @@ class MvpLanTest(unittest.TestCase):
         self.assert_result(self.b.ryx(*self.submit))
         authorized = mesh.authorized_keys_path(self.a.home)
         line = authorized.read_text(encoding="utf-8")
-        self.a.ryx("node", "revoke", self.peer_b, "--apply")
+        # B fora do ar não recebe o aviso de saída e segue com A na lista: é quem vai insistir.
+        self.a.net("down")
+        self.assertIn(
+            "ele não respondeu ao aviso", self.a.ryx("node", "revoke", self.peer_b, "--apply")
+        )
+        self.a.net("up")
         self.assertIn(f"{self.peer_b} REVOKED", self.a.ryx("node", "list"))
         # A chave não abre mais conexão, nem depois de o sshd de A reiniciar.
         for _ in range(2):
