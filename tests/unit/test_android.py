@@ -90,7 +90,10 @@ class CodeTest(unittest.TestCase):
         self.assertEqual(len(set(re.findall(r'"([0-9a-f]{64})"', JAVA["Engine"]))), 4)
 
 
-@unittest.skipIf(os.name == "nt" or shutil.which("curl") is None, "precisa de sh e curl")
+@unittest.skipIf(
+    os.name == "nt" or not (shutil.which("curl") and shutil.which("sha256sum")),
+    "precisa de sh, curl e sha256sum",
+)
 class PrepareScriptTest(unittest.TestCase):
     """O script roda de verdade, num Termux de mentira: casa, PREFIX e programas de teste."""
 
