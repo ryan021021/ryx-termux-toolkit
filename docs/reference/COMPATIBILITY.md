@@ -30,6 +30,7 @@ Regras desta matriz:
 |---|---|---|---|---|---|---|
 | L1 | L | Suíte completa `python3 -m unittest discover -s tests -t .` | **PASS** | `c28a9e0` | 429 testes, 0 falhas, 0 pulados | — |
 | L1b | L | Suíte completa e bateria sorteada em Ubuntu (WSL) | **PASS** | `59bc4c0` | 31/12/2026: 1506 testes, 27 pulados, 0 falhas; 136.748 casos sorteados em duas sementes, nas 19 áreas; 19 de 19 proteções estragadas foram percebidas | os testes novos do app (`0ef7ae9`) rodaram à parte: 20 de 20 |
+| L1c | L | Suíte completa como root e com o `llama-server` | **PASS** | `aef9aaf` | 31/12/2026: 1650 testes, 0 falhas, 6 pulados | inclui os passos 5 a 12 do MVP entre duas redes virtuais, que a CI pula |
 | L2 | L | Testes de instalador (`install.sh`, `uninstall.sh`, `bootstrap.sh`, `scripts/`) | **PASS** | `c28a9e0` | incluídos em L1 | precisam de `sh`; no Windows pulam |
 | L3 | L, CI | Fila de tarefas (`ryx tasks`), incluindo recuperação após reinício de processo | **PASS** | `c28a9e0` | 25 unitários e 3 de CLI em L1 e no CI; 2 mutantes mortos | ainda não rodou no aparelho; ver A15-7 |
 | L4 | L, CI | Lint: `ruff check .`, `ruff format --check .`, `ruff --select S src` e `shellcheck -s sh` | **PASS** | `c28a9e0` | sem achados no Linux e nos jobs `ruff`, `security-tests` e `shellcheck` do CI | no `main` (`b5bad41`) eram 169 achados e 32 arquivos fora do formato |
@@ -66,6 +67,7 @@ Regras desta matriz:
 | TX5 | TX | Suítes e serviços do ryx num supervisor à parte (`testar-termux.sh`) | **PASS** | `cb38052` | 988 testes, 0 falhas, 9 pulados; serviço morto com sinal 9 voltou; `testar-no-aparelho.sh` completo nas duas etapas | não conta como aparelho |
 | TX6 | TX | Roteiro de casa (`testar-mesh-em-casa.py`) entre dois contêineres, com a rede desligada no meio da tarefa | **PASS** | commit que criou esta linha | 14 de 14 checagens, 7 por lado; nenhum sshd nem pasta temporária sobra | quem apertou Enter foi um script; não conta como dois aparelhos (MESH1) |
 | TX7 | TX | O mesmo do TX5, com o bot | **PASS** | `d77dbac` | 1021 testes, 0 falhas, 9 pulados; serviços: 8 de 8 checagens | o Telegram é um servidor falso; não conta como aparelho |
+| TX8 | TX | O mesmo do TX7, depois da reorganização, com loja, agentes e app | **PASS** | `4bf26e7` | 31/12/2026: 1650 testes, 0 falhas, 16 pulados; serviços: 8 de 8 checagens | no `0d8d072` eram 9 falhas, todas dos testes (`/bin/sh` e `os.link` não existem lá); não conta como aparelho |
 | W1 | W | Suíte no Windows | **NOT VERIFIED** | — | `docs/archive/specs/COBERTURA_v2.1.md` cita "295 OK no Windows", sem transcrição | o mesmo documento cita 320 no A15, então os números não batem; não usar como prova |
 | CI1 | CI | Suíte e instalação isolada em `ubuntu-latest` com Python 3.11, 3.12 e 3.13 | **PASS** | `c28a9e0` | job `unittest` de cada versão com sucesso | — |
 | CI2 | CI | Suíte e instalação isolada em `macos-latest` com Python 3.12 e 3.13 | **PASS** | `c28a9e0` | job `unittest` de cada versão com sucesso | no `4507f16` o 3.13 falhava: `bootstrap.sh` ignorava `$TMPDIR` no macOS (corrigido em `c28a9e0`) |
