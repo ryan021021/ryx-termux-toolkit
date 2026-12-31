@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import socket
 import threading
@@ -96,7 +97,11 @@ class TalkTest(unittest.TestCase):
         where = invite.read_code(host.code or "", loopback=True)[:2]
         with socket.create_connection(where, timeout=5) as sock:
             sock.sendall(data)
-            sock.shutdown(socket.SHUT_WR)
+            try:
+                sock.shutdown(socket.SHUT_WR)
+            except OSError as exc:  # no macOS, o outro lado já ter fechado vira ENOTCONN aqui
+                if exc.errno != errno.ENOTCONN:
+                    raise
             back = b""
             while chunk := sock.recv(4096):
                 back += chunk
