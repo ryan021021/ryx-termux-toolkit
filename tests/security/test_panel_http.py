@@ -14,12 +14,13 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import urlencode
 
-from ryx import panel, panel_actions, panel_app, services
+from ryx import guests, mesh, mesh_tasks, panel, panel_actions, panel_app, services
 from ryx.modules import server as server_module
 from ryx.panel import PanelServer
 from ryx.panel_data import Service
 from ryx.taskqueue import open_queue
 from tests.helpers import IS_WINDOWS, REPO, make_ctx, write
+from tests.unit.test_mesh import fake_identity, key_line
 from tests.unit.test_services import FakeSv
 
 HOSTILE = '<img src=x onerror=alert(1)>"\u202e\x1b[2J'
@@ -81,6 +82,103 @@ class PanelServerCase(unittest.TestCase):
 
     def queued(self):
         return self.queue.submit("checksum", {"path": "a.txt"})["id"]
+
+
+class VisitorTest(PanelServerCase):
+    """O painel aberto por outro aparelho da rede, por túnel (ADR-0034)."""
+
+    PC = "a" * 16
+    THERE = 40123
+
+    def setUp(self):
+        super().setUp()
+        self.paths = self.ctx.paths
+        self.server.visits = self.paths
+        fake_identity(self.paths)
+        line = key_line()
+        print_of = mesh.parse_public_key(line).fingerprint
+        plan = mesh.plan_pair(self.paths, self.PC, "computador", line, print_of)
+        mesh.apply_pair(self.paths, self.paths.home, plan, "cmd")
+        mesh_tasks.grant(self.paths, self.PC, mesh_tasks.PANEL)
+
+    def far(self, method, path, body=None, cookie=None, port=None, **more):
+        port = port or self.THERE
+        head = {"Host": f"127.0.0.1:{port}", "Cookie": cookie}
+        if method == "POST":
+            head |= {
+                "Origin": f"http://127.0.0.1:{port}",
+                "X-Ryx-CSRF": self.server.csrf,
+                "Content-Type": "application/json",
+            }
+            body = json.dumps(body).encode()
+        return self.ask(method, path, body, {**head, **more}, session=False)
+
+    def entered(self):
+        token = guests.issue(self.paths, self.PC, self.THERE)
+        status, headers, _ = self.far("GET", f"/?token={token}")
+        self.assertEqual(status, 303)
+        self.assertIn("HttpOnly", headers["Set-Cookie"])
+        return headers["Set-Cookie"].split(";")[0], token
+
+    def test_entra_uma_vez_e_ve_o_painel(self):
+        cookie, token = self.entered()
+        self.assertTrue(cookie.startswith(f"ryx_painel_{self.THERE}="))
+        self.assertNotIn(self.server.session, cookie)
+        status, _, body = self.far("GET", "/api/state", cookie=cookie)
+        self.assertEqual((status, json.loads(body)["visiting"]), (200, True))
+        self.assertFalse(json.loads(self.ask("GET", "/api/state")[2])["visiting"])
+        self.assertEqual(self.far("GET", f"/?token={token}")[0], 401)
+
+    def test_sem_convite_a_porta_de_fora_nao_existe(self):
+        self.assertEqual(self.far("GET", "/")[0], 403)
+        guests.issue(self.paths, self.PC, self.THERE)
+        self.assertEqual(self.far("GET", "/")[0], 401)
+        self.assertEqual(self.far("GET", "/", port=self.THERE + 1)[0], 403)
+        self.assertEqual(self.far("GET", "/", Host=f"evil.example:{self.THERE}")[0], 403)
+        self.server.visits = None
+        self.assertEqual(self.far("GET", "/")[0], 403)
+
+    def test_a_sessao_de_um_lado_nao_serve_no_outro(self):
+        cookie, _ = self.entered()
+        value = cookie.split("=", 1)[1]
+        local = f"ryx_painel_{self.port}={value}"
+        self.assertEqual(self.ask("GET", "/api/state", headers={"Cookie": local})[0], 401)
+        stolen = f"ryx_painel_{self.THERE}={self.server.session}"
+        self.assertEqual(self.far("GET", "/api/state", cookie=stolen)[0], 401)
+        guests.issue(self.paths, self.PC, self.THERE + 1)
+        moved = f"ryx_painel_{self.THERE + 1}={value}"
+        found = self.far("GET", "/api/state", cookie=moved, port=self.THERE + 1)
+        self.assertEqual(found[0], 401)
+
+    def test_tirar_a_permissao_derruba_na_hora(self):
+        cookie, _ = self.entered()
+        self.assertEqual(self.far("GET", "/api/state", cookie=cookie)[0], 200)
+        mesh_tasks.deny(self.paths, self.PC, mesh_tasks.PANEL)
+        self.assertEqual(self.far("GET", "/api/state", cookie=cookie)[0], 401)
+        body = {"id": self.queued()}
+        self.assertEqual(self.far("POST", "/api/tasks/cancel", body, cookie)[0], 401)
+
+    def test_quem_vem_de_fora_nao_mexe_em_quem_entra(self):
+        cookie, _ = self.entered()
+        self.assertEqual(self.far("GET", "/api/mesh/join", cookie=cookie)[0], 403)
+        for path in ("/api/mesh/invite", "/api/mesh/answer", "/api/mesh/enter"):
+            with self.subTest(path):
+                self.assertEqual(self.far("POST", path, {}, cookie)[0], 403)
+        known = set(panel_actions.ACTIONS)
+        for action in panel.ONLY_HERE:
+            with self.subTest(action):
+                sent = {"action": action, "peer": self.PC, "kind": "painel"}
+                self.assertEqual(self.far("POST", "/api/run", sent, cookie)[0], 403)
+        self.assertLessEqual(set(panel.ONLY_HERE) - {"app.logout"}, known)
+
+    def test_controla_de_longe_com_as_mesmas_travas(self):
+        cookie, _ = self.entered()
+        body = {"id": self.queued()}
+        near = {"Origin": f"http://127.0.0.1:{self.port}"}
+        self.assertEqual(self.far("POST", "/api/tasks/cancel", body, cookie, **near)[0], 403)
+        wrong = {"X-Ryx-CSRF": "x"}
+        self.assertEqual(self.far("POST", "/api/tasks/cancel", body, cookie, **wrong)[0], 403)
+        self.assertEqual(self.far("POST", "/api/tasks/cancel", body, cookie)[0], 200)
 
 
 class SessionTest(PanelServerCase):

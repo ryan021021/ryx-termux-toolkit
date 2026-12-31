@@ -37,8 +37,18 @@ class ManifestTest(unittest.TestCase):
             "android.permission.REQUEST_INSTALL_PACKAGES",
             "android.permission.FOREGROUND_SERVICE",
             "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
+            "android.permission.CAMERA",  # ler o QR code do computador (ADR-0034)
             "com.termux.permission.RUN_COMMAND",
         })  # fmt: skip
+
+    def test_camera_so_para_o_painel_e_sem_ela_o_app_instala(self):
+        lens = [i for i in self.root.iter("uses-feature") if "camera" in i.get(NS + "name")]
+        self.assertEqual([i.get(NS + "required") for i in lens], ["false"])
+        main = (APP / "java/mesh/kraken/app/Main.java").read_text(encoding="utf-8")
+        ask = main.split("void onPermissionRequest(")[1].split("@Override")[0]
+        self.assertLess(ask.index("PANEL.equals(ask.getOrigin()"), ask.index("ask.grant("))
+        self.assertIn("RESOURCE_VIDEO_CAPTURE.equals(wants[0])", ask)
+        self.assertNotIn("AUDIO", ask)
 
     def test_so_a_tela_abre_de_fora(self):
         for kind in ("activity", "service", "receiver", "provider"):

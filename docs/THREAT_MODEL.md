@@ -78,6 +78,10 @@ do celular pessoal.
 | M12 | Chave privada do nó sai num backup | B2 | pulada dentro de pasta, com aviso; só entra se `--path` for o próprio arquivo | `test_backup.py::test_chave_privada_do_no_so_entra_pedida_pelo_nome`; mutante R18 morto |
 | M13 | Estranho no mesmo Wi-Fi entra pelo convite ou troca a chave no caminho | B5 | segredo de 64 bits só na tela, HMAC nos dois cartões, uso único, 5 minutos, e a pessoa aprova pelo nome (ADR-0033). **Resta:** ele consegue atrapalhar o convite | `test_invite.py::TalkTest` |
 | M14 | Par usa `leave` ou `moved` para mexer em outro, ou aponta o endereço para fora | B5 | o id vem da chave da conexão, nunca do corpo; só endereço da rede; a chave do sshd fica fixada | `test_invite.py::LeaveTest` |
+| M15 | Par alcança mais do que o painel pelo túnel, ou abre porta no celular | B5 | `restrict` com `permitopen` só da porta do painel, `permitlisten` numa porta que ninguém abre sem root, e o comando forçado (ADR-0034) | `test_mesh_ssh.py::test_painel_pelo_tunel_e_so_a_porta_dele` |
+| M16 | Convite ou sessão do painel usado por outro, em outra porta, ou depois de tirada a permissão | B5 | convite de 1 minuto e um uso, sessão à parte presa ao par e à porta, permissão relida em cada pedido. **Resta:** outro programa do computador que tome a porta do túnel caído | `test_panel_http.py::VisitorTest`, `test_remote.py` |
+| M17 | Estranho na rede atende no lugar do celular que leu o QR | B5 | sem o segredo de 64 bits do QR a resposta não confere e é ignorada; a pessoa vê o nome dos dois lados | `test_vouch.py::ScanTest` |
+| M18 | Celular invadido traz um aparelho estranho para os outros | B5 | só com a permissão `apresentar`, desligada de fábrica; tirar quem trouxe tira quem veio; quem já foi tirado não volta. **Resta:** com a permissão dada, quem invadir A abre o painel de B | `test_vouch.py::NetworkTest` |
 
 As correções da revisão de 26/12/2026 têm ainda 36 mutantes próprios (S1 a S36), todos mortos.
 

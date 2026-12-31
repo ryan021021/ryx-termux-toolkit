@@ -24,6 +24,7 @@ from ryx import (
     mesh_diag,
     mesh_help,
     mesh_tasks,
+    panel_app,
     phones,
 )
 from ryx.facts import measure_facts
@@ -361,6 +362,12 @@ def _list(_args: argparse.Namespace, ctx: Context) -> int:
             line += " pode responder por este nó"
         if mesh_tasks.may_control(peer_id, peer):
             line += " pode comandar serviços daqui"
+        if mesh_tasks.PANEL in mesh_tasks.powers(peer_id, peer):
+            line += " pode abrir o painel daqui"
+        if mesh_tasks.INTRODUCE in mesh_tasks.powers(peer_id, peer):
+            line += " pode trazer aparelhos"
+        if peer.get("via"):
+            line += f" trazido por {peer['via']}"
         ctx.out(line)
         if endpoint:
             ctx.out(f"  {_presence(ctx, peer_id)}")
@@ -373,6 +380,7 @@ def _rpc(args: argparse.Namespace, ctx: Context) -> int:
     O par só vê a resposta em JSON. O motivo completo vai para o log deste nó, nunca para o stderr
     da conexão.
     """
+    from ryx import vouch
     from ryx.modules import server
 
     caught: list[Exception] = []
@@ -388,6 +396,7 @@ def _rpc(args: argparse.Namespace, ctx: Context) -> int:
             )
             handlers |= mesh_help.handlers(ctx.paths)
             handlers |= fleet.handlers(ctx.paths, lambda: server.runit(ctx))
+            handlers |= vouch.handlers(ctx)
             reply = mesh.handle_rpc(
                 ctx.paths, args.peer, raw, __version__,
                 handlers=handlers, key=args.key, on_error=caught.append,
@@ -444,6 +453,29 @@ def _grant(args: argparse.Namespace, ctx: Context) -> int:
         ctx.out(f"{peer['name']} ({args.peer_id}) pode responder por este nó")
         ctx.out("nele, rode: ryx node assist")
         return 0
+    if args.kind == mesh_tasks.PANEL:
+        port = panel_app.key(ctx.paths)[0]
+        if not decision.execute:
+            ctx.out(f"[simulação] deixar {peer['name']} ({args.peer_id}) abrir o painel daqui e "
+                    f"mandar neste servidor inteiro ({decision.reason})")  # fmt: skip
+            ctx.out(f"  pelo SSH, com a chave dele, e só até 127.0.0.1:{port}")
+            ctx.out("  é como entregar este celular desbloqueado: libere só para aparelho seu")
+            ctx.out("  permissão e quem entra na rede continuam só na tela deste celular")
+            return 0
+        mesh_tasks.grant(ctx.paths, args.peer_id, args.kind)
+        mesh.reach_panel(ctx.paths, ctx.paths.home, args.peer_id, port)
+        ctx.out(f"{peer['name']} ({args.peer_id}) pode abrir o painel daqui")
+        return 0
+    if args.kind == mesh_tasks.INTRODUCE:
+        if not decision.execute:
+            ctx.out(f"[simulação] deixar {peer['name']} ({args.peer_id}) trazer outros aparelhos, "
+                    f"já podendo abrir o painel daqui ({decision.reason})")  # fmt: skip
+            ctx.out("  o computador que entrar nele chega aqui também, sem perguntar nesta tela")
+            ctx.out("  tirar este par da rede tira junto quem ele trouxe")
+            return 0
+        mesh_tasks.grant(ctx.paths, args.peer_id, args.kind)
+        ctx.out(f"{peer['name']} ({args.peer_id}) pode trazer aparelhos para cá")
+        return 0
     if args.kind == mesh_tasks.SERVICES:
         if not decision.execute:
             ctx.out(f"[simulação] deixar {peer['name']} ({args.peer_id}) ver os serviços daqui e "
@@ -467,6 +499,13 @@ def _deny(args: argparse.Namespace, ctx: Context) -> int:
     decision = decide(Risk.REVERSIBLE, args.apply, args.yes)
     if not decision.execute:
         ctx.out(f"[simulação] tirar {args.kind} de {args.peer_id} ({decision.reason})")
+        return 0
+    if args.kind == mesh_tasks.PANEL:
+        try:
+            mesh_tasks.deny(ctx.paths, args.peer_id, args.kind)  # vale já, até com túnel aberto
+        finally:
+            mesh.reach_panel(ctx.paths, ctx.paths.home, args.peer_id, None)
+        ctx.out(f"{args.peer_id} não abre mais o painel daqui")
         return 0
     mesh_tasks.deny(ctx.paths, args.peer_id, args.kind)
     ctx.out(f"{args.peer_id} não pode mais rodar {args.kind} neste nó")

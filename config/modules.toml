@@ -8,6 +8,7 @@ automation = true
 ai = true
 tasks = true
 node = true
+remote = true
 scheduler = true
 panel = true
 bot = true

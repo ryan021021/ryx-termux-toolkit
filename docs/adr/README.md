@@ -38,3 +38,4 @@ Mudar uma decisão aceita exige ADR nova que aponte a antiga.
 | [0031](0031-programas-de-fora-do-termux.md) | Programas de fora do Termux na loja | ACEITA |
 | [0032](0032-fontes-inteiras-na-loja.md) | Fontes inteiras na loja | ACEITA |
 | [0033](0033-entrar-na-rede-por-codigo.md) | Entrar na rede por código | ACEITA |
+| [0034](0034-computador-controla-o-celular.md) | O computador controla o celular | ACEITA |

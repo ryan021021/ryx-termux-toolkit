@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Falha de segurança
+    url: https://github.com/ryan021021/ryx-termux-toolkit/security/policy
+    about: Não abra issue pública. Veja como relatar em particular.
+  - name: Problemas comuns
+    url: https://github.com/ryan021021/ryx-termux-toolkit/blob/main/docs/TROUBLESHOOTING.md
+    about: Talvez a resposta já esteja aqui.

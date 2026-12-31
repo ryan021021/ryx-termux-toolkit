@@ -19,6 +19,22 @@ adb install -r dist/kraken.apk        # ou copie o arquivo para o celular e toqu
 
 No celular, abra o app e siga a tela: Termux, permissão, config, programas e servidor. Não precisa de root. Provado só no Galaxy A15 com
 Android 16 e Termux já instalado; o app aceita Android 7 ou mais novo, mas outros aparelhos ainda não foram testados (ADR-0029).
+
+## No computador, para controlar o celular
+
+Windows ou Linux, com Python 3.11+ (com tkinter) e o cliente `ssh`, que o Windows 10 e o 11 costumam já trazer. Não instala nada nem abre porta.
+
+```sh
+python scripts/montar_pc.py     # cria dist/kraken-pc.zip
+```
+
+1. Descompacte e abra `Kraken.cmd` (Windows) ou `kraken.sh` (Linux).
+2. Toque em **Conectar um celular**. No Kraken do celular: Rede, Conectar um computador. Leia o QR code ou digite o código.
+3. Na tela do celular, aceite e escolha se o computador já pode abrir o painel.
+4. De volta ao computador, **Abrir painel**.
+
+Os dois precisam estar no mesmo Wi-Fi. Para tirar o acesso: no celular, Rede, e desligue a permissão ou toque em Tirar da rede.
+
 ## 1. Conferir o ambiente
 
 ```sh

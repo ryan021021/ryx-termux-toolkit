@@ -60,10 +60,14 @@ MESSAGE_BODY: dict[str, tuple[str, ...]] = {
     "done": ("key", "ok", "text", "model"),
     "leave": (),
     "moved": ("host", "port"),
+    "panel": ("port",),
+    "others": (),
+    "introduce": ("card",),
 }
 MESSAGE_TYPES = tuple(MESSAGE_BODY)
-# `leave` não leva campos, mas escreve: tira quem mandou do registro de quem recebe.
-READ_TYPES = tuple(kind for kind, fields in MESSAGE_BODY.items() if not fields and kind != "leave")
+# Não levam campos, mas escrevem: um tira quem mandou do registro, o outro apresenta quem mandou.
+WRITING = ("leave", "others")
+READ_TYPES = tuple(kind for kind, body in MESSAGE_BODY.items() if not body and kind not in WRITING)
 VPN = ipaddress.ip_network("100.64.0.0/10")  # o endereço que as VPNs entre aparelhos usam
 KEY_TYPE = "ssh-ed25519"
 ED25519_KEY_BYTES = 32
@@ -71,6 +75,7 @@ TRUST_STATES = ("AUTHORIZED", "REVOKED")
 START = "# >>> ryx mesh >>>"
 END = "# <<< ryx mesh <<<"
 KEYGEN_TIMEOUT_S = 30
+QUIET = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # no Windows, sem janela preta a cada chamada
 CALL_TIMEOUT_S = 30
 MAX_STDERR_BYTES = 16 * 1024
 MAX_REPLY_DEPTH = 8  # a resposta mais funda do protocolo tem 4
@@ -130,7 +135,13 @@ class RefusedError(LinkError):
 
 def _run(argv: list[str], timeout: float, **kwargs: Any) -> subprocess.CompletedProcess[str]:
     return subprocess.run(  # noqa: S603
-        argv, capture_output=True, text=True, check=False, timeout=timeout, **kwargs
+        argv,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=timeout,
+        creationflags=QUIET,
+        **kwargs,
     )
 
 
@@ -157,7 +168,11 @@ class _Drain(threading.Thread):
 def _exchange(argv: list[str], timeout: float, input: str) -> subprocess.CompletedProcess[bytes]:  # noqa: A002
     """Manda `input` e guarda a resposta em bytes, sem passar dos tetos nem do prazo."""
     process = subprocess.Popen(  # noqa: S603
-        argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        argv,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        creationflags=QUIET,
     )
     assert process.stdin and process.stdout and process.stderr  # noqa: S101
     drains = [
@@ -415,6 +430,11 @@ def _check_peer(peer_id: str, peer: Any) -> None:
         raise MeshError("revoked_keys com formato inválido")
     if not isinstance(peer.get("calls_only", False), bool):
         raise MeshError("calls_only com formato inválido")
+    port = peer.get("panel_port", 1024)
+    if type(port) is not int or not 1024 <= port <= 65535:
+        raise MeshError("panel_port com formato inválido")
+    if "via" in peer and not (isinstance(peer["via"], str) and NODE_ID_RE.fullmatch(peer["via"])):
+        raise MeshError("via com formato inválido")
     if "endpoint" not in peer:
         return
     where = peer["endpoint"]
@@ -581,10 +601,20 @@ def forced_command(
     return " ".join([*head, python, "-P", "-m", "ryx", "node", "rpc"])
 
 
-def authorized_line(peer_id: str, key: PublicKey, command: str) -> str:
-    """A linha diz ao RPC qual chave entrou; o stderr não volta para o par (B1 e B3 da revisão)."""
+def authorized_line(
+    peer_id: str, key: PublicKey, command: str, panel_port: int | None = None
+) -> str:
+    """A linha diz ao RPC qual chave entrou; o stderr não volta para o par (B1 e B3 da revisão).
+
+    Com `panel_port`, o par também alcança essa porta deste aparelho, e nenhuma outra (ADR-0034). O
+    sshd liga os dois sentidos juntos; escutar aqui fica preso à porta 1, que ninguém abre sem root.
+    """
     forced = f"{command} --peer {peer_id} --key {key.fingerprint} 2>/dev/null"
-    return f'restrict,command="{forced}" {key.line} {host_alias(peer_id)}'
+    reach = ""
+    if panel_port is not None:
+        only = f'permitopen="127.0.0.1:{int(panel_port)}",permitlisten="127.0.0.1:1"'
+        reach = f"port-forwarding,{only},"
+    return f'restrict,{reach}command="{forced}" {key.line} {host_alias(peer_id)}'
 
 
 def receives(peer: Mapping[str, Any]) -> bool:
@@ -602,7 +632,8 @@ def render_block(peers: Mapping[str, Mapping[str, Any]], command: str) -> str:
     for peer_id in sorted(peers):
         peer = peers[peer_id]
         if receives(peer):
-            lines.append(authorized_line(peer_id, parse_public_key(peer["key"]), command))
+            key = parse_public_key(peer["key"])
+            lines.append(authorized_line(peer_id, key, command, peer.get("panel_port")))
     lines.append(END)
     return "\n".join(lines) + "\n"
 
@@ -736,12 +767,14 @@ def apply_pair(
     now: Clock = time.time,
     accept_revoked: bool = False,
     calls_only: bool = False,
+    via: str | None = None,
 ) -> Path | None:
     """Grava o par e reescreve o bloco. Devolve a cópia do authorized_keys anterior, se houve.
 
     Com `calls_only`, só este nó chama: o par não ganha linha no authorized_keys e o RPC o recusa.
 
-    Chave de par revogado só volta com `accept_revoked`, que é uma confirmação à parte.
+    Chave de par revogado só volta com `accept_revoked`, que é uma confirmação à parte. `via` é o
+    par que trouxe este: revogar aquele leva este junto.
     """
     files = mesh_files(paths)
     with locked(files):
@@ -772,6 +805,8 @@ def apply_pair(
             if plan.endpoint is None:
                 raise MeshError("par só para chamar precisa de endereço: --host, --user e a chave")
             record["calls_only"] = True
+        if via is not None:
+            record["via"] = via
         # Id revogado que volta com chave nova: a chave velha continua lembrada como revogada.
         before = peers.get(plan.peer_id, {})
         revoked_keys = [*before.get("revoked_keys", [])]
@@ -782,6 +817,13 @@ def apply_pair(
             record["revoked_keys"] = revoked_keys
         peers[plan.peer_id] = record
         return _sync(paths, home, peers, command, peers_first=False)
+
+
+def _cut(peer: dict[str, Any], now: Clock) -> None:
+    peer["state"] = "REVOKED"
+    peer["revoked_at"] = _now_iso(now)
+    for field in ("endpoint", "grants", "panel_port"):
+        peer.pop(field, None)
 
 
 def revoke(
@@ -796,10 +838,10 @@ def revoke(
             raise MeshError(f"par desconhecido: {peer_id}")
         repeated = peer["state"] == "REVOKED"
         if not repeated:
-            peer["state"] = "REVOKED"
-            peer["revoked_at"] = _now_iso(now)
-            peer.pop("endpoint", None)
-            peer.pop("grants", None)
+            _cut(peer, now)
+        for other in peers.values():  # quem ele trouxe sai com ele
+            if other.get("via") == peer_id and other["state"] == "AUTHORIZED":
+                _cut(other, now)
         # Revogação cortada no meio deixa a linha do par: repetir o comando termina o serviço.
         try:
             backup = _sync(paths, home, peers, command, peers_first=True)
@@ -811,6 +853,25 @@ def revoke(
         if repeated and backup is None:
             raise AlreadyRevoked(f"par já revogado: {peer_id}")
         return backup
+
+
+def reach_panel(
+    paths: Paths, home: Path, peer_id: str, port: int | None, command: str | None = None
+) -> None:
+    """Abre ou fecha, na linha deste par, o caminho até a porta do painel."""
+    with locked(mesh_files(paths)):
+        peers = load_peers(paths)
+        peer = peers.get(peer_id)
+        if port is not None and (peer is None or not receives(peer)):
+            raise MeshError(f"par não autorizado: {peer_id}")
+        if peer is None or peer.get("panel_port") == port:
+            return
+        if port is None:
+            del peer["panel_port"]
+        else:
+            peer["panel_port"] = port
+        _check_peer(peer_id, peer)
+        _sync(paths, home, peers, command, peers_first=port is None)
 
 
 def move(paths: Paths, peer_id: str, host: object, port: object) -> None:
@@ -1039,6 +1100,18 @@ def ssh_argv(paths: Paths, endpoint: Mapping[str, Any], peer_id: str) -> list[st
         endpoint["host"],
         "ryx-rpc",
     ]
+
+
+def tunnel_argv(
+    paths: Paths, endpoint: Mapping[str, Any], peer_id: str, here: int, there: int
+) -> list[str]:
+    """O mesmo ssh, sem comando nenhum: só leva a porta `here` deste aparelho à `there` do par."""
+    argv = ssh_argv(paths, endpoint, peer_id)[:-1]
+    at = argv.index("--")
+    extra = ["-N", "-L", f"127.0.0.1:{here}:127.0.0.1:{there}"]
+    for option in ("ExitOnForwardFailure=yes", "ServerAliveInterval=10", "ServerAliveCountMax=3"):
+        extra += ["-o", option]
+    return [*argv[:at], *extra, *argv[at:]]
 
 
 def _text(raw: bytes | str | None) -> str:

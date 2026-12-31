@@ -161,7 +161,8 @@ def _peer(ctx: Context, peer_id: str, peer: Mapping[str, Any]) -> Section:
         "presence": None if presence == mesh_tasks.UNKNOWN else presence,
         "seen_seconds_ago": age,
         "grants": mesh_tasks.granted(peer_id, peer) if authorized else [],
-        "helps": authorized and mesh_tasks.may_help(peer_id, peer),
+        "powers": mesh_tasks.powers(peer_id, peer),
+        "via": peer.get("via"),
         "enters": mesh.receives(peer),
     }
 
@@ -186,7 +187,8 @@ def _lapsed(ctx: Context, peer_id: str, peer: Mapping[str, Any]) -> list[Section
         return []
     if not isinstance(grants, dict):
         raise mesh.MeshError(f"liberações do par {peer_id} com formato inválido")
-    known = mesh_tasks.remote_kinds()
+    known = mesh_tasks.grantable()
+    valid = {*mesh_tasks.granted(peer_id, peer), *mesh_tasks.powers(peer_id, peer)}
     return [
         {
             "peer": peer_id,
@@ -195,7 +197,7 @@ def _lapsed(ctx: Context, peer_id: str, peer: Mapping[str, Any]) -> list[Section
             "can_renew": kind in known,
             "queued": _queued_from(ctx, peer_id, kind),
         }
-        for kind in sorted(set(grants) - set(mesh_tasks.granted(peer_id, peer)) - {mesh_tasks.HELP})
+        for kind in sorted(set(grants) - valid - {mesh_tasks.HELP})
     ]
 
 
@@ -1163,6 +1165,10 @@ class Service:
 
     def mesh_enter(self, code: str) -> Section:
         return clean(self._join().enter(code))
+
+    def mesh_scan(self, code: str) -> Section:
+        """O código da tela do computador, lido pela câmera ou digitado."""
+        return clean(self._join().scan(code))
 
     def mesh_join(self) -> Section:
         return clean(self._join().state())

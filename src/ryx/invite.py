@@ -14,6 +14,7 @@ import ipaddress
 import json
 import re
 import secrets
+import selectors
 import socket
 import threading
 import time
@@ -36,7 +37,13 @@ NONCE_RE = re.compile(r"[0-9a-f]{32}")
 MAC_RE = re.compile(r"[0-9a-f]{64}")
 
 WAITING, ASKED, ACCEPTED, DENIED, CLOSED = "WAITING", "ASKED", "ACCEPTED", "DENIED", "CLOSED"
+PREFIX = "KRAKEN:"  # o que o QR leva antes do código
+SWEEP_S = 1.0
 REFUSED = "REFUSED"  # o código está certo, mas o cartão não serve aqui
+
+
+class Answered(MeshError):
+    """Quem respondeu provou que tem o código, e a resposta foi não."""
 
 
 def _check(data: bytes) -> int:
@@ -51,7 +58,8 @@ def make_code(host: str, port: int, secret: bytes) -> str:
 
 
 def read_code(typed: str, loopback: bool = False) -> tuple[str, int, bytes]:
-    text = re.sub(r"[\s-]", "", typed.upper()).translate(str.maketrans("OIL", "011"))
+    typed = typed.strip().upper().removeprefix(PREFIX)
+    text = re.sub(r"[\s-]", "", typed).translate(str.maketrans("OIL", "011"))
     if len(text) != 24 or set(text) - set(ALPHABET):
         raise MeshError("o código tem 24 letras e números; confira na tela do outro aparelho")
     number = 0
@@ -107,11 +115,14 @@ class Invite:
         check: Callable[[dict[str, Any]], None] = lambda _found: None,
         window_s: float = WINDOW_S,
         clock: Callable[[], float] = time.monotonic,
+        secret: bytes | None = None,
+        port: int = 0,
     ) -> None:
+        """`secret` e `port` vêm do QR do computador; sem eles, são sorteados aqui."""
         self._card, self._accept, self._check, self._clock = card, accept, check, clock
-        self._secret = secrets.token_bytes(8)
+        self._secret = secret or secrets.token_bytes(8)
         self._lock = threading.Lock()
-        self._sock = socket.create_server((host, 0), backlog=4)
+        self._sock = socket.create_server((host, port), backlog=4)
         self._sock.settimeout(0.5)
         self.code = make_code(host, self._sock.getsockname()[1], self._secret)
         self.state, self.detail = WAITING, ""
@@ -225,7 +236,7 @@ def enter(
                 time.sleep(POLL_S)  # o Wi-Fi piscou; o convite continua lá
                 continue
             if reached:
-                raise MeshError("o outro aparelho fechou o convite; nada mudou aqui") from exc
+                raise Answered("o outro aparelho fechou o convite; nada mudou aqui") from exc
             raise MeshError(
                 "não achei o outro aparelho. Os dois precisam estar no mesmo Wi-Fi, e o código "
                 "precisa estar na tela dele"
@@ -243,15 +254,80 @@ def enter(
             accept(found)
             return found
         if state == DENIED:
-            raise MeshError("o outro aparelho disse não")
+            raise Answered("o outro aparelho disse não")
         if state == REFUSED:
-            raise MeshError("o outro aparelho não pôde aceitar este; o motivo está na tela dele")
+            raise Answered("o outro aparelho não pôde aceitar este; o motivo está na tela dele")
         if state != ASKED:
-            raise MeshError("outro celular já usou esse código, ou ele venceu; mostre outro lá")
+            raise Answered("outro celular já usou esse código, ou ele venceu; mostre outro lá")
         reached = True
         say(state)
         time.sleep(POLL_S)
-    raise MeshError("ninguém respondeu a tempo no outro aparelho")
+    raise Answered("ninguém respondeu a tempo no outro aparelho")
+
+
+def new_place() -> tuple[int, bytes]:
+    """Porta e segredo para o QR. A porta é a que o celular vai abrir, e só depois de ler."""
+    return 20000 + secrets.randbelow(12000), secrets.token_bytes(8)
+
+
+def _sweep(host: str, port: int, stop: Callable[[], bool]) -> list[str]:
+    """Quem, na mesma rede de casa (254 endereços), atende nesta porta. Só conecta, não fala."""
+    near = ipaddress.ip_network(f"{host}/24", strict=False)
+    if near.is_loopback:
+        near = ipaddress.ip_network(f"{host}/32")
+    found: list[str] = []
+    with selectors.DefaultSelector() as chooser:
+        for address in near.hosts():
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.setblocking(False)
+            sock.connect_ex((str(address), port))
+            chooser.register(sock, selectors.EVENT_WRITE, str(address))
+        end = time.monotonic() + SWEEP_S
+        while chooser.get_map() and time.monotonic() < end and not stop():
+            for key, _event in chooser.select(0.1):
+                sock = key.fileobj
+                if sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) == 0:  # type: ignore[union-attr]
+                    with suppress(OSError):
+                        sock.getpeername()  # type: ignore[union-attr]
+                        found.append(key.data)
+                chooser.unregister(sock)
+                sock.close()  # type: ignore[union-attr]
+        for key in list(chooser.get_map().values()):
+            key.fileobj.close()  # type: ignore[union-attr]
+    return found
+
+
+def seek(
+    host: str,
+    port: int,
+    secret: bytes,
+    card: str,
+    accept: Callable[[dict[str, Any]], None],
+    say: Callable[[str], None] = lambda _state: None,
+    stop: Callable[[], bool] = lambda: False,
+    loopback: bool = False,
+    window_s: float = WINDOW_S,
+) -> dict[str, Any] | None:
+    """Procura o celular que leu o QR e entra nele. None: o prazo acabou, ou mandaram parar.
+
+    Quem chama é o computador: nenhuma porta abre nele, e o firewall dele não precisa mudar. Outro
+    programa que atenda na mesma porta não passa, porque não sabe o segredo.
+    """
+    end = time.monotonic() + window_s
+    while time.monotonic() < end and not stop():
+        for there in _sweep(host, port, stop):
+            code = make_code(there, port, secret)
+            left = end - time.monotonic()
+            try:
+                return enter(code, card, accept, say, stop, loopback, left)
+            except Answered:
+                if stop():
+                    return None
+                raise
+            except MeshError:
+                continue
+        time.sleep(0.5)
+    return None
 
 
 def endpoint(found: dict[str, Any]) -> mesh.Endpoint | None:

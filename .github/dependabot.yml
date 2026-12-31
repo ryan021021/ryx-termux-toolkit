@@ -1,0 +1,10 @@
+# O programa não tem dependência; o que envelhece são as ações da CI, presas por commit.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: monthly
+    groups:
+      acoes:
+        patterns: ["*"]

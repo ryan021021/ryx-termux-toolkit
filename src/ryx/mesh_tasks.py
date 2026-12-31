@@ -80,6 +80,8 @@ Measure = Callable[[int], scheduler.Facts]
 
 
 HELP = "responder"  # o par pega perguntas deste nó e responde com o modelo dele
+INTRODUCE = "apresentar"  # o par traz outro aparelho, já com o painel aberto (ADR-0034)
+PANEL = "painel"  # o par abre o painel daqui inteiro, por túnel (ADR-0034)
 SERVICES = "servicos"  # o par vê os serviços daqui e liga, para ou religa os criados pelo ryx
 
 
@@ -88,8 +90,8 @@ def remote_kinds() -> list[str]:
 
 
 def grantable() -> list[str]:
-    """O que o dono pode liberar a um par: tarefa, serviços, ou pensar por este nó."""
-    return [*remote_kinds(), HELP, SERVICES]
+    """O que o dono pode liberar a um par: tarefa, pensar por este nó, serviços, ou o painel."""
+    return [*remote_kinds(), HELP, SERVICES, PANEL, INTRODUCE]
 
 
 def _grant_plan(peer_id: str, peer: Mapping[str, Any], kind: str) -> Plan:
@@ -188,6 +190,13 @@ def may_help(peer_id: str, peer: Mapping[str, Any]) -> bool:
 
 def may_control(peer_id: str, peer: Mapping[str, Any]) -> bool:
     return peer["state"] == "AUTHORIZED" and _allowed(peer_id, peer, SERVICES)
+
+
+def powers(peer_id: str, peer: Mapping[str, Any]) -> list[str]:
+    """As liberações que não são tarefa."""
+    if peer["state"] != "AUTHORIZED":
+        return []
+    return [kind for kind in (PANEL, SERVICES, HELP, INTRODUCE) if _allowed(peer_id, peer, kind)]
 
 
 def granted(peer_id: str, peer: Mapping[str, Any]) -> list[str]:

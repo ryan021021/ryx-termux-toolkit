@@ -23,8 +23,9 @@ from importlib import resources
 from typing import Any
 from urllib.parse import parse_qs, quote
 
-from ryx import files
+from ryx import files, guests
 from ryx.panel_data import KNOWN_ERRORS, MAX_BACKGROUND_BYTES, Service, clean
+from ryx.paths import Paths
 from ryx.services import ACTIONS, NAME_RE
 
 HOST = "127.0.0.1"
@@ -47,6 +48,9 @@ MAX_TRANSFERS = 3
 MAX_FIELDS = 16  # os de uma ação
 MAX_CONNECTIONS = 16
 TASK_ID_RE = re.compile(r"[0-9a-f]{12}")
+PORT_RE = re.compile(r"[1-9][0-9]{0,4}")
+# Mexem em quem pode entrar neste aparelho.
+ONLY_HERE = ("node.init", "node.grant", "node.deny", "node.revoke", "node.card", "app.logout")
 PLAN_RE = re.compile(r"[0-9a-f]{64}")
 JOB_RE = re.compile(r"[0-9a-f]{16}")
 FIELD_RE = re.compile(r"[a-z]{1,20}")
@@ -65,6 +69,7 @@ ACTION_PATHS = (
     "/api/mesh/invite",
     "/api/mesh/answer",
     "/api/mesh/enter",
+    "/api/mesh/scan",
     "/api/files/save",
     "/api/files/make",
     "/api/files/move",
@@ -189,8 +194,12 @@ class PanelServer(ThreadingHTTPServer):
         host: str = HOST,
         session: str | None = None,
         invited: Callable[[str], bool] | None = None,
+        visits: Paths | None = None,
     ) -> None:
-        """`session` é a do app: vale entre uma partida e outra, e `invited` confere o convite."""
+        """`session` é a do app: vale entre uma partida e outra, e `invited` confere o convite.
+
+        `visits` liga a entrada de outro aparelho (ADR-0034), com sessão à parte em `guests`.
+        """
         if host != HOST:
             raise ValueError(f"o painel só escuta em {HOST}")
         self.service = service
@@ -198,6 +207,7 @@ class PanelServer(ThreadingHTTPServer):
         self.lasting = session is not None
         self.session = session or secrets.token_urlsafe(32)
         self._invited = invited
+        self.visits = visits
         self.csrf = secrets.token_urlsafe(32)
         self._entry: str | None = secrets.token_urlsafe(32)
         self._entry_lock = threading.Lock()
@@ -318,29 +328,52 @@ class PanelHandler(BaseHTTPRequestHandler):
         """Host contra DNS rebinding; Origin e Sec-Fetch-Site contra página de outra origem."""
         if len(self.requestline.split()) != 3:  # HTTP/0.9: não tem cabeçalho a conferir
             raise Refused(HTTPStatus.BAD_REQUEST, "pedido inválido")
-        if self.headers.get_all("Host", []) != [self.server.authority]:
-            raise Refused(HTTPStatus.FORBIDDEN, "endereço não aceito")
+        self._port = self._door(HOST)
         origins = self.headers.get_all("Origin", [])
-        if origins != [self.server.origin] and (origins or writing):
+        if origins != [f"http://{HOST}:{self._port}"] and (origins or writing):
             raise Refused(HTTPStatus.FORBIDDEN, "origem não aceita")
         site = self.headers.get("Sec-Fetch-Site", "none")
         private = self.path.startswith(("/api/", DOWNLOAD))
         if private and site not in ("same-origin", "none"):
             raise Refused(HTTPStatus.FORBIDDEN, "origem não aceita")
 
+    def _door(self, *names: str) -> int:
+        """A porta por onde o pedido veio: a daqui, ou a do túnel de um par convidado."""
+        given = self.headers.get_all("Host", [])
+        name, _, port = given[0].partition(":") if len(given) == 1 else ("", "", "")
+        if name in names and PORT_RE.fullmatch(port):
+            if int(port) == self.server.server_port:
+                return int(port)
+            if self.server.visits is not None and guests.knows(self.server.visits, int(port)):
+                return int(port)
+        raise Refused(HTTPStatus.FORBIDDEN, "endereço não aceito")
+
+    @property
+    def _visiting(self) -> bool:
+        return self._port != self.server.server_port
+
     @property
     def _cookie_name(self) -> str:
-        return f"ryx_painel_{self.server.server_port}"
+        return f"ryx_painel_{self._port}"
+
+    def _good(self, value: str) -> bool:
+        if not self._visiting:
+            return same(value, self.server.session)
+        self.visitor = guests.who(self.server.visits, value, self._port)
+        return self.visitor is not None
 
     def _has_session(self) -> bool:
         for part in ";".join(self.headers.get_all("Cookie", [])).split(";"):
             name, _, value = part.strip().partition("=")
-            if name == self._cookie_name and same(value, self.server.session):
+            if name == self._cookie_name and self._good(value):
                 return True
         return False
 
     def _check_session(self) -> None:
         if not self._has_session():
+            if self._visiting:
+                text = "Entrada encerrada. Abra de novo pelo Kraken do computador."
+                raise Refused(HTTPStatus.UNAUTHORIZED, text)
             how = "ryx app open" if self.server.lasting else "ryx panel"
             text = f"Sessão inválida ou encerrada. Rode {how} no Termux e abra o endereço novo."
             raise Refused(HTTPStatus.UNAUTHORIZED, text)
@@ -367,9 +400,7 @@ class PanelHandler(BaseHTTPRequestHandler):
     def _login_back(self, query: str) -> None:
         """A volta do login direto. Vem de outro site e por `localhost`, o nome que o provedor
         aceita, então não há cookie aqui: quem prova o pedido é o `state`, que vale uma vez."""
-        local = f"localhost:{self.server.server_port}"
-        if self.headers.get_all("Host", []) not in ([local], [self.server.authority]):
-            raise Refused(HTTPStatus.FORBIDDEN, "endereço não aceito")
+        self._port = self._door("localhost", HOST)
         state, code = self._param(query, "state"), self._param(query, "code")
         if not state or not code:  # cancelou lá: o login continua aberto para tentar de novo
             raise Refused(HTTPStatus.BAD_REQUEST, "o site não mandou o código; entre de novo")
@@ -381,7 +412,7 @@ class PanelHandler(BaseHTTPRequestHandler):
             done = b"Conta ligada. Pode voltar para o app Kraken."
             self._send(HTTPStatus.OK, done, "text/plain; charset=utf-8")
             return
-        where = {"Location": f"{self.server.origin}{HOME}#contas"}
+        where = {"Location": f"http://{HOST}:{self._port}{HOME}#contas"}
         self._send(HTTPStatus.SEE_OTHER, b"", "text/plain; charset=utf-8", where)
 
     def _get(self) -> None:
@@ -400,7 +431,8 @@ class PanelHandler(BaseHTTPRequestHandler):
         if path in self.server.assets:
             self._send(HTTPStatus.OK, *self.server.assets[path])
         elif path == "/api/state":
-            self._json(HTTPStatus.OK, {**self.server.service.snapshot(), "csrf": self.server.csrf})
+            found = {**self.server.service.snapshot(), "csrf": self.server.csrf}
+            self._json(HTTPStatus.OK, {**found, "visiting": self._visiting})
         elif path == "/fundo":
             image = self.server.service.background()
             if image is None:
@@ -409,6 +441,7 @@ class PanelHandler(BaseHTTPRequestHandler):
         elif path == DOWNLOAD:
             self._download(query)
         elif path in READ_PATHS:
+            self._refuse_visitor(path)  # o convite aberto na tela do celular fica nela
             try:
                 self._json(HTTPStatus.OK, self._lookup(path, query))
             except KNOWN_ERRORS as exc:
@@ -465,7 +498,14 @@ class PanelHandler(BaseHTTPRequestHandler):
         """Troca o token do endereço, que vale uma vez, pelo cookie, e limpa o endereço."""
         token = self._param(query, "token")
         extra = {"Location": HOME}
-        if self.server.use_entry(token):
+        if self._visiting:
+            session = guests.redeem(self.server.visits, token, self._port)
+            if session is None:
+                self._check_session()
+            else:
+                cookie = f"{self._cookie_name}={session}; Path=/; HttpOnly; SameSite=Lax"
+                extra["Set-Cookie"] = cookie
+        elif self.server.use_entry(token):
             value = f"{self._cookie_name}={self.server.session}"
             age = f"; Max-Age={YEAR_S}" if self.server.lasting else ""
             # Lax, e não Strict: no Android o Chrome trata o endereço aberto por outro app (o Termux
@@ -554,8 +594,14 @@ class PanelHandler(BaseHTTPRequestHandler):
         except KNOWN_ERRORS as exc:
             raise Refused(HTTPStatus.CONFLICT, clean(str(exc))) from exc
 
+    def _refuse_visitor(self, path: str, action: str = "") -> None:
+        """Quem manda de longe não decide quem mais entra: isso é na tela deste celular."""
+        if self._visiting and (path.startswith("/api/mesh/") or action in ONLY_HERE):
+            raise Refused(HTTPStatus.FORBIDDEN, "isso só se faz na tela do próprio celular")
+
     def _act(self, body: bytes) -> Mapping[str, Any]:
         service, path = self.server.service, self.path
+        self._refuse_visitor(path)
         if path == "/api/tasks/cancel":
             data = self._read(body, "id")
             if not TASK_ID_RE.fullmatch(data["id"]):
@@ -569,6 +615,7 @@ class PanelHandler(BaseHTTPRequestHandler):
         if path == "/api/run":
             data = self._read(body, "action", more=True)
             fields = {k: v for k, v in data.items() if k not in ("action", "plan")}
+            self._refuse_visitor(path, data["action"])
             return service.run_action(data["action"], fields, data.get("plan"))
         if path == "/api/jobs/stop":
             data = self._read(body, "id")
@@ -588,7 +635,7 @@ class PanelHandler(BaseHTTPRequestHandler):
             )
         if path == "/api/accounts/login":
             data = self._read(body, "provider", "name")
-            callback = f"http://localhost:{self.server.server_port}{LOGIN_BACK}"
+            callback = f"http://localhost:{self._port}{LOGIN_BACK}"
             app = APP_AGENT in self.headers.get("User-Agent", "")
             return service.accounts_login(data["provider"], data["name"], callback, app)
         if path == "/api/bots/connect":
@@ -598,6 +645,8 @@ class PanelHandler(BaseHTTPRequestHandler):
             return service.mesh_answer(self._read(body, "answer")["answer"])
         if path == "/api/mesh/enter":
             return service.mesh_enter(self._read(body, "code")["code"][:60])
+        if path == "/api/mesh/scan":
+            return service.mesh_scan(self._read(body, "code")["code"][:60])
         if path == "/api/files/save":
             data = self._read(body, "shelf", "path", "text", "base")
             return service.files_save(data["shelf"], data["path"], data["text"], data["base"])

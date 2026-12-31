@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from ryx import mesh, mesh_tasks, services
+from ryx import guests, mesh, mesh_tasks, panel_app, services
 from ryx.guard import SERVICE as GUARD
 from ryx.mesh import MeshError
 from ryx.modules import UserError
@@ -115,7 +115,22 @@ def handlers(paths: Paths, unit: Callable[[], services.Runit]) -> dict[str, mesh
         mesh.move(paths, peer_id, body["host"], body["port"])
         return {"moved": True}
 
+    def on_panel(peer_id: str, peer: Mapping[str, Any], body: Mapping[str, Any]) -> dict[str, Any]:
+        """Convite de um minuto para o painel daqui. A porta de lá vai junto: só ela será aceita."""
+        if not mesh_tasks.may_run(paths, peer_id, mesh_tasks.PANEL):
+            raise MeshError("painel não liberado para este par")
+        there = body["port"]
+        if type(there) is not int or not guests.LOW_PORT <= there <= guests.HIGH_PORT:
+            raise MeshError("porta inválida")
+        port = panel_app.key(paths)[0]
+        if there == port:  # seria confundida com a sessão do próprio celular
+            raise MeshError("escolha outra porta")
+        if peer.get("panel_port") != port:
+            raise MeshError("a porta do painel mudou; tire e dê de novo a permissão")
+        return {"port": port, "token": guests.issue(paths, peer_id, there)}
+
     return {
+        "panel": on_panel,
         "services": on_services,
         "service": on_service,
         "leave": on_leave,

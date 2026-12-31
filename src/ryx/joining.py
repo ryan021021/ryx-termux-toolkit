@@ -20,6 +20,8 @@ from ryx.modules import UserError, server
 from ryx.registry import Context
 
 IDLE, JOINING, JOINED, FAILED = "IDLE", "JOINING", "JOINED", "FAILED"
+OFFERING = "OFFERING"  # o computador com o QR na tela
+ANYWHERE = "192.0.2.1"  # endereço de documentação: só diz por qual rede se sai
 TEST_S = 40  # o outro ainda pode estar ligando o SSH
 HEARD_S = 30  # o outro pergunta a cada segundo e meio
 LIVE = (invite.WAITING, invite.ASKED)
@@ -57,9 +59,10 @@ def own_card(ctx: Context, host: str | None) -> str:
     return fleet.make_card(fields)
 
 
-def _plan(ctx: Context, found: dict[str, Any], mine: dict[str, Any]) -> mesh.PairPlan:
+def plan(ctx: Context, found: dict[str, Any], can_enter: bool) -> mesh.PairPlan:
+    """`can_enter`: o outro consegue chegar aqui?"""
     where = invite.endpoint(found)
-    if where is None and not mine["host"]:
+    if where is None and not can_enter:
         raise MeshError("nenhum dos dois recebe visitas: falta o SSH; instale o openssh num deles")
     taken = {
         peer["name"]
@@ -75,12 +78,13 @@ def _plan(ctx: Context, found: dict[str, Any], mine: dict[str, Any]) -> mesh.Pai
 
 def accept(ctx: Context, found: dict[str, Any], mine: dict[str, Any]) -> None:
     """Registra o outro. Chave já revogada volta: a pessoa acabou de aprovar com o código."""
-    plan, enters = _plan(ctx, found, mine), bool(mine["host"])
+    enters = bool(mine["host"])
+    made = plan(ctx, found, enters)
     command = mesh.forced_command() if enters else None
     mesh.apply_pair(
-        ctx.paths, ctx.paths.home, plan, command, accept_revoked=True, calls_only=not enters
+        ctx.paths, ctx.paths.home, made, command, accept_revoked=True, calls_only=not enters
     )
-    ctx.logger.info("mesh: %s entrou por código", plan.name)
+    ctx.logger.info("mesh: %s entrou por código", made.name)
 
 
 def settle(
@@ -119,11 +123,15 @@ class Joining:
         self._mine: dict[str, Any] = {}
         self._now: dict[str, Any] = {"state": IDLE}
         self._stop = threading.Event()
+        self._panel = self._seeking = False
+        self._offer: tuple[str, float] | None = None
 
     def _busy(self) -> bool:
         return self._now["state"] == JOINING
 
-    def show(self, host: str | None = None) -> dict[str, Any]:
+    def show(
+        self, host: str | None = None, secret: bytes | None = None, port: int = 0
+    ) -> dict[str, Any]:
         with self._lock:
             if self._busy():
                 raise MeshError("este aparelho está entrando em outra rede agora")
@@ -138,14 +146,70 @@ class Joining:
             if self._invite is not None:
                 self._invite.close()
             self._now = {"state": IDLE}
-            self._invite = invite.Invite(card, host, self._welcome, self._look)
+            self._seeking = secret is not None
+            self._invite = invite.Invite(
+                card, host, self._welcome, self._look, secret=secret, port=port
+            )
+        return self.state()
+
+    def scan(self, code: str) -> dict[str, Any]:
+        """O código da tela do computador: quem abre a porta é este celular, e ele vem até aqui."""
+        there, port, secret = invite.read_code(code, self._loopback)
+        host = source_to(there)
+        if host is None:
+            raise MeshError("ligue o Wi-Fi: o computador precisa estar na mesma rede")
+        try:
+            return self.show(host, secret, port)
+        except OSError as exc:
+            raise MeshError("não consegui atender o computador; peça outro código nele") from exc
+
+    def offer(self, host: str | None = None) -> dict[str, Any]:
+        """No computador: mostra o código e procura, na rede, o celular que o leu."""
+        host = host or source_to(ANYWHERE)
+        if host is None or not (mesh.nearby(host) or self._loopback):
+            raise MeshError("este computador está fora de rede; ligue no mesmo Wi-Fi do celular")
+        with self._lock:
+            if self._busy():
+                raise MeshError("este aparelho já está entrando numa rede")
+            port, secret = invite.new_place()
+            code, end = invite.make_code(host, port, secret), time.monotonic() + invite.WINDOW_S
+            card = own_card(self.ctx, host)
+            mine = fleet.read_card(card)
+            self._stop.set()  # a oferta de antes para de procurar
+            stop = self._stop = threading.Event()
+            self._offer = code, end
+            self._now = {"state": OFFERING, "detail": ""}
+
+        def found_one() -> None:
+            self._offer = None
+            self._now = {"state": JOINING, "name": None, "detail": ""}
+
+        def work() -> None:
+            found = invite.seek(
+                host, port, secret, card, lambda other: accept(self.ctx, other, mine),
+                say=lambda _state: found_one(), stop=stop.is_set, loopback=self._loopback,
+            )  # fmt: skip
+            if found is None:
+                if not stop.is_set():
+                    self._offer = None
+                    self._now = {"state": FAILED, "detail": "o código venceu; mostre outro"}
+                return
+            self._offer = None
+            self._now = {"state": JOINING, "name": found["name"], "detail": ""}
+            self._finish(found, mine)
+
+        self._run(work, stop)
         return self.state()
 
     def _look(self, found: dict[str, Any]) -> None:
-        _plan(self.ctx, found, self._mine)
+        plan(self.ctx, found, bool(self._mine["host"]))
 
     def _welcome(self, found: dict[str, Any]) -> None:
         accept(self.ctx, found, self._mine)
+        if self._panel:
+            from ryx import vouch
+
+            vouch.open_panel(self.ctx, found["id"])
 
     def answer(self, word: str) -> dict[str, Any]:
         with self._lock:
@@ -154,9 +218,10 @@ class Joining:
                 raise MeshError("não há convite aberto neste aparelho")
             if word == "close":
                 now.close()
-            elif word in ("yes", "no"):
-                now.answer(word == "yes")
-                if word == "yes" and now.guest is not None:
+            elif word in ("yes", "panel", "no"):
+                self._panel = word == "panel"  # entra e já pode abrir o painel daqui
+                now.answer(word != "no")
+                if word != "no" and now.guest is not None:
                     self._begin(now, now.guest, self._mine)
             else:
                 raise MeshError("resposta inválida")
@@ -178,11 +243,13 @@ class Joining:
         detail = settle(self.ctx, found, mine)
         self._now = {"state": JOINED, "name": found["name"], "detail": detail}
 
-    def _run(self, work: Callable[[], None]) -> None:
+    def _run(self, work: Callable[[], None], stop: threading.Event | None = None) -> None:
         def guarded() -> None:
             try:
                 work()
             except (MeshError, UserError, OSError) as exc:
+                if stop is not None and stop.is_set():
+                    return  # outra oferta já tomou o lugar desta
                 self._now = {"state": FAILED, "detail": str(exc)}
             except Exception as exc:
                 self.ctx.logger.error("mesh: entrada falhou (%s)", type(exc).__name__)
@@ -201,12 +268,14 @@ class Joining:
             card = own_card(self.ctx, source_to(there))
             mine = fleet.read_card(card)
             self._now = {"state": JOINING, "name": None, "detail": ""}
-            self._stop.clear()
+            self._offer = None
+            self._stop.set()
+            stop = self._stop = threading.Event()
 
         def work() -> None:
             found = invite.enter(
                 code, card, lambda other: accept(self.ctx, other, mine),
-                stop=self._stop.is_set, loopback=self._loopback,
+                stop=stop.is_set, loopback=self._loopback,
             )  # fmt: skip
             self._now = {"state": JOINING, "name": found["name"], "detail": ""}
             self._finish(found, mine)
@@ -216,14 +285,27 @@ class Joining:
 
     def close(self) -> None:
         self._stop.set()
+        if self._now["state"] == OFFERING:
+            self._offer, self._now = None, {"state": IDLE}
         if self._invite is not None:
             self._invite.close(HEARD_S)
 
     def state(self) -> dict[str, Any]:
-        base = {"code": None, "name": None, "from": None, "seconds": None, "detail": ""}
-        now, shown = dict(self._now), self._invite
+        base = {
+            "code": None,
+            "seeking": False,
+            "name": None,
+            "from": None,
+            "seconds": None,
+            "detail": "",
+        }
+        now, shown, offer = dict(self._now), self._invite, self._offer
+        if offer is not None and now["state"] == OFFERING:
+            left = max(0, round(offer[1] - time.monotonic()))
+            return {**base, "returning": False, **now, "code": offer[0], "seconds": left}
         if shown is not None and now["state"] == IDLE:
             now = shown.view()
+            now["seeking"] = self._seeking
             now["returning"] = now["state"] == invite.ASKED and self._returning(shown)
         return {**base, "returning": False, **now}
 

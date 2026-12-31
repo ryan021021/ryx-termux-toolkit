@@ -165,7 +165,7 @@ um `sshd` rodando; chamar precisa de `ssh`.
 | `ryx node call ID ping\|status\|capabilities [--json]` | leitura | manda uma mensagem tipada ao par pelo `ssh`, com a chave de host fixada no pareamento |
 | `ryx node check [ID]` | leitura | ping em um par, ou em todos os que têm endereço; sai com 1 se algum não responder |
 | `ryx node diag ID` | leitura | diz em que ponto a conexão com o par falha: endereço, porta, chave do `sshd` e ping, nesta ordem, e para no primeiro que falhar |
-| `ryx node grant ID TIPO [--apply --yes]` | sensível | deixa o par rodar `checksum` (lê arquivos da pasta de config) ou `validate-config` (só o texto que ele mandar) neste nó. `servicos` deixa ver os serviços daqui e ligar, parar ou religar os criados pelo ryx, menos a guarda. `responder` deixa o par pegar perguntas daqui e responder com o modelo dele |
+| `ryx node grant ID TIPO [--apply --yes]` | sensível | deixa o par rodar `checksum` (lê arquivos da pasta de config) ou `validate-config` (só o texto que ele mandar) neste nó. `servicos` deixa ver os serviços daqui e ligar, parar ou religar os criados pelo ryx, menos a guarda. `responder` deixa o par pegar perguntas daqui e responder com o modelo dele. `painel` deixa abrir o painel daqui e mandar no servidor inteiro. `apresentar` deixa trazer outro aparelho, já com o painel (ADR-0034) |
 | `ryx node deny ID TIPO [--apply]` | reversível | tira a liberação e cancela as tarefas desse tipo que o par deixou na fila |
 | `ryx node submit ID checksum ARQUIVO [--apply]` | reversível | pede a tarefa ao par; `ARQUIVO` é relativo à pasta de config **do par**. Sem resposta, fica pendente |
 | `ryx node submit ID validate-config ARQUIVO [--apply]` | reversível | manda ao par o conteúdo de `ARQUIVO`, da pasta de config **deste** nó, para ele conferir |
@@ -219,6 +219,19 @@ São 19 seções no navegador e 16 no terminal, em seis grupos: Início, Servido
 O que grava simula primeiro e só vale com a confirmação. O endereço mostrado vale um acesso: para outro navegador, rode de novo.
 O que não foi medido aparece como "desconhecido". A chave de uma conta de IA e o token de um bot entram num campo de senha da página e não voltam a aparecer; na tela do terminal, só pelo comando. Cadastrar programa, publicar projeto, parear e restaurar backup ficam só na CLI.
 O fundo é o Kraken; troque em Sistema, Imagem de fundo.
+
+## `remote`
+
+No computador, para controlar o celular (ADR-0034). Não abre porta nem roda serviço. Precisa do cliente `ssh`.
+
+| Comando | O que faz |
+|---|---|
+| `ryx remote window` | janela com os celulares: mostra o QR code para conectar, busca os outros da rede e abre o painel |
+| `ryx remote open [NOME]` | abre o painel de um celular; fechar a janela dele fecha o caminho |
+| `ryx remote list` | celulares que este computador pode chamar |
+
+O celular precisa ter dado a permissão: o sim na tela dele ao conectar, ou `ryx node grant ID painel --apply --yes`. Convidar, aprovar e
+dar permissão não funcionam de longe, só na tela do celular.
 
 ## `app`
 

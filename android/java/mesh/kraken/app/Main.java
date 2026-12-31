@@ -1,6 +1,7 @@
 package mesh.kraken.app;
 
 import android.annotation.SuppressLint;
+import android.Manifest;
 import android.app.Activity;
 import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
@@ -8,6 +9,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -26,6 +28,7 @@ import android.view.WindowInsets;
 import android.webkit.CookieManager;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
+import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -57,6 +60,7 @@ public final class Main extends Activity {
     private FrameLayout root;
     private WebView web;
     private ValueCallback<Uri[]> chooser;
+    private PermissionRequest lens;
     private String wanted = "";
     private String entry;
     private int refused;
@@ -244,6 +248,14 @@ public final class Main extends Activity {
 
     @Override
     public void onRequestPermissionsResult(int request, String[] names, int[] answers) {
+        if (request == 13) {
+            PermissionRequest ask = lens;
+            lens = null;
+            if (ask == null) return;
+            if (answers.length == 1 && answers[0] == PackageManager.PERMISSION_GRANTED) ask.grant(ask.getResources());
+            else ask.deny();
+            return;
+        }
         if (Termux.allowed(this)) {
             look();
             return;
@@ -403,6 +415,22 @@ public final class Main extends Activity {
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
+            /** Só a câmera, e só para o painel: nenhuma outra página nem outro pedido passa. */
+            @Override
+            public void onPermissionRequest(PermissionRequest ask) {
+                String[] wants = ask.getResources();
+                boolean ours = PANEL.equals(ask.getOrigin().toString().replaceAll("/$", ""));
+                if (!ours || wants.length != 1 || !PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(wants[0])) {
+                    ask.deny();
+                } else if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                    ask.grant(wants);
+                } else {
+                    if (lens != null) lens.deny();
+                    lens = ask;
+                    requestPermissions(new String[] {Manifest.permission.CAMERA}, 13);
+                }
+            }
+
             @Override
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> back, FileChooserParams want) {
                 if (chooser != null) chooser.onReceiveValue(null);

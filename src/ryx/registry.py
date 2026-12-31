@@ -21,6 +21,7 @@ MODULE_NAMES = [
     "ai",
     "tasks",
     "node",
+    "remote",
     "scheduler",
     "panel",
     "bot",

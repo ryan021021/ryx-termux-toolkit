@@ -86,6 +86,7 @@ let latest = null;
 let filter = "";
 let needle = "";
 let csrf = "";
+let visiting = false; // aberto por outro aparelho da rede, e não na tela deste
 let loading = false;
 let lastSeen = null;
 let pending = null;
@@ -439,7 +440,7 @@ function drawWaiting(items) {
     const queued = !known(item.queued) ? "Tarefas dele na fila: desconhecido."
       : item.queued ? `Na fila: ${plural(item.queued, "tarefa dele", "tarefas dele")}. Se a fila rodar antes da nova liberação, o ryx cancela.` : null;
     return el("li", {}, status(["warn", "!", "Liberação sem valor"]),
-      el("p", { class: "why", text: `${item.name} não pode mais rodar ${item.kind} aqui: a liberação gravada não corresponde mais a este par.` }),
+      el("p", { class: "why", text: `${item.name} perdeu a liberação “${item.kind}” daqui: a gravada não corresponde mais a este par.` }),
       queued ? el("p", { class: "meta", text: queued }) : null,
       item.can_renew ? doing("node.grant", "Liberar de novo", { peer: item.peer, kind: item.kind })
         : el("p", { class: "meta", text: "Este tipo de tarefa não pode ser liberado nesta versão do ryx." }));
@@ -985,6 +986,7 @@ async function beat() {
 
 function show(state) {
   csrf = state.csrf;
+  visiting = state.visiting === true;
   latest = state;
   paint();
   for (const item of document.querySelectorAll("time[data-relative]")) item.textContent = relative(new Date(item.dateTime));

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ryx-termux-toolkit"
 version = "0.1.0"
-description = "Toolkit modular para Termux: diagnóstico, shell, pacotes, servidor, automação e IA, com dry-run por padrão."
+description = "KRAKEN MESH: o celular Android como servidor, com loja, agentes de IA e rede entre aparelhos, só com a biblioteca padrão."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }

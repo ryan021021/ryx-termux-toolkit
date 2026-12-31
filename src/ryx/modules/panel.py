@@ -44,6 +44,7 @@ def _app(ctx: Context) -> int:
             port,
             session=session,
             invited=lambda token: panel_app.redeem(ctx.paths, token),
+            visits=ctx.paths,
         )
     except OSError as exc:
         raise UserError(f"não consegui abrir o app (porta {port}): {exc}") from exc
