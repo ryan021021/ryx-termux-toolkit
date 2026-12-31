@@ -28,9 +28,14 @@ cli.main ─► resolve_paths ─► _load(config + modules.toml) ─► build_r
 | `accounts.py`, `logins.py` | contas de IA, login direto e renovação da chave que vence (ADR-0020) |
 | `android/` | app que prepara o Termux e mostra o painel (ADR-0029); montado por `scripts/montar_apk.py` |
 | `term.py`, `screen.py`, `screen_views.py`, `screen_hub.py`, `screen_more.py` | painel em tela cheia no terminal |
-| `store.py`, `agents.py`, `grok.py` | loja (ADR-0017), agentes e conta da xAI (ADR-0018) |
+| `catalogue.py` | a vitrine da loja e os conjuntos prontos: só dados (ADR-0017) |
+| `store.py`, `sources.py`, `outside.py`, `appdata.py` | o que a loja faz: apt do Termux, fontes inteiras (ADR-0032), npm e PyPI com versão fixa (ADR-0031), dados dos apps (ADR-0030) |
+| `agents.py`, `grok.py` | agentes e conta da xAI (ADR-0018) |
+| `mesh.py`, `mesh_tasks.py`, `fleet.py` | rede entre aparelhos pelo OpenSSH, permissões por par e presença (ADR-0004) |
+| `invite.py`, `joining.py`, `vouch.py`, `qr.py` | entrar por código ou QR, e apresentar um aparelho aos outros (ADR-0033 e 0034) |
+| `guests.py`, `remote.py`, `remote_window.py` | painel aberto do computador: sessão por par no celular; túnel e janela no PC (ADR-0034) |
 | `processes.py` | processos e uso do processador, de `/proc` |
-| `static/` | HTML, CSS e JS do painel, dentro do pacote |
+| `static/` | HTML, CSS e JS do painel, dentro do pacote: `panel.js` (base), `panel-store.js` (loja), `panel-mesh.js` (rede) e `panel-hub.js` (o resto e a partida) |
 
 ## Módulos (`src/ryx/modules/`)
 

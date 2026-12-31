@@ -112,6 +112,8 @@ ASSETS = {
     HOME: ("panel.html", "text/html; charset=utf-8"),
     "/panel.css": ("panel.css", "text/css; charset=utf-8"),
     "/panel.js": ("panel.js", "text/javascript; charset=utf-8"),
+    "/panel-store.js": ("panel-store.js", "text/javascript; charset=utf-8"),
+    "/panel-mesh.js": ("panel-mesh.js", "text/javascript; charset=utf-8"),
     "/panel-hub.js": ("panel-hub.js", "text/javascript; charset=utf-8"),
 }
 # Só a marca, sem dado nenhum: o Android busca estes sem o cookie ao instalar o app.

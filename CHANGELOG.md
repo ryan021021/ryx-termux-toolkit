@@ -7,6 +7,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 ### Mudado
 - Painel refeito do zero, com 15 seções, no navegador (`ryx panel`) e em tela cheia no Termux (`ryx panel --terminal`).
   Ações, conversa, processos ao vivo e o Kraken no fundo, que dá para trocar. O que grava continua com simulação e confirmação.
+- Por dentro: a vitrine da loja saiu para `catalogue.py`, e a página da loja e a da rede, para arquivos próprios. Nada muda no uso.
 - O bot do Telegram pode responder com uma IA (`ryx bot brain`). Vem desligado; a resposta é só texto e nunca vira comando.
 
 ### Adicionado

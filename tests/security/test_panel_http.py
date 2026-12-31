@@ -25,7 +25,7 @@ from tests.unit.test_services import FakeSv
 
 HOSTILE = '<img src=x onerror=alert(1)>"\u202e\x1b[2J'
 STATIC = REPO / "src" / "ryx" / "static"
-SCRIPTS = ("panel.js", "panel-hub.js")
+SCRIPTS = ("panel.js", "panel-store.js", "panel-mesh.js", "panel-hub.js")
 
 
 class PanelServerCase(unittest.TestCase):
@@ -290,7 +290,8 @@ class HeadersTest(PanelServerCase):
     def test_arquivos_sem_nada_inline_nem_de_fora(self):
         page = (STATIC / "panel.html").read_text(encoding="utf-8")
         self.assertNotRegex(page, r"(?i)\son\w+=|style=|<style|javascript:")
-        self.assertEqual(re.findall(r"<script[^>]*>(.*?)</script>", page, re.S), ["", ""])
+        inside = re.findall(r"<script[^>]*>(.*?)</script>", page, re.S)
+        self.assertEqual(inside, [""] * len(SCRIPTS))
         self.assertEqual(sorted(SCRIPTS), sorted(x.name for x in STATIC.glob("*.js")))
         for file in STATIC.glob("panel*"):
             self.assertNotRegex(file.read_text(encoding="utf-8"), r"(?i)https?://|url\(|@import")
