@@ -9,8 +9,7 @@ import threading
 from collections.abc import Mapping
 from typing import Any
 
-from ryx import capabilities
-from ryx.config import AI_ADAPTERS
+from ryx import brains, capabilities
 from ryx.modules import UserError, ai
 from ryx.providers import ProviderError
 from ryx.registry import Context
@@ -50,8 +49,8 @@ class Chat:
         share: bool,
         heavy: bool,
     ) -> None:
-        if adapter not in AI_ADAPTERS:
-            raise UserError("adaptador desconhecido")
+        if adapter != "rules" and not brains.valid(adapter):
+            raise UserError("IA desconhecida")
         with self._lock:
             if self._busy:
                 raise UserError("espere a resposta anterior")

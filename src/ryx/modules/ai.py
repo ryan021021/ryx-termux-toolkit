@@ -12,10 +12,10 @@ import re
 import shlex
 import shutil
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 
-from ryx import colab, facts, grok, providers, scheduler
+from ryx import accounts, brains, colab, facts, grok, mesh_help, providers, scheduler
 from ryx.config import AI_ADAPTERS
 from ryx.modules import OK, WARN, Check, UserError, add_apply_flags, render_checks
 from ryx.permissions import Risk, decide, inside
@@ -64,25 +64,34 @@ def check_provider(
     return Check(name, OK, f"{version}; {key_note}")
 
 
+def _adapter(text: str) -> str:
+    return text if text == "rules" else brains.argument(text)
+
+
 def add_parser(subparsers: argparse._SubParsersAction) -> None:
     parser = subparsers.add_parser("ai", help=SPEC.summary)
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("check", help="CLIs de IA instaladas e se há chave no ambiente")
     actions.add_parser("status", help="estado de cada adaptador, medido agora")
     ask = actions.add_parser("ask", help="pergunta ao modelo e mostra a resposta")
-    chat = actions.add_parser("chat", help="conversa com o Colab ou o Grok, com histórico")
+    chat = actions.add_parser("chat", help="conversa com histórico: Colab, Grok, mesh ou conta")
     propose = actions.add_parser("propose", help="sugere uma tarefa; não executa nada")
     for sub in (ask, propose):
         sub.add_argument("text", help="o pedido")
     for sub in (ask, chat, propose):
-        sub.add_argument("--adapter", choices=AI_ADAPTERS, help="padrão: ai.adapter da config")
+        sub.add_argument(
+            "--adapter",
+            type=_adapter,
+            metavar="QUEM",
+            help=f"{', '.join(AI_ADAPTERS)}, mesh ou conta:NOME (padrão: ai.adapter da config)",
+        )
         sub.add_argument(
             "--yes", action="store_true", help="aceita rodar modelo em celular de perfil pessoal"
         )
         sub.add_argument(
             "--share",
             action="store_true",
-            help="deixa o pedido sair do aparelho (claude, colab, grok)",
+            help="deixa o pedido sair do aparelho (claude, colab, grok, mesh, contas de fora)",
         )
     for sub in (ask, chat):
         sub.add_argument(
@@ -121,7 +130,13 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     add_apply_flags(sync)
 
 
-def _build(ctx: Context, name: str, env: Mapping[str, str]) -> Provider:
+def build(ctx: Context, name: str, env: Mapping[str, str]) -> Provider:
+    timeout = ctx.config.get("ai", "timeout_seconds")
+    if name == brains.MESH:
+        return mesh_help.MeshBrain(ctx.paths, timeout)
+    if name.startswith(accounts.PREFIX):
+        mine = accounts.get(ctx.paths, name)
+        return providers.Compat(mine, timeout, lambda: accounts.spend(ctx.paths, mine))
     saved = colab.load(ctx.paths) if name == "colab" else None
     account = grok.load(ctx.paths) if name == "grok" else None
 
@@ -132,7 +147,7 @@ def _build(ctx: Context, name: str, env: Mapping[str, str]) -> Provider:
     return providers.build(name, ctx.config.values["ai"], env, saved, account, spend)
 
 
-def _check_device(
+def check_device(
     ctx: Context, provider: Provider, yes: bool, how: str = "acrescente --yes"
 ) -> None:
     """Modelo local esquenta e gasta bateria: confere o aparelho antes, com os limites do perfil."""
@@ -156,7 +171,8 @@ def _check_device(
 
 def _check_share(provider: Provider, share: bool, how: str = "acrescente --share") -> None:
     if provider.external and not share:
-        cost = " e gasta a sua conta" if provider.name in ("claude", "grok") else ""
+        paid = provider.name in ("claude", "grok") or provider.name.startswith(accounts.PREFIX)
+        cost = " e pode gastar a sua conta" if paid else ""
         raise UserError(
             f"{provider.name} manda o pedido para fora do aparelho{cost}; se quiser, {how}"
         )
@@ -167,9 +183,14 @@ def _cost(reply: providers.Reply) -> str:
 
 
 def _status(_args: argparse.Namespace, ctx: Context, env: Mapping[str, str]) -> int:
-    for name in AI_ADAPTERS:
+    try:
+        mine = [account.brain for account in accounts.load(ctx.paths).values()]
+    except UserError as exc:
+        ctx.out(f"contas: {providers.CONFIGURATION_REQUIRED} ({exc})")
+        mine = []
+    for name in (*AI_ADAPTERS, brains.MESH, *mine):
         try:
-            provider = _build(ctx, name, env)
+            provider = build(ctx, name, env)
         except UserError as exc:  # arquivo do Colab estragado não esconde os outros
             ctx.out(f"{name}: {providers.CONFIGURATION_REQUIRED} ({exc})")
             continue
@@ -194,7 +215,7 @@ def _show(ctx: Context, reply: providers.Reply, think: bool) -> None:
 
 
 def _ask(args: argparse.Namespace, ctx: Context, env: Mapping[str, str]) -> int:
-    provider = _build(ctx, args.adapter or ctx.config.get("ai", "adapter"), env)
+    provider = build(ctx, args.adapter or ctx.config.get("ai", "adapter"), env)
     if providers.GENERATE not in provider.supports:
         raise UserError(f"o adaptador {provider.name} não gera texto; use --adapter llama")
     if provider.name == "claude" and args.max_tokens is not None:
@@ -202,7 +223,7 @@ def _ask(args: argparse.Namespace, ctx: Context, env: Mapping[str, str]) -> int:
     max_tokens = provider.default_tokens if args.max_tokens is None else args.max_tokens
     providers.check_prompt(args.text, max_tokens, provider.top_tokens)
     _check_share(provider, args.share)
-    _check_device(ctx, provider, args.yes)
+    check_device(ctx, provider, args.yes)
     reply = provider.generate(args.text, max_tokens)
     _show(ctx, reply, getattr(args, "show_think", False))
     note = {"limit": "; cortada no teto de tokens", "unknown": "; fim não informado"}
@@ -223,15 +244,15 @@ def _trim(history: list[dict[str, str]]) -> bool:
 
 
 def _chat(args: argparse.Namespace, ctx: Context, env: Mapping[str, str]) -> int:
-    provider = _build(ctx, args.adapter or ctx.config.get("ai", "adapter"), env)
-    if not isinstance(provider, (providers.Colab, providers.Grok)):
-        raise UserError(f"o adaptador {provider.name} não tem conversa; use colab ou grok")
+    provider = build(ctx, args.adapter or ctx.config.get("ai", "adapter"), env)
+    if providers.CHAT not in provider.supports:
+        raise UserError(f"{provider.name} não tem conversa; use colab, grok, mesh ou uma conta")
     max_tokens = provider.default_tokens if args.max_tokens is None else args.max_tokens
     providers.check_prompt("oi", max_tokens, provider.top_tokens)
     _check_share(provider, args.share)
-    _check_device(ctx, provider, args.yes)
+    check_device(ctx, provider, args.yes)
     think, history = args.show_think, []
-    ctx.out(f"conversa com o {provider.name.capitalize()}; {CHAT_HELP}")
+    ctx.out(f"conversa com {brains.label(provider.name)}; {CHAT_HELP}")
     for line in iter(sys.stdin.readline, ""):
         text = line.strip()
         if text in ("/exit", "/quit", "sair"):
@@ -271,22 +292,44 @@ def converse(
 ) -> providers.Reply:
     """Uma resposta para painel, agente e bot, com as travas de `ask` e `chat`.
 
-    Só colab e grok têm memória; `system` diz ao modelo como responder.
+    Só quem sabe conversar tem memória; `system` diz ao modelo como responder.
     """
-    provider = _build(ctx, name, env)
+    provider = build(ctx, name, env)
     text = history[-1]["content"]
     providers.check_prompt(text)
     _check_share(provider, share, "marque que o pedido pode sair do aparelho")
-    _check_device(ctx, provider, heavy, "marque que pode rodar modelo aqui")
+    check_device(ctx, provider, heavy, "marque que pode rodar modelo aqui")
     if providers.GENERATE not in provider.supports:
         return provider.propose(text)
-    if isinstance(provider, (providers.Colab, providers.Grok)):
+    if providers.CHAT in provider.supports:
         sent = [dict(message) for message in history]
         _trim(sent)
         return provider.chat(sent, provider.default_tokens, system or providers.SYSTEM)
     if isinstance(provider, providers.ClaudeCode):
         return provider.generate(text, provider.default_tokens, system)
     return provider.generate(f"{system}\n\n{text}" if system else text, provider.default_tokens)
+
+
+def first_answer(
+    ctx: Context,
+    names: Sequence[str],
+    history: list[dict[str, str]],
+    env: Mapping[str, str],
+    share: bool,
+    heavy: bool,
+    system: str = "",
+) -> tuple[providers.Reply, str]:
+    """Tenta cada IA na ordem que a pessoa escolheu. Devolve a resposta e quem respondeu.
+
+    A reserva só entra se estiver em `names`: nada aqui troca de provedor por conta própria.
+    """
+    problems = []
+    for name in names:
+        try:
+            return converse(ctx, name, history, env, share, heavy, system), name
+        except (UserError, providers.ProviderError, OSError) as exc:
+            problems.append(f"{brains.label(name)}: {exc}")
+    raise UserError("; ".join(problems) or "ninguém escolhido para responder")
 
 
 def _read_token(args: argparse.Namespace, env: Mapping[str, str]) -> str:
@@ -408,10 +451,10 @@ def _grok_remove(args: argparse.Namespace, ctx: Context, _env: Mapping[str, str]
 
 
 def _propose(args: argparse.Namespace, ctx: Context, env: Mapping[str, str]) -> int:
-    provider = _build(ctx, args.adapter or ctx.config.get("ai", "adapter"), env)
+    provider = build(ctx, args.adapter or ctx.config.get("ai", "adapter"), env)
     providers.check_prompt(args.text)
     _check_share(provider, args.share)
-    _check_device(ctx, provider, args.yes)
+    check_device(ctx, provider, args.yes)
     reply = provider.propose(args.text)
     action = providers.parse_action(reply.text)
     target = ctx.paths.config_dir / action.path

@@ -129,18 +129,20 @@ um `sshd` rodando; chamar precisa de `ssh`.
 |---|---|---|
 | `ryx node init [--apply]` | reversível | gera a identidade do nó (chave ed25519 própria do ryx, separada da sua) |
 | `ryx node identity` | leitura | mostra `node_id`, chave, impressão digital e, se achar, a chave de host do `sshd` |
-| `ryx node pair ID NOME --pubkey LINHA --fingerprint SHA256:... [--host H --user U --host-key LINHA] [--accept-revoked-key] [--apply --yes]` | sensível | autoriza um par só se a impressão digital digitada bater com a da chave; escreve uma linha `restrict,command="... node rpc --peer ID --key SHA256:..."` num bloco gerenciado do `~/.ssh/authorized_keys`. Recusa se a chave já estiver fora do bloco. Chave de par revogado só volta com `--accept-revoked-key`, além de `--apply --yes` |
+| `ryx node pair ID NOME --pubkey LINHA --fingerprint SHA256:... [--host H --user U --host-key LINHA] [--call-only] [--accept-revoked-key] [--apply --yes]` | sensível | autoriza um par só se a impressão digital digitada bater com a da chave; escreve uma linha `restrict,command="... node rpc --peer ID --key SHA256:..."` num bloco gerenciado do `~/.ssh/authorized_keys`. Recusa se a chave já estiver fora do bloco. Chave de par revogado só volta com `--accept-revoked-key`, além de `--apply --yes`. Com `--call-only`, só este aparelho chama o outro, que não ganha entrada aqui; no Windows é sempre assim |
 | `ryx node revoke ID [--apply]` | reversível | marca o par como `REVOKED`, tira a linha dele do bloco e cancela as tarefas dele que estão na fila; avisa se a chave continua fora do bloco. Tarefa já rodando não é interrompida |
 | `ryx node list` | leitura | lista pares, estado, impressão digital, endereço, tarefas liberadas e presença |
 | `ryx node call ID ping\|status\|capabilities [--json]` | leitura | manda uma mensagem tipada ao par pelo `ssh`, com a chave de host fixada no pareamento |
 | `ryx node check [ID]` | leitura | ping em um par, ou em todos os que têm endereço; sai com 1 se algum não responder |
 | `ryx node diag ID` | leitura | diz em que ponto a conexão com o par falha: endereço, porta, chave do `sshd` e ping, nesta ordem, e para no primeiro que falhar |
-| `ryx node grant ID TIPO [--apply --yes]` | sensível | deixa o par rodar `checksum` (lê arquivos da pasta de config) ou `validate-config` (só o texto que ele mandar) neste nó |
+| `ryx node grant ID TIPO [--apply --yes]` | sensível | deixa o par rodar `checksum` (lê arquivos da pasta de config) ou `validate-config` (só o texto que ele mandar) neste nó. `responder` deixa o par pegar perguntas daqui e responder com o modelo dele |
 | `ryx node deny ID TIPO [--apply]` | reversível | tira a liberação e cancela as tarefas desse tipo que o par deixou na fila |
 | `ryx node submit ID checksum ARQUIVO [--apply]` | reversível | pede a tarefa ao par; `ARQUIVO` é relativo à pasta de config **do par**. Sem resposta, fica pendente |
 | `ryx node submit ID validate-config ARQUIVO [--apply]` | reversível | manda ao par o conteúdo de `ARQUIVO`, da pasta de config **deste** nó, para ele conferir |
 | `ryx node sync [--apply]` | reversível | reenvia os pedidos pendentes, os de prioridade maior primeiro |
 | `ryx node outbox` | leitura | lista pedidos pendentes, resultados e falhas |
+| `ryx node assist [ID...] [--brain IA] [--serve] [--apply --yes]` | sensível | este aparelho responde perguntas dos outros com um modelo que roda nele; `--serve` deixa como serviço |
+| `ryx node helpers` | leitura | quem está ajudando este aparelho agora, do melhor para o pior |
 | `ryx node rpc --peer ID --key SHA256:...` | leitura | uso interno: é o comando forçado que o `sshd` roda; lê uma mensagem JSON da entrada, em até 10 s, com no máximo 4 conexões por par. O motivo das recusas fica em `state/rpc.log` |
 
 Limites do RPC: uma mensagem por conexão, até 64 KiB, exatamente os campos `v`, `id`, `ts`, `type` (e
@@ -219,10 +221,13 @@ IAs que trabalham sozinhas no aparelho, na hora marcada (ADR-0018). Só escrevem
 
 | Comando | Risco | O que faz |
 |---|---|---|
+| `ryx agents templates` | leitura | os modelos prontos, por assunto, e a fonte que cada um precisa |
 | `ryx agents list` | leitura | os seus agentes e quando cada um roda |
 | `ryx agents show NOME` | leitura | o pedido e as últimas respostas |
 | `ryx agents tools` | leitura | programas de IA instalados e como instalar os outros |
-| `ryx agents create NOME --brain MODELO --every MIN (--template ID \| --task "pedido") [--daily N] [--measures] [--telegram sim] --allow sim` | sensível | cria; os modelos prontos são `vigia`, `resumo`, `ideias` e `professor` |
+| `ryx agents create NOME --brain IA (--template ID \| --task "pedido") [--reserve IA] [--every MIN \| --at HH:MM \| --event GATILHO] [--source FONTE]... [--daily N] [--save sim] [--telegram sim] --allow sim` | sensível | cria. `IA` é `llama`, `claude`, `colab`, `grok`, `mesh` ou `conta:NOME`; `--reserve` responde se a primeira falhar |
+| `ryx agents try --brain IA ... --allow sim` | sensível | as mesmas opções de `create`: roda uma vez, mostra a resposta e não guarda nada |
+| `ryx agents edit NOME [opções de create]` | sensível | muda o agente e guarda as respostas dele; IA nova pede `--allow sim` de novo |
 | `ryx agents serve` | sensível | deixa os agentes no ar, como serviço |
 | `ryx agents run` | rede | fica rodando os agentes em primeiro plano; é o que o serviço usa |
 | `ryx agents once NOME` | sensível | roda agora; conta no teto do dia |
@@ -230,18 +235,44 @@ IAs que trabalham sozinhas no aparelho, na hora marcada (ADR-0018). Só escrevem
 | `ryx agents resume NOME` | sensível | volta a rodar |
 | `ryx agents remove NOME` | sensível | apaga o agente e as respostas |
 
+Fontes: `aparelho` (medidas e nomes dos serviços), `memoria` (as próprias 3 últimas respostas), `pagina:URL` (só
+HTTPS público), `arquivo:NOME` (da pasta dos agentes), `registro:SERVIÇO` e `agente:NOME` (a última resposta de
+outro). Gatilhos: `bateria`, `calor`, `disco`, `memoria` e `servico`.
+
+## `accounts`
+
+Contas de IA (ADR-0020): várias ao mesmo tempo, e cada agente ou bot escolhe a sua como `conta:NOME`. No painel,
+em **Contas**, é só tocar em Entrar.
+
+| Comando | Risco | O que faz |
+|---|---|---|
+| `ryx accounts providers` | leitura | os serviços e como entrar em cada um |
+| `ryx accounts list` | rede | as contas ligadas, o uso de hoje e o login dos programas |
+| `ryx accounts login SERVIÇO [--name NOME] [--limit USD]` | sensível | `openrouter` entra pelo site deles; `claude`, `codex` e `grok` abrem o login oficial do próprio programa, e a conta fica com ele |
+| `ryx accounts connect SERVIÇO [--name NOME] [--url URL] [--key-env VAR] [--model M] [--max-tokens N] [--daily N]` | sensível | liga com uma chave, pedida no terminal sem aparecer; confere pela lista de modelos |
+| `ryx accounts models NOME [--find TEXTO] [--free]` | rede | os modelos da conta, grátis primeiro |
+| `ryx accounts use NOME [--model M] [--max-tokens N] [--daily N]` | sensível | troca o modelo ou os tetos |
+| `ryx accounts remove NOME` | sensível | apaga a conta e a chave deste aparelho |
+
 ## `bot`
 
-Bot do Telegram que só responde a você (ADR-0015). Passo a passo em [AGENTES.md](AGENTES.md).
+Bots do Telegram. O de controle só responde a você (ADR-0015); os de IA conversam com quem você convidar (ADR-0023). Passo a passo em [AGENTES.md](AGENTES.md).
 
 | Comando | Risco | O que faz |
 |---|---|---|
 | `ryx bot status` | leitura | diz se está configurado; não abre conexão |
 | `ryx bot setup` | sensível | pede o token no terminal, confere com o Telegram e reconhece o dono pelo código |
-| `ryx bot run` | rede | atende até ser encerrado; um por aparelho |
+| `ryx bot run` | rede | atende por todos os bots até ser encerrado; um processo por aparelho |
 | `ryx bot serve` | sensível | deixa o bot no ar, como serviço |
 | `ryx bot brain MODELO --allow sim [--daily N]` | sensível | uma IA responde as mensagens sem barra; `off` desliga |
 | `ryx bot remove` | sensível | apaga token e dono do aparelho; o token só deixa de valer no @BotFather |
+| `ryx bot list` | leitura | os seus bots de IA, com o uso de hoje |
+| `ryx bot styles` | leitura | os jeitos prontos: atendente, professor, programador e outros |
+| `ryx bot add NOME` | sensível | liga um bot de IA novo com o token dele, pedido no terminal; nasce parado |
+| `ryx bot edit NOME [--brain IA] [--reserve IA] [--style JEITO] [--text "instruções"] [--file NOME] [--daily N] [--guest-daily N] [--power sim] [--allow sim]` | sensível | muda o bot; vale em até 15 segundos |
+| `ryx bot invite NOME` | sensível | cria um endereço que vale um dia e uma pessoa |
+| `ryx bot dismiss NOME` | sensível | tira todos os convidados |
+| `ryx bot drop NOME` | sensível | apaga o bot e o token dele deste aparelho |
 
 No Telegram: `/estado`, `/servicos`, `/registro NOME`, `/tarefas`, e `/ligar`, `/parar` ou `/religar NOME`, que pedem confirmação. `/limpar` esquece a conversa com a IA.
 
@@ -254,10 +285,10 @@ variável de chave existe no ambiente (`sim`/`não`). **Nunca imprime o valor da
 `AUTHENTICATED` (conta conectada, uso não provado), `DISABLED`, `UNAVAILABLE`, `AUTHENTICATION_REQUIRED`,
 `CONFIGURATION_REQUIRED` ou `FAILED`. Não gasta nada.
 
-`ryx ai ask "pergunta" [--adapter llama|colab|claude|grok] [--max-tokens N] [--show-think] [--yes] [--share]` — pergunta ao modelo do
+`ryx ai ask "pergunta" [--adapter llama|colab|claude|grok|mesh|conta:NOME] [--max-tokens N] [--show-think] [--yes] [--share]` — pergunta ao modelo do
 `llama-server` que você ligou neste aparelho, ao do seu Colab, ou ao Claude Code. `--show-think` mostra o raciocínio, quando o modelo manda um. `--yes` é exigido em celular de perfil pessoal, ou quando não dá para saber se é móvel.
 
-`ryx ai chat [--adapter llama|colab|grok] [--max-tokens N] [--show-think] [--yes] [--share]` — conversa com memória até você sair
+`ryx ai chat [--adapter llama|colab|grok|mesh|conta:NOME] [--max-tokens N] [--show-think] [--yes] [--share]` — conversa com memória até você sair
 (digite `sair`). Nada é gravado: fechou, a conversa acabou. A mais antiga sai quando passa de 64 KiB.
 
 `ryx ai propose "pedido" [--adapter rules|llama|claude] [--yes] [--share]` — sugere uma tarefa e mostra o comando; **não executa nada**.

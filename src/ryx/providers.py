@@ -5,6 +5,8 @@ Regras deste arquivo:
 - `claude` sai do aparelho e gasta: nasce desligado, tem teto por pergunta e `external` avisa a CLI.
 - `colab` sai do aparelho, para o servidor que a pessoa ligou: só HTTPS, com `external` ligado.
 - `grok` sai do aparelho e gasta: só existe com a chave guardada, e tem teto diário de perguntas.
+- `conta:NOME` é a conta que a pessoa ligou em `ryx accounts`: qualquer serviço que fale o protocolo
+  da OpenAI, com teto diário. Se for um modelo do próprio aparelho, não sai dele.
 - Falha é falha. Não existe troca automática para outro adaptador, pago ou não.
 - Texto de modelo é entrada não confiável: passa por `clean` antes da tela e por `parse_action`
   antes de virar proposta. Nada aqui executa o que o modelo escreveu.
@@ -29,6 +31,7 @@ from decimal import ROUND_DOWN, Decimal
 from typing import Any, Protocol
 from urllib.parse import urlsplit
 
+from ryx import accounts
 from ryx import grok as xai
 from ryx.colab import MAX_REPLY_TOKENS, Settings
 from ryx.config import is_local_url
@@ -202,6 +205,11 @@ def _count(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
+def _money(value: object) -> float | None:
+    number = isinstance(value, (int, float)) and not isinstance(value, bool)
+    return float(value) if number and 0 <= value < 1e6 else None  # type: ignore[arg-type,operator]
+
+
 _PROPOSE_RULES = (
     "Escolha uma tarefa para o pedido e responda só com JSON.\n"
     "checksum: calcula o SHA-256 de um arquivo.\n"
@@ -221,6 +229,8 @@ class LlamaServer:
     who = "llama-server"
     auth_hint = f"o llama-server exige chave: defina {KEY_VAR}"
     down_hint = ""
+    missing_hint = ""
+    max_reply = MAX_REPLY_BYTES
 
     def __init__(
         self, url: str, timeout_s: float, key: str = "", clock: Callable[[], float] = time.monotonic
@@ -266,7 +276,7 @@ class LlamaServer:
                 if not chunk:
                     break
                 raw += chunk
-                if len(raw) > MAX_REPLY_BYTES:
+                if len(raw) > self.max_reply:
                     raise ProviderError("bad_response", "resposta grande demais")
             if expired.is_set():
                 raise TimeoutError
@@ -307,6 +317,10 @@ class LlamaServer:
             raise ProviderError("auth", self.auth_hint)
         if status == http.client.TOO_MANY_REQUESTS:
             raise ProviderError("rate_limit", f"o {self.who} pediu para esperar", True)
+        if status == http.client.PAYMENT_REQUIRED:
+            raise ProviderError("budget", f"a conta de {self.who} está sem crédito")
+        if status == http.client.NOT_FOUND and self.missing_hint:
+            raise ProviderError("failed", self.missing_hint)
         if status == http.client.SERVICE_UNAVAILABLE:
             raise ProviderError("loading", "o modelo ainda está carregando", True)
         if kind == "exceed_context_size_error":
@@ -427,11 +441,14 @@ class Colab(LlamaServer):
             "temperature": 0.6,
             "stream": False,
         }
-        data = self._call("POST", "/v1/chat/completions", body, self._timeout)
+        return self._read_chat(self._call("POST", "/v1/chat/completions", body, self._timeout))
+
+    @staticmethod
+    def _read_chat(data: Mapping[str, Any]) -> Reply:
         choices = data.get("choices")
         choice = choices[0] if isinstance(choices, list) and choices else None
         message = choice.get("message") if isinstance(choice, dict) else None
-        if not isinstance(message, dict):
+        if not isinstance(choice, dict) or not isinstance(message, dict):
             raise ProviderError("bad_response", "resposta com formato inesperado")
         text, thinking = message.get("content"), message.get("reasoning_content")
         stop = {"stop": "end", "length": "limit"}.get(str(choice.get("finish_reason")), "unknown")
@@ -444,6 +461,7 @@ class Colab(LlamaServer):
             stop,
             _count(usage.get("prompt_tokens")),
             _count(usage.get("completion_tokens")),
+            _money(usage.get("cost")),
             thinking=clean(thinking) if isinstance(thinking, str) else "",
         )
 
@@ -453,6 +471,87 @@ class Colab(LlamaServer):
 
     def propose(self, request: str) -> Reply:
         raise ProviderError("unsupported", "o adaptador colab não propõe tarefa")
+
+
+# ---------------------------------------------------------------- contas da pessoa
+
+
+class Compat(Colab):
+    """Serviço que fala o protocolo da OpenAI, com a conta que a pessoa ligou em `ryx accounts`."""
+
+    supports = frozenset({GENERATE, CHAT})
+    top_tokens = accounts.MAX_REPLY_TOKENS
+    max_reply = 8 * 1024 * 1024  # a lista de modelos do OpenRouter passa de 1 MiB
+
+    def __init__(
+        self,
+        account: accounts.Account,
+        timeout_s: float,
+        spend: Callable[[], None] = lambda: None,
+    ) -> None:
+        LlamaServer.__init__(self, account.url, timeout_s, account.key)
+        found = accounts.PROVIDERS[account.provider]
+        self.name, self.who = account.brain, account.name
+        self.external = not account.local
+        self.default_tokens, self._model = account.max_tokens, account.model
+        self._field, self._spend = found.limit_field, spend
+        self._prefix = urlsplit(account.url).path
+        self.auth_hint = f"a conta {account.name} foi recusada: ligue de novo em ryx accounts"
+        self.missing_hint = f"a conta {account.name} não tem esse modelo ou endereço"
+        self.down_hint = "; o programa do modelo está ligado?" if account.local else ""
+
+    def _connection(self, timeout: float) -> http.client.HTTPConnection:
+        where = urlsplit(self._url)
+        secure = where.scheme == "https"
+        kind = http.client.HTTPSConnection if secure else http.client.HTTPConnection
+        return kind(where.hostname or "", where.port, timeout=timeout)
+
+    def models(self) -> list[dict[str, Any]]:
+        return accounts.read_models(
+            self._call("GET", f"{self._prefix}/models", None, PROBE_TIMEOUT_S * 4).get("data")
+        )
+
+    def probe(self) -> Status:
+        """Lista os modelos: em quase todo serviço isso prova a chave, sem gerar nada."""
+        try:
+            found = self.models()
+        except ProviderError as exc:
+            if exc.code == "auth":
+                return Status(AUTHENTICATION_REQUIRED, str(exc))
+            return Status(UNAVAILABLE if exc.retry else FAILED, str(exc))
+        if found and self._model not in {item["id"] for item in found}:
+            return Status(DEGRADED, f"responde, mas não lista o modelo {self._model}")
+        return Status(HEALTHY, "responde; a geração só é provada ao usar", self._model)
+
+    def chat(
+        self, messages: Sequence[Mapping[str, str]], max_tokens: int, system: str = SYSTEM
+    ) -> Reply:
+        self._spend()
+        body = {
+            "model": self._model,
+            "messages": [{"role": "system", "content": system}, *messages],
+            self._field: max_tokens,
+            "stream": False,
+        }
+        path = f"{self._prefix}/chat/completions"
+        return self._read_chat(self._call("POST", path, body, self._timeout))
+
+    def propose(self, request: str) -> Reply:
+        raise ProviderError("unsupported", f"{self.name} não propõe tarefa")
+
+    def trade_code(self, body: Mapping[str, str]) -> str:
+        """Fim do login direto: troca o código, que vale uma vez, pela chave da pessoa."""
+        try:
+            data = self._call("POST", f"{self._prefix}/auth/keys", dict(body), PROBE_TIMEOUT_S * 4)
+        except ProviderError as exc:
+            if exc.code == "auth" or not exc.retry:
+                why = "o código venceu ou já foi usado: entre de novo"
+                raise ProviderError("auth", why) from exc
+            raise
+        key = data.get("key")
+        if not isinstance(key, str) or not accounts.KEY_RE.fullmatch(key):
+            raise ProviderError("bad_response", "o serviço não devolveu a chave")
+        return key
 
 
 # ---------------------------------------------------------------- Grok

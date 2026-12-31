@@ -11,19 +11,24 @@ import io
 import json
 import os
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
-from ryx import __version__, mesh, mesh_diag, mesh_tasks
+from ryx import __version__, accounts, brains, mesh, mesh_diag, mesh_help, mesh_tasks
+from ryx.facts import measure_facts
 from ryx.mesh import MeshError
 from ryx.modules import UserError, add_apply_flags, report
 from ryx.permissions import Risk, decide
+from ryx.providers import CHAT, HEALTHY
 from ryx.registry import Context, ModuleSpec
 from ryx.rpclog import note
 from ryx.taskqueue import KINDS, MAX_LINE, TaskError, describe_args
 from ryx.text import printable
 
 SPEC = ModuleSpec("node", "mesh pelo OpenSSH: identidade, pareamento, RPC tipado e tarefa remota")
+
+MODEL_TTL_S = 60.0
 
 # Onde o sshd costuma guardar a chave de host ed25519 (Linux e Termux).
 HOST_KEY_CANDIDATES = ("/etc/ssh/ssh_host_ed25519_key.pub", "etc/ssh/ssh_host_ed25519_key.pub")
@@ -100,7 +105,11 @@ def _pair(args: argparse.Namespace, ctx: Context) -> int:
     plan = mesh.plan_pair(
         ctx.paths, args.peer_id, args.name, key_text, args.fingerprint, _endpoint(args)
     )
-    command = mesh.forced_command()
+    # No Windows o ryx não mexe no sshd: o computador chama os outros, e ninguém entra nele.
+    calls_only = args.call_only or os.name == "nt"
+    if calls_only and plan.endpoint is None:
+        raise UserError("este aparelho só chama: informe --host, --user e a chave do sshd de lá")
+    command = None if calls_only else mesh.forced_command()
     target = mesh.authorized_keys_path(ctx.paths.home)
     verb = "reautorizar" if plan.replaces else "autorizar"
     if plan.revoked_key:
@@ -110,14 +119,21 @@ def _pair(args: argparse.Namespace, ctx: Context) -> int:
         )
     if not decision.execute:
         ctx.out(f"[simulação] {verb} {plan.name} ({plan.peer_id}, {plan.key.fingerprint})")
-        ctx.out(f"[simulação] linha em {target}:")
-        ctx.out("  " + mesh.authorized_line(plan.peer_id, plan.key, command))
+        if command is None:
+            ctx.out("[simulação] só este aparelho chama o outro; ninguém ganha entrada aqui")
+        else:
+            ctx.out(f"[simulação] linha em {target}:")
+            ctx.out("  " + mesh.authorized_line(plan.peer_id, plan.key, command))
         ctx.out(f"[simulação] nada gravado ({decision.reason})")
         return 0
     backup = mesh.apply_pair(
-        ctx.paths, ctx.paths.home, plan, command, accept_revoked=args.accept_revoked_key
-    )
-    ctx.out(f"par {plan.name} ({plan.peer_id}) autorizado; só pode rodar: ryx node rpc")
+        ctx.paths, ctx.paths.home, plan, command,
+        accept_revoked=args.accept_revoked_key, calls_only=calls_only,
+    )  # fmt: skip
+    if calls_only:
+        ctx.out(f"par {plan.name} ({plan.peer_id}) gravado; este aparelho chama, e ele não entra")
+    else:
+        ctx.out(f"par {plan.name} ({plan.peer_id}) autorizado; só pode rodar: ryx node rpc")
     if backup is not None:
         ctx.out(f"cópia do authorized_keys anterior: {backup}")
     return 0
@@ -166,6 +182,10 @@ def _list(_args: argparse.Namespace, ctx: Context) -> int:
         kinds = mesh_tasks.granted(peer_id, peer)
         if kinds:
             line += f" roda aqui: {', '.join(kinds)}"
+        if peer.get("calls_only"):
+            line += " só este aparelho chama"
+        if mesh_tasks.may_help(peer_id, peer):
+            line += " pode responder por este nó"
         ctx.out(line)
         if endpoint:
             ctx.out(f"  {_presence(ctx, peer_id)}")
@@ -189,6 +209,7 @@ def _rpc(args: argparse.Namespace, ctx: Context) -> int:
             handlers = mesh_tasks.handlers(
                 ctx.paths, __version__, ctx.platform.is_termux, ctx.config.get("worker", "profile")
             )
+            handlers |= mesh_help.handlers(ctx.paths)
             reply = mesh.handle_rpc(
                 ctx.paths, args.peer, raw, __version__,
                 handlers=handlers, key=args.key, on_error=caught.append,
@@ -233,6 +254,18 @@ def _grant(args: argparse.Namespace, ctx: Context) -> int:
     peer = mesh.load_peers(ctx.paths).get(args.peer_id)
     if peer is None or peer["state"] != "AUTHORIZED":
         raise UserError(f"par não autorizado: {args.peer_id}")
+    if args.kind == mesh_tasks.HELP:
+        if not decision.execute:
+            ctx.out(
+                f"[simulação] deixar {peer['name']} ({args.peer_id}) responder perguntas deste nó, "
+                f"com o modelo que roda lá ({decision.reason})"
+            )
+            ctx.out("  ele lê o texto das perguntas que os seus agentes e bots mandarem ao mesh")
+            return 0
+        mesh_tasks.grant(ctx.paths, args.peer_id, args.kind)
+        ctx.out(f"{peer['name']} ({args.peer_id}) pode responder por este nó")
+        ctx.out("nele, rode: ryx node assist")
+        return 0
     if not decision.execute:
         ctx.out(
             f"[simulação] deixar {peer['name']} ({args.peer_id}) rodar {args.kind} neste nó, "
@@ -251,6 +284,86 @@ def _deny(args: argparse.Namespace, ctx: Context) -> int:
         return 0
     mesh_tasks.deny(ctx.paths, args.peer_id, args.kind)
     ctx.out(f"{args.peer_id} não pode mais rodar {args.kind} neste nó")
+    return 0
+
+
+def _local_brain(ctx: Context, wanted: str | None) -> str:
+    if wanted is None:
+        local = [x.brain for x in accounts.load(ctx.paths).values() if x.local]
+        wanted = (local or ["llama" if ctx.config.get("ai", "llama_url") else ""])[0]
+    if not wanted:
+        raise UserError("ligue antes um modelo deste aparelho, como: "
+                        "ryx accounts connect ollama --apply --yes")  # fmt: skip
+    if not brains.stays(ctx.paths, wanted):
+        raise UserError("só um modelo que roda neste aparelho pode ajudar outro: a pergunta não "
+                        "pode sair dos seus aparelhos")  # fmt: skip
+    return wanted
+
+
+def _assist(args: argparse.Namespace, ctx: Context) -> int:
+    from ryx.modules import ai, server
+
+    brain = _local_brain(ctx, args.brain)
+    peers = mesh.load_peers(ctx.paths)
+    ready = [p for p in sorted(peers)
+             if peers[p]["state"] == "AUTHORIZED" and "endpoint" in peers[p]]  # fmt: skip
+    wanted = args.peer_id or ready
+    if not wanted or not set(wanted) <= set(ready):
+        raise UserError("diga um aparelho pareado e com endereço; veja: ryx node list")
+    if args.serve:
+        command = server.own_command("node", "assist", *args.peer_id, "--brain", brain, "--yes")
+        notes = ["só responde a aparelho seu, com o modelo daqui, e só com folga de bateria"]
+        server.host(ctx, "ajudante", command, ctx.paths.home, args.apply, args.yes, notes)
+        return 0
+    seen: dict[str, Any] = {"at": -MODEL_TTL_S, "names": []}
+
+    def models() -> list[str]:
+        if time.monotonic() - seen["at"] > MODEL_TTL_S:
+            status = ai.build(ctx, brain, os.environ).probe()
+            good = status.state == HEALTHY
+            seen["names"] = [status.model or brains.label(brain)] if good else []
+            seen["at"] = time.monotonic() if good else -MODEL_TTL_S
+        return list(seen["names"])
+
+    def refuse() -> str | None:
+        try:
+            ai.check_device(ctx, ai.build(ctx, brain, os.environ), args.yes)
+        except UserError as exc:
+            return str(exc)
+        return None
+
+    def facts() -> Any:
+        profile = ctx.config.get("worker", "profile")
+        return measure_facts(ctx.platform.is_termux, profile, ctx.paths.state_dir, 0)
+
+    def think(messages: list[dict[str, str]], max_tokens: int, system: str) -> str:
+        provider = ai.build(ctx, brain, os.environ)
+        size = min(max_tokens, provider.top_tokens)
+        if CHAT in provider.supports:
+            return provider.chat(messages, size, system).text
+        talk = "\n\n".join(item["content"] for item in messages)
+        return provider.generate(f"{system}\n\n{talk}", size).text
+
+    names = ", ".join(peers[p]["name"] for p in wanted)
+    ctx.out(f"ajudando {names} com {brains.label(brain)}; Ctrl-C encerra")
+    sys.stdout.flush()
+
+    def say(text: str) -> None:
+        ctx.out(text)
+        sys.stdout.flush()
+
+    mesh_help.serve(ctx.paths, wanted, models, facts, refuse, think, ctx.logger, say)
+    return 0
+
+
+def _helpers(_args: argparse.Namespace, ctx: Context) -> int:
+    found = mesh_help.helpers(ctx.paths)
+    if not found:
+        ctx.out("ninguém ajudando agora; no outro aparelho, rode: ryx node assist")
+    for item in found:
+        power = "na tomada" if item.facts.charging or item.facts.mobile is False else "na bateria"
+        ctx.out(f"{item.name}: {', '.join(item.models) or 'sem modelo'}, {power}, "
+                f"visto há {item.age_s} s")  # fmt: skip
     return 0
 
 
@@ -364,6 +477,11 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     pair.add_argument("--port", type=int, default=22, help="porta do sshd do par (padrão 22)")
     pair.add_argument("--user", help="usuário do sshd do par")
     pair.add_argument(
+        "--call-only",
+        action="store_true",
+        help="só este aparelho chama o outro, que não ganha entrada aqui (sempre no Windows)",
+    )
+    pair.add_argument(
         "--accept-revoked-key",
         action="store_true",
         help="confirma que a chave de um par revogado pode voltar",
@@ -387,8 +505,16 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     deny = actions.add_parser("deny", help="tira a liberação dada com grant")
     for sub in (grant, deny):
         sub.add_argument("peer_id")
-        sub.add_argument("kind", choices=mesh_tasks.remote_kinds())
+        sub.add_argument("kind", choices=mesh_tasks.grantable())
         add_apply_flags(sub)
+    assist = actions.add_parser(
+        "assist", help="responde às perguntas de outro aparelho seu com o modelo daqui"
+    )
+    assist.add_argument("peer_id", nargs="*", help="quem ajudar (padrão: todos com endereço)")
+    assist.add_argument("--brain", type=brains.argument, help="modelo deste aparelho que responde")
+    assist.add_argument("--serve", action="store_true", help="fica no ar como serviço (Termux)")
+    add_apply_flags(assist)
+    actions.add_parser("helpers", help="quem está ajudando este nó agora, do melhor para o pior")
     check = actions.add_parser("check", help="ping em um par, ou em todos os que têm endereço")
     check.add_argument("peer_id", nargs="?")
     diag = actions.add_parser("diag", help="explica por que este nó não fala com um par")
@@ -415,6 +541,8 @@ _HANDLERS = {
     "call": _call,
     "grant": _grant,
     "deny": _deny,
+    "assist": _assist,
+    "helpers": _helpers,
     "check": _check,
     "diag": _diag,
     "submit": _submit,

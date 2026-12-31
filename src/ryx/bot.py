@@ -20,8 +20,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from ryx import brains
 from ryx.capabilities import utcnow
-from ryx.config import AI_ADAPTERS
 from ryx.logger import redact
 from ryx.modules import UserError, ai
 from ryx.panel_data import KNOWN_ERRORS, Service
@@ -121,7 +121,7 @@ def load_ai(paths: Paths) -> dict[str, Any] | None:
         data = json.loads(path.read_text(encoding="utf-8"))
         ok = (
             data["version"] == VERSION
-            and data["adapter"] in AI_ADAPTERS
+            and brains.valid(data["adapter"])
             and isinstance(data["share"], bool)
             and isinstance(data["heavy"], bool)
             and type(data["daily"]) is int
@@ -142,7 +142,7 @@ def save_ai(paths: Paths, adapter: str, share: bool, heavy: bool, daily: int) ->
 # ---- de quem é a mensagem -----------------------------------------------------------------------
 
 
-def _private(message: object) -> int | None:
+def private_person(message: object) -> int | None:
     """O id da pessoa, se for conversa particular dela com o bot."""
     if not isinstance(message, dict):
         return None
@@ -165,7 +165,7 @@ def pair(
         for update in api.updates(offset, wait_s):
             offset = max(offset or 0, update["update_id"] + 1)
             message = update.get("message")
-            person = _private(message)
+            person = private_person(message)
             text = message.get("text") if person else None
             if isinstance(text, str) and secrets.compare_digest(
                 text.strip().encode("utf-8", "replace"), f"/start {code}".encode()
@@ -297,7 +297,7 @@ class Bot:
             self.logger.error("bot: pedido falhou (%s)", type(exc).__name__)
 
     def _is_owner(self, message: object) -> bool:
-        if _private(message) == self.owner:
+        if private_person(message) == self.owner:
             return True
         self._stranger()
         return False

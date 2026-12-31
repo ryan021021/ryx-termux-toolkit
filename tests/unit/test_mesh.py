@@ -769,7 +769,7 @@ class CliTest(Base):
         import argparse
 
         base = {"apply": False, "yes": False, "host": None, "port": 22, "user": None}
-        base.update(accept_revoked_key=False)
+        base.update(accept_revoked_key=False, call_only=False)
         base.update(host_key=None, host_key_file=None, pubkey=None, pubkey_file=None)
         base.update(values)
         return argparse.Namespace(**base)

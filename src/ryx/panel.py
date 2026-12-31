@@ -31,11 +31,12 @@ REQUEST_TIMEOUT_S = 10  # para o pedido inteiro chegar, não por leitura
 WRITE_TIMEOUT_S = 10
 MAX_BODY_BYTES = 1024
 MAX_BODIES = {  # o resto fica em MAX_BODY_BYTES
-    "/api/run": 4 * 1024,
+    "/api/run": 24 * 1024,
     "/api/chat/send": 32 * 1024,
+    "/api/accounts/connect": 4 * 1024,
     "/api/background": MAX_BACKGROUND_BYTES,
 }
-MAX_FIELDS = 6  # os de uma ação
+MAX_FIELDS = 16  # os de uma ação
 MAX_CONNECTIONS = 16
 TASK_ID_RE = re.compile(r"[0-9a-f]{12}")
 PLAN_RE = re.compile(r"[0-9a-f]{64}")
@@ -50,6 +51,9 @@ ACTION_PATHS = (
     "/api/chat/clear",
     "/api/background",
     "/api/background/clear",
+    "/api/accounts/connect",
+    "/api/accounts/login",
+    "/api/bots/connect",
 )
 READ_PATHS = (
     "/api/state",
@@ -63,9 +67,11 @@ READ_PATHS = (
     "/api/store/search",
     "/api/agents",
     "/api/bots",
+    "/api/accounts",
     "/fundo",
 )
 CSRF_HEADER = "X-Ryx-CSRF"
+LOGIN_BACK = "/entrar"  # para onde o provedor de IA devolve a pessoa
 IMAGE_KINDS = ("image/webp", "image/png", "image/jpeg")
 ASSETS = {
     "/": ("panel.html", "text/html; charset=utf-8"),
@@ -318,9 +324,28 @@ class PanelHandler(BaseHTTPRequestHandler):
             self.server.service.ctx.logger.error("painel: erro interno (%s)", type(exc).__name__)
             self._refuse(HTTPStatus.INTERNAL_SERVER_ERROR, "erro interno do painel")
 
+    def _login_back(self, query: str) -> None:
+        """A volta do login direto. Vem de outro site e por `localhost`, o nome que o provedor
+        aceita, então não há cookie aqui: quem prova o pedido é o `state`, que vale uma vez."""
+        local = f"localhost:{self.server.server_port}"
+        if self.headers.get_all("Host", []) not in ([local], [self.server.authority]):
+            raise Refused(HTTPStatus.FORBIDDEN, "endereço não aceito")
+        state, code = self._param(query, "state"), self._param(query, "code")
+        if not state or not code:  # cancelou lá: o login continua aberto para tentar de novo
+            raise Refused(HTTPStatus.BAD_REQUEST, "o site não mandou o código; entre de novo")
+        try:
+            self.server.service.accounts_finish(state, code)
+        except KNOWN_ERRORS as exc:
+            raise Refused(HTTPStatus.CONFLICT, clean(str(exc))) from exc
+        where = {"Location": f"{self.server.origin}/#contas"}
+        self._send(HTTPStatus.SEE_OTHER, b"", "text/plain; charset=utf-8", where)
+
     def _get(self) -> None:
-        self._check_source(writing=False)
         path, _, query = self.path.partition("?")
+        if path == LOGIN_BACK and len(self.requestline.split()) == 3:
+            self._login_back(query)
+            return
+        self._check_source(writing=False)
         if path == "/" and query:
             self._enter(query)
             return
@@ -366,6 +391,7 @@ class PanelHandler(BaseHTTPRequestHandler):
             "/api/store": service.store_state,
             "/api/agents": service.agents_state,
             "/api/bots": service.bots_state,
+            "/api/accounts": service.accounts_state,
         }
         return reads[path]()
 
@@ -437,6 +463,18 @@ class PanelHandler(BaseHTTPRequestHandler):
             return service.ask(
                 data["adapter"], data["text"], data["share"] == "yes", data["heavy"] == "yes"
             )
+        if path == "/api/accounts/connect":
+            data = self._read(body, "provider", "name", "url", "key", "model")
+            return service.accounts_connect(
+                data["provider"], data["name"], data["url"], data["key"], data["model"]
+            )
+        if path == "/api/accounts/login":
+            data = self._read(body, "provider", "name")
+            callback = f"http://localhost:{self.server.server_port}{LOGIN_BACK}"
+            return service.accounts_login(data["provider"], data["name"], callback)
+        if path == "/api/bots/connect":
+            data = self._read(body, "name", "token")
+            return service.bots_connect(data["name"], data["token"])
         if path == "/api/background":
             service.set_background(body)
             return {"done": True}

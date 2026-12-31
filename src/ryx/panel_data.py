@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import secrets
 import shutil
 import signal
 import tempfile
@@ -30,13 +31,16 @@ from typing import Any
 
 from ryx import (
     __version__,
+    accounts,
     agents,
     boot,
+    brains,
     capabilities,
     colab,
     grok,
     locks,
     mesh,
+    mesh_help,
     mesh_tasks,
     panel_actions,
     processes,
@@ -54,6 +58,7 @@ from ryx.config import AI_ADAPTERS, ConfigError
 from ryx.facts import measure_facts
 from ryx.logger import redact
 from ryx.modules import UserError, automation, diagnostics, server, tasks, worst
+from ryx.modules import accounts as accounts_cli
 from ryx.panel_chat import Chat
 from ryx.permissions import Plan, Risk
 from ryx.providers import ProviderError
@@ -71,6 +76,7 @@ PULSE_MIN_S = 1.5  # abas juntas dividem a mesma leitura rápida
 PULSES = 720  # uma hora, de 5 em 5 s
 TOP_PROCESSES = 40
 MAX_BACKGROUND_BYTES = 4 * 1024 * 1024
+MAX_MODELS = 400  # numa resposta
 DEFAULT_BACKGROUND = Path(__file__).parent / "static" / "fundo.webp"
 KNOWN_ERRORS = (UserError, ConfigError, StateError, TaskError, mesh.MeshError, ProviderError)
 
@@ -138,6 +144,8 @@ def _peer(ctx: Context, peer_id: str, peer: Mapping[str, Any]) -> Section:
         "presence": None if presence == mesh_tasks.UNKNOWN else presence,
         "seen_seconds_ago": age,
         "grants": mesh_tasks.granted(peer_id, peer) if authorized else [],
+        "helps": authorized and mesh_tasks.may_help(peer_id, peer),
+        "enters": mesh.receives(peer),
     }
 
 
@@ -170,7 +178,7 @@ def _lapsed(ctx: Context, peer_id: str, peer: Mapping[str, Any]) -> list[Section
             "can_renew": kind in known,
             "queued": _queued_from(ctx, peer_id, kind),
         }
-        for kind in sorted(set(grants) - set(mesh_tasks.granted(peer_id, peer)))
+        for kind in sorted(set(grants) - set(mesh_tasks.granted(peer_id, peer)) - {mesh_tasks.HELP})
     ]
 
 
@@ -242,8 +250,52 @@ def _adapter(ctx: Context, name: str, env: Mapping[str, str]) -> Section:
     }
 
 
+def _quiet(read: Callable[[], list[Any]]) -> tuple[list[Any], str]:
+    """Um arquivo estragado (mesh, contas) não esconde as outras IAs: vira aviso na linha dele."""
+    try:
+        return read(), ""
+    except KNOWN_ERRORS as exc:
+        return [], str(exc)
+
+
 def read_ai(ctx: Context, env: Mapping[str, str]) -> Section:
-    return {"adapters": [_adapter(ctx, name, env) for name in AI_ADAPTERS]}
+    chosen, waiting = ctx.config.get("ai", "adapter"), "o painel não testa conta sozinho"
+    ready, broken = _quiet(lambda: mesh_help.helpers(ctx.paths))
+    mine, unread = _quiet(lambda: list(accounts.load(ctx.paths).values()))
+    others: list[Section] = [
+        {
+            "name": brains.MESH,
+            "label": brains.label(brains.MESH),
+            "chosen": chosen == brains.MESH,
+            "external": True,
+            "state": None if ready else providers.UNAVAILABLE,
+            "detail": broken or "responde com a IA de outro aparelho seu",
+        }
+    ]
+    if unread:
+        others.append(
+            {
+                "name": "contas",
+                "label": "Suas contas",
+                "chosen": False,
+                "external": True,
+                "state": providers.CONFIGURATION_REQUIRED,
+                "detail": unread,
+            }
+        )
+    for item in mine:
+        others.append(
+            {
+                "name": item.brain,
+                "label": f"{item.name}: {item.model}",
+                "chosen": chosen == item.brain,
+                "external": not item.local,
+                "state": None,
+                "detail": waiting,
+            }
+        )
+    built_in = [{**_adapter(ctx, name, env), "label": brains.label(name)} for name in AI_ADAPTERS]
+    return {"adapters": [*others, *built_in]}
 
 
 def read_modules(flags: dict[str, bool]) -> Section:
@@ -485,6 +537,9 @@ class Service:
         self._history: deque[Section] = deque(maxlen=PULSES)
         self.jobs = panel_actions.Jobs(self._env, ctx.paths.home)
         self.chat = Chat()
+        self._entering = threading.Lock()
+        self._login: tuple[accounts.Login, str, float] | None = None
+        self._pairing: Section | None = None
 
     def _settings(self) -> tuple[Context, dict[str, bool], str | None]:
         try:
@@ -683,10 +738,16 @@ class Service:
                 "items": items,
                 "service": self._states(ctx, flags).get(agents.SERVICE),
                 "templates": [
-                    {"id": key, "name": name, "about": about}
-                    for key, (name, about, _task, _measures) in agents.TEMPLATES.items()
+                    {"id": key, **asdict(item), "sources": list(item.sources)}
+                    for key, item in agents.TEMPLATES.items()
                 ],
-                "tools": agents.tools(shutil.which),
+                "events": agents.EVENTS,
+                "files": self._agent_files(ctx),
+                "folder": str(agents.folder(ctx.paths)),
+                # Procurar programa em cada pasta do PATH demora onde ele passa por disco lento.
+                "tools": self._cached("tools", lambda: {"items": agents.tools(shutil.which)})[
+                    "items"
+                ],
             }
         )
         for item, said in zip(found["items"], texts, strict=True):
@@ -694,14 +755,170 @@ class Service:
                 entry["text"] = clean_text(str(text))
         return found
 
+    @staticmethod
+    def _agent_files(ctx: Context) -> list[str]:
+        try:
+            names = [x.name for x in agents.folder(ctx.paths).iterdir() if x.is_file()]
+        except OSError:
+            return []
+        return sorted(name for name in names if agents.FILE_RE.fullmatch(name))[:100]
+
+    # ---- contas de IA --------------------------------------------------------------------------
+
+    def accounts_state(self) -> Section:
+        ctx, _flags = self._module("accounts")
+        used = accounts.used_today(ctx.paths)
+        programs = self._cached(
+            "programs",
+            lambda: {
+                "items": [
+                    {
+                        "command": key,
+                        "name": item.name,
+                        "state": accounts_cli.program_state(key),
+                        "device": item.device,
+                        "login": f"ryx accounts login {key} --apply --yes" if item.login else None,
+                    }
+                    for key, item in accounts.PROGRAMS.items()
+                ]
+            },
+        )
+        return clean(
+            {
+                "items": [
+                    {
+                        "name": item.name,
+                        "brain": item.brain,
+                        "provider": item.provider,
+                        "service": accounts.PROVIDERS[item.provider].name,
+                        "url": item.url,
+                        "local": item.local,
+                        "model": item.model,
+                        "max_tokens": item.max_tokens,
+                        "daily": item.daily,
+                        "today": used.get(item.name, 0),
+                    }
+                    for item in accounts.load(ctx.paths).values()
+                ],
+                "providers": [
+                    {
+                        "id": item.id,
+                        "name": item.name,
+                        "about": item.about,
+                        "login": item.login,
+                        "keys": item.keys,
+                        "local": item.url.startswith("http://"),
+                        "custom": not item.url,
+                    }
+                    for item in accounts.PROVIDERS.values()
+                ],
+                "programs": programs["items"],
+            }
+        )
+
+    def accounts_connect(self, provider: str, name: str, url: str, key: str, model: str) -> Section:
+        """Liga com a chave da pessoa, provando pela lista de modelos. A chave não volta.
+
+        Sem modelo grátis nem escolhido, devolve a lista e não grava nada: gastar é escolha dela.
+        """
+        ctx, _flags = self._module("accounts")
+        draft = accounts.draft(provider, name, url, key)
+        try:
+            account, _found = accounts_cli.pick(draft, model)
+        except accounts_cli.ModelNeeded as exc:
+            return clean({"done": False, "models": exc.models[:MAX_MODELS]})
+        accounts.save(ctx.paths, account)
+        ctx.logger.info("painel: conta %s ligada", account.name)
+        return clean({"done": True, "brain": account.brain, "model": account.model})
+
+    def accounts_login(self, provider: str, name: str, callback: str) -> Section:
+        """O endereço do provedor para a pessoa abrir. Um login por vez, por dez minutos."""
+        ctx, _flags = self._module("accounts")
+        accounts.draft(provider, name, key="x" * 8)
+        login = accounts.start_login(provider, callback)
+        with self._entering:
+            self._login = (login, name, self._clock() + accounts.LOGIN_S)
+        ctx.logger.info("painel: login direto aberto")
+        return {"url": login.url}
+
+    def accounts_finish(self, state: str, code: str) -> str:
+        """A volta do provedor. O `state` vale uma vez, e sem ele nada é trocado."""
+        ctx, _flags = self._module("accounts")
+        with self._entering:
+            waiting, now = self._login, self._clock()
+            known = waiting is not None and secrets.compare_digest(
+                state.encode("utf-8", "replace"), waiting[0].state.encode("ascii")
+            )
+            if waiting is None or not known or now > waiting[2]:
+                raise UserError("esse login venceu ou não começou aqui; entre de novo pelo painel")
+            self._login = None
+        account = accounts_cli.finish(ctx, waiting[0], code, waiting[1])
+        return account.brain
+
+    # ---- bots ----------------------------------------------------------------------------------
+
+    def bots_connect(self, name: str, token: str) -> Section:
+        """Confere o token e espera a pessoa abrir o endereço. `controle` é o que manda no servidor.
+
+        O token vem no corpo do pedido e não volta em resposta nenhuma.
+        """
+        from ryx import bot, personas
+        from ryx.telegram import TelegramError
+
+        ctx, _flags = self._module("bot")
+        control = name == "controle"
+        if not control:
+            personas.refuse_new(ctx.paths, name)
+        with self._entering:
+            if self._pairing and self._pairing["state"] == "WAITING":
+                raise UserError("já tem um bot esperando você abrir o Telegram")
+            try:
+                api, username = personas.identify(token.strip())
+            except TelegramError as exc:
+                raise UserError(str(exc)) from None
+            code = secrets.token_urlsafe(12)
+            waiting: Section = {
+                "name": name,
+                "username": username,
+                "url": f"https://t.me/{username}?start={code}",
+                "state": "WAITING",
+                "detail": "",
+            }
+            self._pairing = waiting
+
+        def pair() -> None:
+            try:
+                owner = bot.pair(api, code)
+                if control:
+                    bot.save(ctx.paths, token.strip(), owner, username)
+                else:
+                    personas.add(ctx.paths, name, token.strip(), owner, username)
+                waiting["state"] = "DONE"
+                api.send(owner, "Pronto, reconheci você." + (f"\n\n{bot.HELP}" * control))
+            except (*KNOWN_ERRORS, TelegramError) as exc:
+                if waiting["state"] != "DONE":
+                    waiting.update(state="FAILED", detail=str(exc))
+            except Exception as exc:
+                ctx.logger.error("painel: bot não ligou (%s)", type(exc).__name__)
+                waiting.update(state="FAILED", detail="erro interno")
+
+        threading.Thread(target=pair, daemon=True).start()
+        return clean(waiting)
+
     def bots_state(self) -> Section:
-        from ryx import bot  # `bot` já importa este módulo
+        from ryx import bot, personas  # `bot` já importa este módulo
 
         ctx, flags = self._module("bot")
         brain, account = bot.load_ai(ctx.paths), grok.load(ctx.paths)
         return clean(
             {
                 "configured": bot.load(ctx.paths) is not None,
+                "items": personas.overview(ctx.paths),
+                "styles": [
+                    {"id": key, "name": item.name, "about": item.about}
+                    for key, item in personas.STYLES.items()
+                ],
+                "pairing": self._pairing,
                 "service": self._states(ctx, flags).get("bot"),
                 "brain": brain["adapter"] if brain else None,
                 "daily": brain["daily"] if brain else None,
@@ -717,7 +934,7 @@ class Service:
 
     def _hub(self, ctx: Context) -> Section:
         """Só contagens de arquivos daqui, para a abertura."""
-        from ryx import bot
+        from ryx import bot, personas
 
         found = agents.load(ctx.paths)
         return {
@@ -725,6 +942,9 @@ class Service:
             "agents": len(found),
             "agents_on": sum(item["enabled"] for item in found.values()),
             "bot": bot.load(ctx.paths) is not None,
+            "bots": len(personas.load(ctx.paths)),
+            "accounts": len(accounts.load(ctx.paths)),
+            "helpers": [item.as_dict() for item in mesh_help.helpers(ctx.paths)],
         }
 
     # ---- imagem de fundo -----------------------------------------------------------------------

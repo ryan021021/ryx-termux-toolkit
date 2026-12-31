@@ -24,3 +24,7 @@ Mudar uma decisão aceita exige ADR nova que aponte a antiga.
 | [0017](0017-loja-de-apps.md) | Loja de apps, pelo apt do próprio Termux | ACEITA (aparelho pendente) |
 | [0018](0018-agentes-grok-e-ia-no-bot.md) | Agentes que rodam sozinhos, Grok e a IA do bot | ACEITA (aparelho e API real pendentes) |
 | [0019](0019-painel-completo-e-app.md) | Painel completo, no navegador, no terminal e como app | ACEITA (Android pendente) |
+| [0020](0020-contas-de-ia.md) | Contas de IA, várias e com login direto | ACEITA (conta real pendente) |
+| [0021](0021-um-aparelho-pensa-pelo-outro.md) | Um aparelho pensa pelo outro | ACEITA (aparelhos reais pendentes) |
+| [0022](0022-fontes-dos-agentes.md) | O que um agente pode ler, e quando ele acorda | ACEITA |
+| [0023](0023-bots-de-ia.md) | Vários bots de IA, com convidados | ACEITA (Telegram real pendente) |

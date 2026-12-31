@@ -292,7 +292,7 @@ class OverviewTest(RunitCase):
         self.assertEqual(found["services"], [])
 
     def test_endereco_da_operadora_nao_passa_por_rede_de_casa(self):
-        wifi, carrier = "192.168.0.9", "100.93.44.27"
+        wifi, carrier = "192.168.0.9", "100.72.0.5"
         cases = (
             (None, {}, (None, False)),
             (wifi, {"wlan0": wifi}, (wifi, False)),

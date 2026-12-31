@@ -1,0 +1,187 @@
+"""Login dentro do painel (ADR-0020 e 0023): a volta do provedor, a chave e o token de bot."""
+
+from __future__ import annotations
+
+import json
+import time
+import unittest
+from dataclasses import replace
+from unittest import mock
+from urllib.parse import parse_qs, urlsplit
+
+from ryx import accounts, bot, personas
+from ryx.telegram import TelegramError
+from tests.security.test_panel_http import PanelServerCase
+from tests.unit.test_accounts import KEY, MODELS
+from tests.unit.test_providers import FakeServer
+
+TOKEN = "123456789:" + "A" * 35
+
+
+class LoginCase(PanelServerCase):
+    def setUp(self):
+        super().setUp()
+        self.site = FakeServer()
+        self.addCleanup(self.site.close)
+        self.site.routes = {"/v1/models": (200, MODELS), "/v1/auth/keys": (200, {"key": KEY})}
+        here = replace(accounts.PROVIDERS["openrouter"], url=f"{self.site.url}/v1")
+        patch = mock.patch.object(accounts, "PROVIDERS", {**accounts.PROVIDERS, "openrouter": here})
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.paths = self.ctx.paths
+
+    def order(self, path, data, **extra):
+        status, _, body = self.post(data, path=path, **extra)
+        self.assertNotIn(KEY.encode(), body)
+        self.assertNotIn(TOKEN.encode(), body)
+        return status, json.loads(body)
+
+    def start(self):
+        status, body = self.order("/api/accounts/login", {"provider": "openrouter", "name": ""})
+        self.assertEqual(status, 200, body)
+        return {k: v[0] for k, v in parse_qs(urlsplit(body["url"]).query).items()}
+
+    def back(self, query, host=None):
+        headers = {"Host": host or f"localhost:{self.port}"}
+        return self.ask("GET", f"/entrar?{query}", headers=headers, session=False)
+
+
+class AccountLoginTest(LoginCase):
+    def test_ida_e_volta_guarda_a_conta_e_leva_ao_painel(self):
+        query = self.start()
+        self.assertEqual(query["callback_url"], f"http://localhost:{self.port}/entrar")
+        status, headers, body = self.back(f"code=codigo-certo&state={query['state']}")
+        self.assertEqual((status, body), (303, b""))
+        self.assertEqual(headers["Location"], f"http://127.0.0.1:{self.port}/#contas")
+        self.assertNotIn("Set-Cookie", headers)  # a volta não dá sessão a ninguém
+        self.assertEqual(accounts.get(self.paths, "openrouter").key, KEY)
+        self.assertEqual(self.back(f"code=codigo-certo&state={query['state']}")[0], 409)
+
+    def test_volta_sem_login_aberto_ou_com_estado_falso(self):
+        self.assertEqual(self.back("code=codigo-certo&state=x")[0], 409)
+        query = self.start()
+        for bad in ("code=codigo-certo&state=errado", f"state={query['state']}", "",
+                    "code=codigo-certo&state=%ff"):  # fmt: skip
+            with self.subTest(bad):
+                self.assertIn(self.back(bad)[0], (400, 409))
+        self.assertEqual(accounts.load(self.paths), {})
+        self.assertEqual(self.site.seen, [])
+        self.assertEqual(self.back(f"code=codigo-certo&state={query['state']}")[0], 303)
+
+    def test_login_vence_em_dez_minutos(self):
+        query = self.start()
+        real = self.server.service._clock
+        self.server.service._clock = lambda: real() + accounts.LOGIN_S + 1
+        self.assertEqual(self.back(f"code=codigo-certo&state={query['state']}")[0], 409)
+        self.assertEqual(self.site.seen, [])
+
+    def test_volta_so_por_este_endereco_e_so_nesse_caminho(self):
+        query = self.start()
+        for host in ("evil.com", "localhost", f"localhost.evil.com:{self.port}"):
+            with self.subTest(host):
+                found = self.back(f"code=codigo-certo&state={query['state']}", host)
+                self.assertEqual(found[0], 403)
+        for path in ("/", "/api/accounts", "/entrar/x"):
+            found = self.ask("GET", path, headers={"Host": f"localhost:{self.port}"})
+            self.assertEqual(found[0], 403, path)
+
+    def test_codigo_recusado_pelo_provedor_nao_grava(self):
+        self.site.routes["/v1/auth/keys"] = (403, {"error": KEY})
+        query = self.start()
+        status, _, body = self.back(f"code=codigo-errado&state={query['state']}")
+        self.assertEqual(status, 409)
+        self.assertNotIn(KEY.encode(), body)
+        self.assertEqual(accounts.load(self.paths), {})
+
+    def test_colar_a_chave_liga_e_ela_nunca_volta(self):
+        data = {"provider": "openrouter", "name": "casa", "url": "", "key": KEY, "model": ""}
+        self.assertEqual(self.order("/api/accounts/connect", data)[1]["model"], "bom/gratis:free")
+        _, _, body = self.ask("GET", "/api/accounts")
+        self.assertNotIn(KEY.encode(), body)
+        self.assertEqual(json.loads(body)["items"][0]["brain"], "conta:casa")
+        self.site.routes["/v1/models"] = (401, {})
+        status, body = self.order("/api/accounts/connect", {**data, "name": "outra"})
+        self.assertEqual(status, 409, body)
+        self.assertEqual(list(accounts.load(self.paths)), ["casa"])
+
+    def test_sem_modelo_gratis_a_pessoa_escolhe(self):
+        paid = [item for item in MODELS["data"] if isinstance(item, dict)][:1]
+        self.site.routes["/v1/models"] = (200, {"data": [*paid, {"id": "outro/pago"}]})
+        data = {"provider": "openrouter", "name": "casa", "url": "", "key": KEY, "model": ""}
+        found = self.order("/api/accounts/connect", data)[1]
+        self.assertFalse(found["done"])
+        self.assertIn("caro/modelo", [item["id"] for item in found["models"]])
+        self.assertEqual(accounts.load(self.paths), {})
+        found = self.order("/api/accounts/connect", {**data, "model": "caro/modelo"})[1]
+        self.assertTrue(found["done"])
+
+    def test_escrever_pede_sessao_e_prova_como_o_resto(self):
+        fields = ("provider", "name", "url", "key", "model")
+        for path, data in (
+            ("/api/accounts/login", {"provider": "openrouter", "name": ""}),
+            ("/api/accounts/connect", dict.fromkeys(fields, "x")),
+            ("/api/bots/connect", {"name": "a", "token": TOKEN}),
+        ):  # fmt: skip
+            with self.subTest(path):
+                self.assertEqual(self.order(path, data, session=False)[0], 401)
+                self.assertEqual(self.order(path, data, headers={"X-Ryx-CSRF": "x"})[0], 403)
+                self.assertEqual(
+                    self.order(path, data, headers={"Origin": "https://x.com"})[0], 403
+                )
+                self.assertEqual(self.order(path, {**data, "extra": "1"})[0], 400)
+
+
+class FakeTelegram:
+    def __init__(self, token):
+        if token != TOKEN:
+            raise TelegramError("token recusado", 401)
+
+    def call(self, _method, **_params):
+        return {"username": "meu_bot"}
+
+    def send(self, *_args):
+        pass
+
+
+class BotLoginTest(LoginCase):
+    def connect(self, name="ajuda", token=TOKEN, pair=None):
+        with (
+            mock.patch.object(personas.identify, "__defaults__", (FakeTelegram,)),
+            mock.patch.object(bot, "pair", pair or (lambda _api, _code: 42)),
+        ):
+            found = self.order("/api/bots/connect", {"name": name, "token": token})
+            until = time.monotonic() + 10
+            while self.bots()["pairing"] and self.bots()["pairing"]["state"] == "WAITING":
+                self.assertLess(time.monotonic(), until)
+                time.sleep(0.02)
+        return found
+
+    def bots(self):
+        _, _, body = self.ask("GET", "/api/bots")
+        self.assertNotIn(TOKEN.encode(), body)
+        return json.loads(body)
+
+    def test_liga_um_bot_de_ia_e_o_de_controle(self):
+        status, body = self.connect()
+        self.assertEqual(status, 200, body)
+        self.assertTrue(body["url"].startswith("https://t.me/meu_bot?start="))
+        found = self.bots()
+        self.assertEqual((found["pairing"]["state"], found["items"][0]["name"]), ("DONE", "ajuda"))
+        self.assertFalse(found["items"][0]["enabled"])
+        self.connect("controle")
+        self.assertEqual(bot.load(self.paths)["owner"], 42)
+
+    def test_token_errado_nome_ruim_e_pareamento_que_vence(self):
+        self.assertEqual(self.connect("ajuda", "1:x")[0], 409)
+        self.assertEqual(self.connect(name="../x")[0], 409)
+
+        def late(_api, _code):
+            raise TelegramError("ninguém abriu o endereço")
+
+        self.connect(pair=late)
+        self.assertEqual(self.bots()["pairing"]["state"], "FAILED")
+        self.assertEqual(personas.load(self.paths), {})
+
+
+if __name__ == "__main__":
+    unittest.main()

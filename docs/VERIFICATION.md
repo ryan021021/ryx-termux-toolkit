@@ -2,12 +2,12 @@
 
 Execução de **21/10/2026**, no **A15** (Galaxy A15 5G, Android 16, Termux, sem root, Python 3.14.8, aarch64).
 Commit verificado: `5597d76` (copiado com `git archive` para `$TMPDIR/ryx-verif` no aparelho).
-A 1ª rodada (CHEFE, com OK do Ryan) achou o teste do bash dependente de caminho fixo, corrigido em `60f2d8c`; esta rodada repete tudo no commit atual e traz as saídas reais.
+A 1ª rodada (CHEFE, com OK do mantenedor) achou o teste do bash dependente de caminho fixo, corrigido em `60f2d8c`; esta rodada repete tudo no commit atual e traz as saídas reais.
 
 ## Como foi feito
 
 - Nada fora de pastas temporárias: `HOME=$D/home` e `RYX_HOME=$D/ryxhome`, com `D=$TMPDIR/ryx-verif` (`PYTHONPATH=$D/src`).
-- Nenhum `pip install` nem `pkg install`: o Python já estava instalado (instalação mínima, sem recomendados, feita na 1ª rodada com OK do Ryan).
+- Nenhum `pip install` nem `pkg install`: o Python já estava instalado (instalação mínima, sem recomendados, feita na 1ª rodada com OK do mantenedor).
 - O `.bashrc` mexido é o de teste dentro de `$D/home`; o `.bashrc` real do Termux não foi tocado.
 - A pasta `$D` foi removida ao fim.
 

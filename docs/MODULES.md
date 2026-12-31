@@ -15,9 +15,10 @@ Todos os módulos estão em estágio **experimental** na `0.1.0`. `config/module
 | `node` | mesh v1 pelo OpenSSH: identidade ed25519, pareamento por impressão digital, revogação, RPC tipado, tarefa remota e fila de saída | só com `--apply`; `pair` (mexe no `~/.ssh/authorized_keys`) e `grant` também com `--yes` | tarefa remota só de leitura, liberada por par e recusada se o aparelho estiver sem folga; reenvio só com `ryx node sync`; testado com dois nós na mesma máquina, não em aparelho |
 | `scheduler` | escolhe em que nó rodar uma tarefa portátil e explica a escolha (ADR-0008) | só com `--apply`; conteúdo só sai do nó com `--share` | só `validate-config`; limites não calibrados em aparelho; sem processo em segundo plano |
 | `panel` | painel local no navegador e em tela cheia no terminal (ADR-0012 e 0019) | só ação da lista, com simulação e confirmação | só em `127.0.0.1`; segredo, programa novo e pareamento ficam na CLI; navegador do Android não testado |
-| `bot` | bot do Telegram para um dono só (ADR-0015), com IA opcional (ADR-0018) | `setup`, `serve`, `brain` e `remove`, com `--apply --yes`; pelo Telegram, liga, para e religa serviço já cadastrado, com confirmação | as respostas passam pelo Telegram; não testado com o Telegram real nem em aparelho |
+| `accounts` | contas de IA, com login direto ou chave (ADR-0020) | só com `--apply --yes`; `state/contas.json`, 0600, fora do backup | não testado com conta real |
+| `bot` | bots do Telegram: um de controle, só do dono (ADR-0015), e vários de IA com convidados (ADR-0023) | tudo com `--apply --yes`; pelo Telegram, o de controle liga, para e religa serviço já cadastrado, com confirmação | as conversas passam pelo Telegram e pela IA escolhida; não testado com o Telegram real nem em aparelho |
 | `store` | loja: apps do Termux para instalar e deixar no ar (ADR-0017) | só com `--apply --yes`, pelo `pkg` | não isola os apps; instalar em aparelho não testado |
-| `agents` | agentes de IA na hora marcada (ADR-0018) | só com `--apply --yes`; `state/agentes.json` | só escrevem texto; param se o Android fechar o Termux |
+| `agents` | agentes de IA por hora, horário ou acontecimento, com fontes escolhidas (ADR-0018 e ADR-0022) | só com `--apply --yes`; `state/agentes.json` e a pasta `agentes` | só escrevem texto; param se o Android fechar o Termux |
 | `app` | o painel sempre no ar, com ícone no celular (ADR-0019) | só com `--apply --yes`; `state/painel.json` | só neste aparelho; ícone no Android não testado |
 
 ## Como o módulo é escolhido

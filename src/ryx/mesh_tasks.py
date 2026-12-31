@@ -79,8 +79,16 @@ Measure = Callable[[int], scheduler.Facts]
 # ---------------------------------------------------------------- permissão por par
 
 
+HELP = "responder"  # o par pega perguntas deste nó e responde com o modelo dele
+
+
 def remote_kinds() -> list[str]:
     return sorted(name for name, kind in KINDS.items() if kind.read_only)
+
+
+def grantable() -> list[str]:
+    """O que o dono pode liberar a um par: rodar tarefa aqui, ou pensar por este nó."""
+    return [*remote_kinds(), HELP]
 
 
 def _grant_plan(peer_id: str, peer: Mapping[str, Any], kind: str) -> Plan:
@@ -89,14 +97,15 @@ def _grant_plan(peer_id: str, peer: Mapping[str, Any], kind: str) -> Plan:
 
 
 def grant(paths: Paths, peer_id: str, kind: str) -> None:
-    if kind not in remote_kinds():
+    if kind not in grantable():
         raise MeshError(f"tipo de tarefa que não pode ser liberado: {kind!r}")
     with mesh.locked(mesh.mesh_files(paths)):
         peers = mesh.load_peers(paths)
         peer = peers.get(peer_id)
         if peer is None or peer["state"] != "AUTHORIZED":
             raise MeshError(f"par não autorizado: {peer_id}")
-        grants = {name: peer["grants"][name] for name in granted(peer_id, peer)}
+        kept = [name for name in grantable() if _allowed(peer_id, peer, name)]
+        grants = {name: peer["grants"][name] for name in kept}
         grants[kind] = _grant_plan(peer_id, peer, kind).digest()
         peer["grants"] = grants
         mesh.save_peers(paths, peers)
@@ -106,7 +115,7 @@ def deny(paths: Paths, peer_id: str, kind: str) -> None:
     with mesh.locked(mesh.mesh_files(paths)):
         peers = mesh.load_peers(paths)
         peer = peers.get(peer_id)
-        repeated = peer is None or kind not in granted(peer_id, peer)
+        repeated = peer is None or not _allowed(peer_id, peer, kind)
         if peer is not None and not repeated:
             del peer["grants"][kind]
             mesh.save_peers(paths, peers)
@@ -166,10 +175,14 @@ def may_run(paths: Paths, peer_id: str, kind: str) -> bool:
 def _allowed(peer_id: str, peer: Mapping[str, Any], kind: str) -> bool:
     grants = peer.get("grants")
     digest = grants.get(kind) if isinstance(grants, dict) else None
-    if not isinstance(digest, str) or kind not in remote_kinds():
+    if not isinstance(digest, str) or kind not in grantable():
         return False
     plan = _grant_plan(peer_id, peer, kind)
     return decide_plan(plan, Level.L2, apply=True, approval=Approval(digest, "human")).execute
+
+
+def may_help(peer_id: str, peer: Mapping[str, Any]) -> bool:
+    return peer["state"] == "AUTHORIZED" and _allowed(peer_id, peer, HELP)
 
 
 def granted(peer_id: str, peer: Mapping[str, Any]) -> list[str]:
@@ -255,7 +268,7 @@ def handlers(
 
     def on_submit(peer_id: str, peer: Mapping[str, Any], body: Mapping[str, Any]) -> dict[str, Any]:
         kind = body["kind"]
-        if not isinstance(kind, str) or not _allowed(peer_id, peer, kind):
+        if kind not in remote_kinds() or not _allowed(peer_id, peer, kind):
             raise MeshError(f"tarefa não liberada para este par: {mesh.printable(repr(kind))}")
         try:
             return _run_submitted(paths, peer_id, body, look, is_termux)

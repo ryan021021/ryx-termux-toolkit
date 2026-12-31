@@ -11,7 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from ryx import colab, grok, mesh, mesh_tasks, panel_data, scheduler
+from ryx import accounts, colab, grok, mesh, mesh_tasks, panel_data, scheduler
 from ryx.modules import UserError, automation, packages
 from ryx.panel_data import Service
 from ryx.permissions import Risk
@@ -167,7 +167,7 @@ class SnapshotTest(PanelCase):
             found = self.service.snapshot()
         states = {item["name"]: item["state"] for item in found["ai"]["adapters"]}
         unknown = {"llama": None, "colab": None, "claude": None, "grok": None}
-        self.assertEqual(states, {"rules": "HEALTHY", **unknown})
+        self.assertEqual(states, {"rules": "HEALTHY", "mesh": "UNAVAILABLE", **unknown})
         self.assertEqual([a["name"] for a in found["ai"]["adapters"] if a["chosen"]], ["claude"])
 
     def test_adaptador_sem_configuracao_diz_o_estado_real(self):
@@ -184,7 +184,12 @@ class SnapshotTest(PanelCase):
         self.assertNotIn("items", found["tasks"])
         self.assertEqual(found["mesh"]["status"], "error")
         self.assertIsNone(found["node"]["open_tasks"])
-        self.assertEqual(found["ai"]["status"], "ok")
+        write(accounts.secret_path(self.ctx.paths), "{")
+        found = self.service.snapshot()["ai"]
+        self.assertEqual(found["status"], "ok")
+        states = {item["name"]: item["state"] for item in found["adapters"]}
+        self.assertEqual(states["contas"], "CONFIGURATION_REQUIRED")
+        self.assertEqual(states["rules"], "HEALTHY")
 
     def test_registro_com_campo_faltando_nao_vaza_detalhe(self):
         write(

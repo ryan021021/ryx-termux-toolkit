@@ -238,7 +238,7 @@ class ConversaTest(Base):
         self.assertIn("o começo saiu", self.text)
 
     def test_outro_adaptador_nao_conversa(self):
-        self.refuse("use colab ou grok", "chat")
+        self.refuse("não tem conversa", "chat")
 
 
 class OpenCodeTest(Base):

@@ -469,7 +469,7 @@ class SecretTest(unittest.TestCase):
         with mock.patch("sys.stdin.isatty", return_value=False):
             with self.assertRaisesRegex(UserError, "terminal"):
                 self.run_cli("setup", apply=True, yes=True)
-        with self.assertRaisesRegex(UserError, "sem configuração"):
+        with self.assertRaisesRegex(UserError, "nenhum bot configurado"):
             self.run_cli("run")
 
     def test_setup_completo_grava_o_dono_e_nao_imprime_o_token(self):

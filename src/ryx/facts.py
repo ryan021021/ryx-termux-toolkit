@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -65,6 +66,38 @@ def read_supply(folder: Path) -> tuple[bool | None, int | None, bool | None]:
     return found
 
 
+def read_windows() -> tuple[int | None, int | None, bool | None, int | None, bool | None]:
+    """(memória livre, total, tem bateria?, nível, na tomada?) pela API do Windows, sem processo."""
+    import ctypes
+
+    class Memory(ctypes.Structure):
+        _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
+            (name, ctypes.c_ulonglong)
+            for name in ("total", "free", "page_total", "page_free", "virtual_total",
+                         "virtual_free", "extended")
+        ]  # fmt: skip
+
+    class Power(ctypes.Structure):
+        _fields_ = [(name, ctypes.c_ubyte) for name in ("line", "flag", "percent", "saver")] + [
+            ("left", ctypes.c_ulong), ("full", ctypes.c_ulong)
+        ]  # fmt: skip
+
+    api = getattr(ctypes, "windll", None)
+    if api is None:
+        return None, None, None, None, None
+    free = total = level = None
+    mobile = charging = None
+    memory = Memory(length=ctypes.sizeof(Memory))
+    if api.kernel32.GlobalMemoryStatusEx(ctypes.byref(memory)):
+        free, total = memory.free // (1024 * 1024), memory.total // (1024 * 1024)
+    power = Power()
+    if api.kernel32.GetSystemPowerStatus(ctypes.byref(power)) and power.flag != 255:
+        mobile = not power.flag & 128  # 128: sem bateria
+        level = percent(power.percent) if mobile else None
+        charging = {0: False, 1: True}.get(power.line)
+    return free, total, mobile, level, charging
+
+
 def measure_facts(
     is_termux: bool,
     profile: str,
@@ -77,8 +110,11 @@ def measure_facts(
 ) -> Facts:
     """Mede este nó agora, para o agendador. Bateria só no Termux; o resto não abre processo."""
     heat = None
-    if is_termux:
-        mobile: bool | None = True
+    free, total = read_mem_available_mb(meminfo), read_mem_total_mb(meminfo)
+    if os.name == "nt" and meminfo == READABLE["proc.meminfo"]:
+        free, total, mobile, level, charging = read_windows()
+    elif is_termux:
+        mobile = True
         level, charging, heat = read_battery(which, status)
     else:
         mobile, level, charging = read_supply(supply)
@@ -91,11 +127,11 @@ def measure_facts(
     return Facts(
         profile=profile,
         mobile=mobile,
-        mem_available_mb=read_mem_available_mb(meminfo),
+        mem_available_mb=free,
         disk_free_mb=disk,
         battery_percent=level,
         charging=charging,
         temperature_c=heat,
         open_tasks=open_tasks,
-        mem_total_mb=read_mem_total_mb(meminfo),
+        mem_total_mb=total,
     )

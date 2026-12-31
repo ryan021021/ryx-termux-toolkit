@@ -1,18 +1,20 @@
-"""Agentes que rodam sozinhos (ADR-0018): hora, teto, permissão e queda. Modelo de mentira."""
+"""Agentes que rodam sozinhos (ADR-0018): hora, gatilho, fonte, teto e queda. Modelo de mentira."""
 
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import tempfile
 import unittest
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
 from ryx import agents, bot
 from ryx.modules import UserError
 from ryx.modules import agents as cli
+from ryx.scheduler import Facts
 from tests.helpers import make_ctx, write
 
 NOW = datetime(2026, 1, 2, 12, 0, tzinfo=UTC)
@@ -21,7 +23,7 @@ LOGGER = logging.getLogger("ryx-test")
 
 class AgentCase(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(tmp.cleanup)
         self.ctx, self.lines = make_ctx(Path(tmp.name))
         write(self.ctx.paths.config_dir / "config.toml", "")
@@ -35,19 +37,20 @@ class AgentCase(unittest.TestCase):
         given = {"template": "vigia", "share": True, "telegram": True, **extra}
         agents.add(self.paths, agents.make(name, "grok", given.pop("every", 60), **given))
 
-    def go(self, name="vigia", forced=False, answer=None):
+    def go(self, name="vigia", forced=False, answer=None, active=(), **readers):
         def reply(_agent, text):
             self.asked.append(text)
-            return "tudo certo"
+            return "tudo certo", "grok"
 
         return agents.run_one(
             self.paths,
             name,
             answer or reply,
-            lambda: "bateria: 50%",
+            {"aparelho": lambda _value: "bateria: 50%", **readers},
             lambda agent, text: self.sent.append((agent["name"], text)),
             LOGGER,
             forced,
+            active,
         )
 
 
@@ -86,12 +89,76 @@ class MakeTest(AgentCase):
         with self.assertRaisesRegex(UserError, "formato inválido"):
             agents.load(self.paths)
 
+    def test_modelo_pronto_que_precisa_de_fonte_cobra(self):
+        for name, item in agents.TEMPLATES.items():
+            value = {"pagina": "https://exemplo.com/", "arquivo": "a.txt", "registro": "sshd",
+                     "agente": "outro"}  # fmt: skip
+            source = [f"{item.needs}:{value[item.needs]}"] if item.needs else []
+            with self.subTest(name):
+                made = agents.make("a", "grok", template=name, share=True, sources=source)
+                self.assertTrue(agents._valid(made))
+                if item.needs:
+                    with self.assertRaisesRegex(UserError, "precisa de uma fonte"):
+                        agents.make("a", "grok", template=name, share=True)
+
+    def test_fonte_perigosa_e_recusada(self):
+        for source in ("arquivo:../x", "arquivo:/etc/passwd", "arquivo:a..b", "arquivo:", "x",
+                       "registro:../x", "pagina:http://exemplo.com/", "pagina:https://127.0.0.1/",
+                       "pagina:file:///x", "aparelho:x", "agente:A b", "comando:ls"):  # fmt: skip
+            with self.subTest(source), self.assertRaises(UserError):
+                agents.make("a", "grok", task="oi", share=True, sources=[source])
+        with self.assertRaisesRegex(UserError, "use a fonte memoria"):
+            agents.make("a", "grok", task="oi", share=True, sources=["agente:a"])
+
+    def test_arquivo_so_da_pasta_dos_agentes(self):
+        write(agents.folder(self.paths) / "nota.txt", "oi")
+        self.assertEqual(agents.read_file(self.paths, "nota.txt"), "oi")
+        write(agents.folder(self.paths).parent / "fora.txt", "não")
+        for name in ("../fora.txt", "sumiu.txt", "", "."):
+            with self.subTest(name), self.assertRaises(UserError):
+                agents.read_file(self.paths, name)
+        link = agents.folder(self.paths) / "atalho.txt"
+        try:
+            link.symlink_to(agents.folder(self.paths).parent / "fora.txt")
+        except OSError:
+            self.skipTest("este sistema não deixa criar atalho")
+        with self.assertRaises(UserError):
+            agents.read_file(self.paths, "atalho.txt")
+
+    def test_agente_da_versao_1_continua_valendo(self):
+        self.add()
+        path = agents.path_of(self.paths)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for key in agents.NEW_FIELDS:
+            del data["agents"][0][key]
+        write(path, json.dumps({**data, "version": 1}))
+        self.assertEqual(agents.get(self.paths, "vigia")["reserve"], "")
+        self.assertIsNotNone(self.go())
+
+    def test_horario_usa_o_relogio_do_aparelho_e_um_por_dia(self):
+        zone = timezone(timedelta(hours=-3))
+        self.add("manha", at="08:00")
+        agent = agents.get(self.paths, "manha")
+        self.assertEqual(agent["daily"], 1)
+        due = agents.next_run(agent, NOW, (), zone)
+        self.assertEqual(due, datetime(2026, 1, 3, 11, 0, tzinfo=UTC))  # já passou das 8 hoje
+        late = due + timedelta(hours=5)  # desligado na hora: roda quando volta
+        self.assertEqual(agents.next_run(agent, late, (), zone), late)
+
+    def test_gatilhos_so_com_medida_de_verdade(self):
+        self.assertEqual(agents.active_events(Facts(), False), set())
+        bad = Facts(battery_percent=9, charging=False, temperature_c=45.0, disk_free_mb=100,
+                    mem_available_mb=50, mem_total_mb=4000)  # fmt: skip
+        self.assertEqual(agents.active_events(bad, True), set(agents.EVENTS))
+        plugged = Facts(battery_percent=9, charging=True)
+        self.assertEqual(agents.active_events(plugged, False), set())
+
 
 class RunTest(AgentCase):
     def test_roda_na_hora_leva_as_medidas_e_avisa(self):
         self.add()
         self.assertEqual(self.go(), (True, "tudo certo"))
-        self.assertIn("DADOS\nbateria: 50%", self.asked[0])
+        self.assertIn("DADOS\n--- aparelho ---\nbateria: 50%", self.asked[0])
         self.assertEqual(self.sent, [("vigia", "tudo certo")])
         self.assertIsNone(self.go())  # ainda não é hora
         self.now += timedelta(minutes=61)
@@ -149,7 +216,7 @@ class RunTest(AgentCase):
 
         def removed(_agent, _text):
             agents.remove(self.paths, "vigia")
-            return "tarde"
+            return "tarde", "grok"
 
         self.go(forced=True, answer=removed)
         self.assertEqual(agents.load(self.paths), {})
@@ -159,8 +226,63 @@ class RunTest(AgentCase):
         self.add("dois")
         agents.switch(self.paths, "dois", False)
         ran = []
-        agents.loop(self.paths, ran.append, LOGGER, sleep=lambda _s: None, rounds=1)
+        agents.loop(
+            self.paths, lambda name, _on: ran.append(name), LOGGER, sleep=lambda _s: None, rounds=1
+        )
         self.assertEqual(ran, ["um"])
+
+    def test_gatilho_so_acorda_quando_acontece(self):
+        self.add("luz", event="bateria")
+        self.assertIsNone(self.go("luz"))
+        self.assertIsNone(self.go("luz", active={"calor"}))
+        self.assertIsNotNone(self.go("luz", active={"bateria"}))
+        self.assertIsNone(self.go("luz", active={"bateria"}))  # continua baixa: espera o intervalo
+        looks, ran = [], []
+
+        def events():
+            looks.append(1)
+            return {"bateria"}
+
+        self.now += timedelta(hours=2)
+        agents.loop(
+            self.paths, lambda name, on: ran.append((name, on)), LOGGER, lambda _s: None, 3, events
+        )
+        self.assertEqual(len(looks), 1)  # medir a cada volta gastaria bateria à toa
+        self.assertEqual(ran[0], ("luz", {"bateria"}))
+
+    def test_falha_de_uma_fonte_e_dita_ao_modelo(self):
+        self.add("site", sources=["pagina:https://exemplo.com/a", "agente:outro"])
+
+        def closed(_url):
+            raise UserError("HTTP 500")
+
+        self.go("site", pagina=closed)
+        self.assertIn("não consegui ler: HTTP 500", self.asked[0])
+        self.assertIn("--- agente:outro ---\nnão consegui ler", self.asked[0])
+
+    def test_dados_tem_tamanho_e_segredo_sai_mascarado(self):
+        self.add("grande", sources=["arquivo:x.txt"])
+        self.go("grande", arquivo=lambda _name: "sk-or-v1-" + "a" * 40 + "ç" * 60_000)
+        self.assertLess(len(self.asked[0].encode()), agents.MAX_DATA_BYTES + 4000)
+        self.assertNotIn("a" * 40, self.asked[0])
+
+    def test_lembra_das_proprias_respostas_e_guarda_em_arquivo(self):
+        self.add("memo", sources=["memoria"], save=True)
+        self.go("memo")
+        self.assertIn("ainda nenhuma", self.asked[0])
+        self.now += timedelta(hours=2)
+        self.go("memo")
+        self.assertIn("tudo certo", self.asked[1])
+        kept = list(agents.answers_folder(self.paths, "memo").glob("*.md"))
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(kept[0].read_text(encoding="utf-8").count("tudo certo"), 2)
+        self.assertEqual(agents.last_answer(self.paths, "memo"), "tudo certo")
+
+    def test_disco_cheio_ao_guardar_nao_perde_a_resposta(self):
+        self.add("memo", save=True)
+        with mock.patch.object(agents, "_keep_answer", side_effect=OSError(28, "cheio")):
+            self.assertEqual(self.go("memo"), (True, "tudo certo"))
+        self.assertEqual(self.sent, [("memo", "tudo certo")])
 
     def test_arquivo_ruim_nao_derruba_o_laco(self):
         write(agents.path_of(self.paths), "x")
@@ -170,8 +292,9 @@ class RunTest(AgentCase):
 class CommandTest(AgentCase):
     def ryx(self, action, name="vigia", apply=False, yes=False, **extra):
         self.lines.clear()
-        given = {"brain": "llama", "every": 60, "template": "vigia", "task": "", "daily": 0,
-                 "measures": False, "telegram": "nao", "allow": "sim", **extra}  # fmt: skip
+        given = {"brain": "llama", "reserve": None, "every": 60, "template": "vigia", "task": "",
+                 "daily": 0, "measures": False, "telegram": "nao", "allow": "sim", "at": "",
+                 "event": "", "source": [], "save": "nao", **extra}  # fmt: skip
         args = argparse.Namespace(action=action, name=name, apply=apply, yes=yes, **given)
         return cli.run(args, self.ctx), "\n".join(self.lines)
 
@@ -210,6 +333,33 @@ class CommandTest(AgentCase):
         self.assertEqual(agents.load(self.paths), {})
         with self.assertRaisesRegex(UserError, "não existe agente"):
             self.ryx("pause")
+
+    def test_testar_nao_guarda_nada(self):
+        found = mock.Mock(text="resposta de teste")
+        with mock.patch.object(cli.ai, "converse", return_value=found):
+            self.assertIn("[simulação]", self.ryx("try", brain="grok")[1])
+            _, out = self.ryx("try", brain="grok", apply=True, yes=True)
+        self.assertIn("resposta de teste", out)
+        self.assertIn("nada foi guardado", out)
+        self.assertEqual(agents.load(self.paths), {})
+
+    def test_editar_guarda_o_historico_e_ia_nova_pede_a_marca(self):
+        self.add(telegram=False)
+        self.go()
+        empty = {"template": "", "brain": None, "every": 0, "telegram": "", "save": "",
+                 "allow": "nao"}  # fmt: skip
+        self.ryx("edit", apply=True, yes=True, **{**empty, "at": "08:30"})
+        agent = agents.get(self.paths, "vigia")
+        self.assertEqual((agent["at"], agent["daily"], len(agent["history"])), ("08:30", 1, 1))
+        self.assertTrue(agent["share"])
+        with self.assertRaisesRegex(UserError, "para fora do aparelho"):
+            self.ryx("edit", **{**empty, "brain": "mesh"})
+        self.ryx("edit", apply=True, yes=True, **{**empty, "brain": "mesh", "allow": "sim"})
+        self.assertEqual(agents.get(self.paths, "vigia")["brain"], "mesh")
+
+    def test_conta_que_nao_existe_e_recusada_ao_criar(self):
+        with self.assertRaises(UserError):
+            self.ryx("create", brain="conta:sumiu")
 
 
 if __name__ == "__main__":

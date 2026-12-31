@@ -34,9 +34,11 @@ _PATTERNS = [
     # usuário:senha@host dentro de URL
     re.compile(r"(?P<head>\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@]+:)[^\s@/]+(?=@)"),
     re.compile(r"(?i)(?P<head>\bbearer\s+)[A-Za-z0-9._~+/=-]{8,}"),
+    # Sem \b: para o Python, letra com acento encostada na chave é parte da mesma palavra.
     re.compile(
-        r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{20,}"
-        r"|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,})\b"
+        r"(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{20,}"
+        r"|(?:gsk|hf)_[A-Za-z0-9]{20,}|(?:xai|csk|nvapi)-[A-Za-z0-9_-]{20,}"
+        r"|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,})"
     ),
     # token de bot do Telegram, que também aparece dentro do endereço: .../bot123:ABC/metodo
     re.compile(r"(?<!\d)\d{5,20}:[A-Za-z0-9_-]{30,100}"),

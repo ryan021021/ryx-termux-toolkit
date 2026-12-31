@@ -447,7 +447,7 @@ class ActionTest(PanelServerCase):
                 {"action": 1},
                 {"action": "doctor", "../x": "1"},
                 {"action": "doctor", "plan": "x"},
-                {"action": "doctor", **{letter: "1" for letter in "abcdefg"}},
+                {"action": "doctor", **{letter: "1" for letter in "abcdefghijklmnopqrs"}},
             ],
         }
         for expected, bodies in cases.items():

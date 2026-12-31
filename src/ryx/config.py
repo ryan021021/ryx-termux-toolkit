@@ -31,6 +31,7 @@ BUILTIN_DEFAULTS: dict[str, dict[str, Any]] = {
     "worker": {"profile": "personal"},
 }
 AI_ADAPTERS = ("rules", "llama", "colab", "claude", "grok")
+MORE_ADAPTERS_RE = re.compile(r"mesh|conta:[a-z0-9][a-z0-9_-]{0,23}")
 LOCAL_URL_RE = re.compile(r"^http://(127\.0\.0\.1|\[::1\]):([1-9][0-9]{0,4})/?")
 LOG_LEVELS = ("debug", "info", "warning", "error")
 LOG_LEVELS_TEXT = ", ".join(LOG_LEVELS)
@@ -77,8 +78,8 @@ def _check_value(section: str, key: str, value: Any, example: Any) -> str | None
         return f"{where}: use de 1 a 1000"
     if where == "server.ssh_port" and not 1 <= value <= 65535:
         return f"{where}: porta de 1 a 65535"
-    if where == "ai.adapter" and value not in AI_ADAPTERS:
-        return f"{where}: use um de {', '.join(AI_ADAPTERS)}"
+    if where == "ai.adapter" and value not in AI_ADAPTERS and not MORE_ADAPTERS_RE.fullmatch(value):
+        return f"{where}: use um de {', '.join(AI_ADAPTERS)}, mesh ou conta:NOME"
     if where == "ai.llama_url" and value and not is_local_url(value):
         return f"{where}: só o próprio aparelho, no formato http://127.0.0.1:PORTA"
     if where == "ai.timeout_seconds" and not 1 <= value <= 600:

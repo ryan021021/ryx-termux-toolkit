@@ -52,6 +52,8 @@ MESSAGE_BODY: dict[str, tuple[str, ...]] = {
     "status": (),
     "capabilities": (),
     "submit": ("key", "kind", "args"),
+    "take": ("models", "facts", "wait"),
+    "done": ("key", "ok", "text", "model"),
 }
 MESSAGE_TYPES = tuple(MESSAGE_BODY)
 READ_TYPES = tuple(kind for kind, fields in MESSAGE_BODY.items() if not fields)
@@ -393,6 +395,8 @@ def _check_peer(peer_id: str, peer: Any) -> None:
     revoked = peer.get("revoked_keys", [])
     if not isinstance(revoked, list) or not all(isinstance(line, str) for line in revoked):
         raise MeshError("revoked_keys com formato inválido")
+    if not isinstance(peer.get("calls_only", False), bool):
+        raise MeshError("calls_only com formato inválido")
     if "endpoint" not in peer:
         return
     where = peer["endpoint"]
@@ -565,6 +569,11 @@ def authorized_line(peer_id: str, key: PublicKey, command: str) -> str:
     return f'restrict,command="{forced}" {key.line} {host_alias(peer_id)}'
 
 
+def receives(peer: Mapping[str, Any]) -> bool:
+    """O par pode entrar aqui? Não, se foi pareado só para ser chamado (`--call-only`)."""
+    return peer["state"] == "AUTHORIZED" and not peer.get("calls_only", False)
+
+
 def host_alias(peer_id: str) -> str:
     """Nome do par no known_hosts: cada par só vale pela própria chave, mesmo em IP repetido."""
     return f"ryx-peer-{peer_id}"
@@ -574,7 +583,7 @@ def render_block(peers: Mapping[str, Mapping[str, Any]], command: str) -> str:
     lines = [START, "# Gerenciado pelo ryx (ryx node pair/revoke); não edite dentro do bloco."]
     for peer_id in sorted(peers):
         peer = peers[peer_id]
-        if peer["state"] == "AUTHORIZED":
+        if receives(peer):
             lines.append(authorized_line(peer_id, parse_public_key(peer["key"]), command))
     lines.append(END)
     return "\n".join(lines) + "\n"
@@ -688,8 +697,11 @@ def _sync(
     """
     if peers_first:
         save_peers(paths, peers)
-    authorized = any(p["state"] == "AUTHORIZED" for p in peers.values())
-    block = render_block(peers, command or forced_command()) if authorized else None
+    block = (
+        render_block(peers, command or forced_command())
+        if any(receives(peer) for peer in peers.values())
+        else None
+    )
     old, new = _plan_authorized_keys(home, block)
     save_text_private(mesh_files(paths).known_hosts, _known_hosts_text(peers))
     backup = _write_authorized_keys(paths, home, old, new)
@@ -702,11 +714,14 @@ def apply_pair(
     paths: Paths,
     home: Path,
     plan: PairPlan,
-    command: str,
+    command: str | None,
     now: Clock = time.time,
     accept_revoked: bool = False,
+    calls_only: bool = False,
 ) -> Path | None:
     """Grava o par e reescreve o bloco. Devolve a cópia do authorized_keys anterior, se houve.
+
+    Com `calls_only`, só este nó chama: o par não ganha linha no authorized_keys e o RPC o recusa.
 
     Chave de par revogado só volta com `accept_revoked`, que é uma confirmação à parte.
     """
@@ -735,6 +750,10 @@ def apply_pair(
                 "user": plan.endpoint.user,
                 "host_key": plan.endpoint.host_key.line,
             }
+        if calls_only:
+            if plan.endpoint is None:
+                raise MeshError("par só para chamar precisa de endereço: --host, --user e a chave")
+            record["calls_only"] = True
         # Id revogado que volta com chave nova: a chave velha continua lembrada como revogada.
         before = peers.get(plan.peer_id, {})
         revoked_keys = [*before.get("revoked_keys", [])]
@@ -907,7 +926,7 @@ def handle_rpc(
         if identity is None:
             raise MeshError("este nó não tem identidade")
         peer = load_peers(paths).get(peer_id)
-        if peer is None or peer["state"] != "AUTHORIZED":
+        if peer is None or not receives(peer):
             raise MeshError("par não autorizado")
         if key is not None and key != parse_public_key(peer["key"]).fingerprint:
             raise MeshError(

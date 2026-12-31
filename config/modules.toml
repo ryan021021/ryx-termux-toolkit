@@ -14,3 +14,4 @@ bot = true
 store = true
 agents = true
 app = true
+accounts = true

@@ -5,7 +5,8 @@
 - Quem decide e quem faz é a CLI, num processo à parte: a mesma simulação, a mesma recusa.
 - Ação que grava roda primeiro sem `--apply`; o plano que volta vale só para aquele comando e, se a
   simulação sair diferente na hora de confirmar, nada é feito.
-- Fica só na CLI o que pede segredo, cadastra programa ou autoriza aparelho novo.
+- Fica só na CLI o que cadastra programa livre ou autoriza aparelho novo. Segredo (chave de IA,
+  token de bot) entra por uma rota própria do painel, no corpo do pedido, e nunca vira argumento.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 import ryx
-from ryx import agents, dispatch, mesh, mesh_tasks, store
+from ryx import accounts, agents, brains, dispatch, mesh, mesh_tasks, personas, store
 from ryx.backup import list_backups
 from ryx.modules import UserError, automation
 from ryx.permissions import Plan
@@ -41,18 +42,17 @@ GRACE_S = 5
 TEXT_RE = re.compile(r"(?!-)[^\x00-\x1f\x7f]{1,200}")
 SHAPES = {
     "text": TEXT_RE,
-    "long": re.compile(r"(?!-)[^\x00-\x1f\x7f]{1,1000}"),
+    "long": re.compile(r"(?!-)[^\x00-\x09\x0b-\x1f\x7f]{1,2000}"),
+    "time": agents.AT_RE,
+    "number": re.compile(r"[1-9][0-9]{0,5}"),
+    "model": accounts.MODEL_RE,
+    "sources": re.compile(r"[^\x00-\x09\x0b-\x1f\x7f]{1,3000}"),
+    "file": agents.FILE_RE,
     "task": re.compile(r"[0-9a-f]{12}"),
     "agent": agents.NAME_RE,
     "package": store.PACKAGE_RE,
 }
 YES_NO = [("nao", "Não"), ("sim", "Sim, libero")]
-BRAINS = {
-    "grok": "Grok, da xAI (cobra por uso)",
-    "claude": "Claude Code (usa a sua conta)",
-    "colab": "Seu Google Colab",
-    "llama": "Modelo neste celular",
-}
 
 RUNNING, DONE, FAILED, STOPPED = "RUNNING", "DONE", "FAILED", "STOPPED"
 
@@ -63,6 +63,9 @@ class Field:
     label: str
     source: str  # de onde vêm as escolhas; os de `SHAPES` são digitados
     start: str = ""  # o que já vem escrito
+    flag: str = ""  # vira `--flag=valor`; vazio quando o lugar já está no `argv`
+    optional: bool = False
+    many: bool = False  # uma por linha, repetindo a opção
 
 
 @dataclass(frozen=True)
@@ -82,13 +85,30 @@ class Action:
 
 
 PEER = Field("peer", "Aparelho", "peers")
+GRANT = Field("kind", "O que ele pode fazer", "grantable")
 REMOTE = Field("kind", "Tipo de tarefa", "remote")
 FILE = Field("path", "Arquivo da pasta de config", "text", "config.toml")
 AGENT = Field("name", "Agente", "agents")
 BRAIN = Field("brain", "Quem responde", "brains")
 ALLOW = Field("allow", "Pode sair do aparelho, ou rodar modelo pesado aqui?", "yesno")
-EVERY = Field("every", "De quanto em quanto tempo", "every")
+RESERVE = Field("reserve", "Se ela falhar, quem responde", "brains", "", "--reserve", True)
 TELEGRAM = Field("telegram", "Mandar a resposta no seu Telegram?", "yesno")
+PERSONA = Field("name", "Bot", "personas")
+ACCOUNT = Field("name", "Conta", "accounts")
+SHAPE = (
+    Field("task", "O pedido", "long", "", "--task", True),
+    RESERVE,
+    Field("every", "De quanto em quanto tempo", "every", "", "--every", True),
+    Field("at", "Ou todo dia neste horário", "time", "", "--at", True),
+    Field("event", "Ou quando isto acontecer", "events", "", "--event", True),
+    Field("source", "O que ele lê antes, um por linha", "sources", "", "--source", True, True),
+    Field("daily", "No máximo por dia", "number", "", "--daily", True),
+    Field("save", "Guardar as respostas em arquivo?", "yesno", "", "--save", True),
+    Field("telegram", "Mandar no seu Telegram?", "yesno", "", "--telegram", True),
+    Field("allow", "Pode sair do aparelho, ou rodar modelo pesado aqui?", "yesno", "nao",
+          "--allow", True),
+)  # fmt: skip
+TEMPLATE = Field("template", "Modelo pronto", "templates", "", "--template", True)
 
 _ALL = (
     Action("doctor", "Manutenção", "diagnostics", "Diagnóstico completo",
@@ -163,12 +183,15 @@ _ALL = (
            writes=True, timeout_s=300),
     Action("node.sync", "Mesh", "node", "Reenviar pedidos pendentes",
            "Tenta de novo o que não chegou.", ("node", "sync"), writes=True, timeout_s=300),
-    Action("node.grant", "Mesh", "node", "Deixar um aparelho rodar aqui",
-           "Libera um tipo de tarefa para ele neste celular.",
-           ("node", "grant", "{peer}", "{kind}"), (PEER, REMOTE), writes=True, danger=True),
+    Action("node.helpers", "Mesh", "node", "Quem está ajudando agora",
+           "Os aparelhos que respondem por este com o modelo deles, do melhor para o pior.",
+           ("node", "helpers")),
+    Action("node.grant", "Mesh", "node", "Dar uma permissão a um aparelho",
+           "Rodar um tipo de tarefa aqui, ou responder perguntas deste com o modelo dele.",
+           ("node", "grant", "{peer}", "{kind}"), (PEER, GRANT), writes=True, danger=True),
     Action("node.deny", "Mesh", "node", "Tirar uma liberação",
-           "Ele deixa de rodar esse tipo de tarefa aqui.", ("node", "deny", "{peer}", "{kind}"),
-           (PEER, REMOTE), writes=True),
+           "Ele deixa de fazer isso por este aparelho.", ("node", "deny", "{peer}", "{kind}"),
+           (PEER, GRANT), writes=True),
     Action("node.revoke", "Mesh", "node", "Revogar um aparelho",
            "Tira a chave dele: não entra mais.", ("node", "revoke", "{peer}"), (PEER,),
            writes=True, danger=True),
@@ -188,18 +211,54 @@ _ALL = (
            ("bot", "brain", "{brain}", "--allow", "{allow}"), (BRAIN, ALLOW), writes=True),
     Action("bot.off", "Bots", "bot", "Tirar a IA do bot",
            "Os comandos do bot continuam funcionando.", ("bot", "brain", "off"), writes=True),
-    Action("agents.create", "Agentes", "agents", "Criar agente pronto",
-           "Parte de um modelo e roda sozinho na hora marcada.",
-           ("agents", "create", "{name}", "--template", "{template}", "--brain", "{brain}",
-            "--every", "{every}", "--allow", "{allow}", "--telegram", "{telegram}"),
-           (Field("template", "O que ele faz", "templates"), Field("name", "Nome", "agent"),
-            BRAIN, EVERY, ALLOW, TELEGRAM), writes=True),
-    Action("agents.custom", "Agentes", "agents", "Criar agente do seu jeito",
-           "Você escreve o pedido, e ele responde na hora marcada.",
-           ("agents", "create", "{name}", "--task", "{task}", "--brain", "{brain}",
-            "--every", "{every}", "--allow", "{allow}", "--telegram", "{telegram}"),
-           (Field("name", "Nome", "agent"), Field("task", "O pedido", "long"),
-            BRAIN, EVERY, ALLOW, TELEGRAM), writes=True),
+    Action("agents.create", "Agentes", "agents", "Criar um agente",
+           "De um modelo pronto ou com o seu pedido. Roda sozinho, na hora que você escolher.",
+           ("agents", "create", "{name}", "--brain", "{brain}"),
+           (Field("name", "Nome", "agent"), BRAIN, TEMPLATE, *SHAPE), writes=True),
+    Action("agents.try", "Agentes", "agents", "Testar antes de criar",
+           "Roda uma vez e mostra a resposta, sem guardar nada.",
+           ("agents", "try", "--brain", "{brain}"), (BRAIN, TEMPLATE, *SHAPE), writes=True,
+           listed=False, timeout_s=900),
+    Action("agents.edit", "Agentes", "agents", "Mudar um agente",
+           "As respostas antigas dele continuam.", ("agents", "edit", "{name}"),
+           (AGENT, Field("brain", "Quem responde", "brains", "", "--brain", True), *SHAPE),
+           writes=True),
+    Action("bot.edit", "Bots", "bot", "Configurar um bot de IA",
+           "O jeito dele, quem responde e os tetos.", ("bot", "edit", "{name}"),
+           (PERSONA, Field("style", "Jeito", "styles", "", "--style", True),
+            Field("text", "Instruções suas", "long", "", "--text", True),
+            Field("file", "Arquivo que ele usa como fonte", "file", "", "--file", True),
+            Field("brain", "Quem responde", "brains", "", "--brain", True), RESERVE,
+            Field("daily", "Perguntas por dia", "number", "", "--daily", True),
+            Field("guests", "Por convidado, por dia", "number", "", "--guest-daily", True),
+            Field("power", "Atende?", "yesno", "", "--power", True),
+            Field("allow", "As conversas podem sair do aparelho, ou o modelo rodar aqui?",
+                  "yesno", "nao", "--allow", True)), writes=True),
+    Action("bot.invite", "Bots", "bot", "Convidar uma pessoa",
+           "Cria um endereço que vale um dia e uma pessoa.", ("bot", "invite", "{name}"),
+           (PERSONA,), writes=True),
+    Action("bot.dismiss", "Bots", "bot", "Tirar os convidados",
+           "Só você volta a falar com o bot.", ("bot", "dismiss", "{name}"), (PERSONA,),
+           writes=True),
+    Action("bot.drop", "Bots", "bot", "Apagar um bot de IA",
+           "O token dele sai deste aparelho.", ("bot", "drop", "{name}"), (PERSONA,),
+           writes=True, danger=True),
+    Action("accounts.use", "Contas", "accounts", "Trocar o modelo de uma conta",
+           "Confere na hora se a conta oferece esse modelo.", ("accounts", "use", "{name}"),
+           (ACCOUNT, Field("model", "Modelo", "model", "", "--model", True),
+            Field("daily", "Perguntas por dia", "number", "", "--daily", True),
+            Field("tokens", "Tamanho da resposta, em tokens", "number", "", "--max-tokens", True)),
+           writes=True),
+    Action("accounts.models", "Contas", "accounts", "Ver os modelos de uma conta",
+           "Pergunta ao serviço, com os grátis primeiro.", ("accounts", "models", "{name}"),
+           (ACCOUNT, Field("find", "Com este texto no nome", "text", "", "--find", True))),
+    Action("accounts.remove", "Contas", "accounts", "Sair de uma conta",
+           "Apaga a chave deste aparelho.", ("accounts", "remove", "{name}"), (ACCOUNT,),
+           writes=True, danger=True),
+    Action("accounts.login", "Contas", "accounts", "Entrar num programa de IA",
+           "O programa mostra um endereço e um código. A conta fica com ele, não com o ryx.",
+           ("accounts", "login", "{program}"), (Field("program", "Programa", "logins"),),
+           writes=True, timeout_s=900),
     Action("agents.once", "Agentes", "agents", "Rodar um agente agora",
            "Não espera a hora marcada. Conta no teto do dia.",
            ("agents", "once", "{name}"), (AGENT,), writes=True, timeout_s=900),
@@ -242,11 +301,22 @@ def _choices(ctx: Context, source: str) -> list[tuple[str, str]] | None:
         return None
     if source == "agents":
         return [(name, name) for name in agents.load(ctx.paths)]
+    if source == "brains":
+        return brains.options(ctx.paths)
+    if source == "personas":
+        return [(name, name) for name in personas.load(ctx.paths)]
+    if source == "accounts":
+        return [(name, name) for name in accounts.load(ctx.paths)]
+    if source == "grantable":
+        words = {mesh_tasks.HELP: "Responder por este aparelho, com a IA dele"}
+        return [(name, words.get(name, f"Rodar {name} aqui")) for name in mesh_tasks.grantable()]
     pairs: dict[str, list[tuple[str, str]]] = {
         "yesno": YES_NO,
         "every": list(agents.EVERY.items()),
-        "brains": list(BRAINS.items()),
-        "templates": [(key, item[0]) for key, item in agents.TEMPLATES.items()],
+        "events": list(agents.EVENTS.items()),
+        "templates": [(key, item.name) for key, item in agents.TEMPLATES.items()],
+        "styles": [(key, item.name) for key, item in personas.STYLES.items()],
+        "logins": [(key, x.name) for key, x in accounts.PROGRAMS.items() if x.login and x.device],
         "web": [(app.id, app.name) for app in store.APPS if app.web],
     }
     if source in pairs:
@@ -274,7 +344,8 @@ def catalogue(ctx: Context, flags: Mapping[str, bool]) -> list[dict[str, Any]]:
                     "name": item.name,
                     "label": item.label,
                     "start": item.start,
-                    "long": item.source == "long",
+                    "long": item.source == "long" or item.many,
+                    "optional": item.optional,
                     "options": None
                     if options is None
                     else [{"value": value, "text": text} for value, text in options],
@@ -303,18 +374,28 @@ def build(
         raise UserError("ação desconhecida")
     if not (action.module is None or flags.get(action.module, False)):
         raise UserError(f"módulo {action.module} desligado em modules.toml")
-    if set(given) != {item.name for item in action.fields}:
+    names = {item.name for item in action.fields}
+    if not {item.name for item in action.fields if not item.optional} <= set(given) <= names:
         raise UserError("faltou preencher um campo")
-    values = {}
+    values, extra = {}, []
     for item in action.fields:
-        value = given[item.name]
+        value = given.get(item.name, "")
+        if item.optional and not value:
+            continue
         options = _choices(ctx, item.source)
         shape = SHAPES.get(item.source, TEXT_RE)
         good = shape.fullmatch(value) if options is None else value in dict(options)
         if not good or value.startswith("-"):
             raise UserError(f"{item.label}: valor não aceito")
-        values[item.name] = str(ctx.paths.backup_dir / value) if item.source == "backups" else value
-    return [part.format(**values) if part.startswith("{") else part for part in action.argv]
+        if item.flag:  # `--opção=valor` num argumento só: o valor nunca vira outra opção
+            parts = value.splitlines() if item.many else [value]
+            extra += [f"{item.flag}={part.strip()}" for part in parts if part.strip()]
+        else:
+            values[item.name] = (
+                str(ctx.paths.backup_dir / value) if item.source == "backups" else value
+            )
+    fixed = [part.format(**values) if part.startswith("{") else part for part in action.argv]
+    return [*fixed, *extra]
 
 
 @dataclass

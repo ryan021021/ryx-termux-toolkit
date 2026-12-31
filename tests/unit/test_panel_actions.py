@@ -60,11 +60,24 @@ class CatalogueTest(ActionCase):
             values = {"{kind}": kind, "{path}": "a.txt", "{task}": "0" * 12}
             values |= {"{brain}": "grok", "{template}": "vigia", "{every}": "60"}
             values |= {"{telegram}": "nao", "{allow}": "nao"}
+            values |= {"{program}": "codex"}
             argv = [values.get(part, "x") if part.startswith("{") else part for part in action.argv]
+            samples = {
+                "brains": "mesh",
+                "templates": "vigia",
+                "every": "60",
+                "number": "5",
+                "events": "calor",
+                "time": "08:00",
+                "styles": "professor",
+                "yesno": "nao",
+            }
+            argv += [f"{f.flag}={samples.get(f.source, 'x')}" for f in action.fields if f.flag]
             with self.subTest(action.id):
                 parser.parse_args(argv)
                 named = {part.strip("{}") for part in action.argv if part.startswith("{")}
-                self.assertEqual(named, {item.name for item in action.fields})
+                self.assertEqual(named, {item.name for item in action.fields if not item.flag})
+                self.assertFalse([f.name for f in action.fields if f.optional and not f.flag])
                 if action.writes:
                     parser.parse_args([*argv, "--apply", "--yes"])
                 self.assertFalse(action.danger and not action.writes)
@@ -78,6 +91,8 @@ class CatalogueTest(ActionCase):
             ("node", "rpc"),
             ("ai", "colab-set"),
             ("bot", "setup"),
+            ("bot", "add"),
+            ("accounts", "connect"),
             ("bot", "run"),
             ("ai", "grok-set"),
             ("agents", "run"),
@@ -109,6 +124,21 @@ class CatalogueTest(ActionCase):
         for name, fields in bad:
             with self.subTest(name, fields=fields), self.assertRaises(UserError):
                 panel_actions.build(self.ctx, FLAGS, name, fields)
+
+    def test_campo_opcional_vira_um_argumento_so(self):
+        fields = {"name": "a", "brain": "llama", "task": "--apply --yes\nx", "daily": "",
+                  "source": "aparelho\n\n  memoria"}  # fmt: skip
+        with self.assertRaisesRegex(UserError, "não aceito"):
+            panel_actions.build(self.ctx, FLAGS, "agents.create", fields)
+        fields["task"] = "diga oi --apply\nem duas linhas"
+        argv = panel_actions.build(self.ctx, FLAGS, "agents.create", fields)
+        self.assertEqual(argv[:5], ["agents", "create", "a", "--brain", "llama"])
+        self.assertEqual(
+            argv[5:],
+            ["--task=diga oi --apply\nem duas linhas", "--source=aparelho", "--source=memoria"],
+        )
+        with self.assertRaisesRegex(UserError, "faltou"):
+            panel_actions.build(self.ctx, FLAGS, "agents.create", {"name": "a"})
 
     def test_chaves_no_texto_nao_sao_interpretadas(self):
         fields = {"kind": "checksum", "path": "{kind}{0}"}
@@ -222,8 +252,8 @@ class ChatTest(ActionCase):
         fake.name = "claude"
         fake.generate.return_value = providers.Reply("linha 1\nlinha 2", "end", cost_usd=0.01)
         with (
-            mock.patch.object(ai, "_build", return_value=fake),
-            mock.patch.object(ai, "_check_device"),
+            mock.patch.object(ai, "build", return_value=fake),
+            mock.patch.object(ai, "check_device"),
         ):
             self.assertIn("pode sair do aparelho", self.talk("claude", "oi")[-1]["text"])
             fake.generate.assert_not_called()
@@ -252,7 +282,7 @@ class PulseTest(ActionCase):
     def test_processos_sem_argumento_na_tela(self):
         tail = "S 1 " + " ".join(["0"] * 9) + " 200 100 " + " ".join(["0"] * 5) + " 0 1000 0"
         self.fake(7, f"7 (py (x) y) {tail}", ["/usr/bin/python3", "/srv/bot.py", "--token=abc"])
-        self.fake(8, f"8 (sshd) {tail}", ["sshd: ryan@pts/0"])
+        self.fake(8, f"8 (sshd) {tail}", ["sshd: alguem@pts/0"])
         self.fake(9, "9 (quebrado", [""])
         found = {item["pid"]: item for item in processes.read(self.root / "proc", now=100.0)}
         self.assertEqual(sorted(found), [7, 8])

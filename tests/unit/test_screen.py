@@ -312,7 +312,7 @@ class HubTest(ScreenCase):
 
     def test_respostas_do_agente_aparecem_sem_mandar_no_terminal(self) -> None:
         agents.add(self.ctx.paths, agents.make("vigia", "llama", 60, task="oi", heavy=True))
-        agents._note(self.ctx.paths, "vigia", True, "linha 1\nlinha \x1b[2J2", 1.0)
+        agents._note(self.ctx.paths, "vigia", True, "linha 1\nlinha \x1b[2J2", 1.0, "grok")
         self.open("Agentes")
         self.assertIn("linha 1", self.text())
         self.tap("vigia")

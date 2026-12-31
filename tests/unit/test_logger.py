@@ -96,6 +96,15 @@ class RedactTest(unittest.TestCase):
 
 
 class LoggerTest(unittest.TestCase):
+    def test_letra_com_acento_encostada_nao_esconde_a_chave(self):
+        key = "gsk_" + "A1" * 15
+        for text in (f"ç{key}", f"{key}ç", f"é{key}é"):
+            with self.subTest(text):
+                self.assertNotIn(key, redact(text))
+        self.assertEqual(
+            redact("task-force e desk-1234567890123456"), "task-force e desk-1234567890123456"
+        )
+
     def test_arquivo_de_log_nao_leva_segredo(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "sub" / "ryx.log"

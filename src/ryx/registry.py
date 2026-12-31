@@ -27,6 +27,7 @@ MODULE_NAMES = [
     "store",
     "agents",
     "app",
+    "accounts",
 ]
 
 
