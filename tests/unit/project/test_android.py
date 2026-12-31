@@ -118,7 +118,7 @@ class PrepareScriptTest(unittest.TestCase):
             folder.mkdir(parents=True)
         self.prefix.joinpath("bin", "sh").symlink_to(shutil.which("sh"))
         self.calls = self.base / "chamadas"
-        # O contêiner do Termux não tem /bin/sh, e o shell passaria direto para o programa de verdade.
+        # O contêiner do Termux não tem /bin/sh: o shell pularia para o programa de verdade.
         real_sh = shutil.which("sh")
         for name in ("am", "sv", "git", "python", "termux-reload-settings"):
             fake = self.prefix / "bin" / name
