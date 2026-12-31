@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import contextlib
+import importlib.util
 import json
 import os
 import re
@@ -236,6 +237,17 @@ def _package(folder: Path) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def venv(folder: str) -> list[str]:
+    """Ambiente que enxerga os pacotes do sistema: muita coisa com C só instala por eles.
+
+    O Python do Termux vem sem o pip embutido, e criar o ambiente com um falha. Se o sistema já
+    tem o pip, o do sistema serve.
+    """
+    base = [sys.executable, "-m", "venv", "--system-site-packages"]
+    shared = sys.prefix == sys.base_prefix and importlib.util.find_spec("pip") is not None
+    return [*base, "--without-pip", folder] if shared else [*base, folder]
+
+
 def detect(folder: Path) -> Kind:
     """O tipo do projeto pelos arquivos dele. Um `Procfile` manda sobre o resto."""
     installs: list[list[str]] = []
@@ -246,9 +258,7 @@ def detect(folder: Path) -> Kind:
         installs.append(["npm", clean, "--omit=dev", "--no-audit", "--no-fund"])
     needs = (folder / "requirements.txt").is_file()
     if needs:
-        # Os pacotes do Termux ficam visíveis: muita coisa com C só instala por eles.
-        venv = [sys.executable, "-m", "venv", "--system-site-packages", ".venv"]
-        installs.append(venv)
+        installs.append(venv(".venv"))
         installs.append([str(python), "-m", "pip", "install", "-r", "requirements.txt"])
     proc = _procfile(folder)
     for role in ("web", "worker"):

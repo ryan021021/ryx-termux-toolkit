@@ -29,6 +29,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
   mesmo Wi-Fi, com um cartão para trocar as chaves e um `sshd` temporário. Em aparelho, ainda NOT RUN.
 
 ### Corrigido
+- Publicar projeto Python no Termux: o Python de lá vem sem o pip embutido, e criar o ambiente falhava. Agora usa o do sistema.
 - O ícone do painel, criado pelo Chrome, abria a página de volta do login de outros programas, e o Codex mostrava erro mesmo ligado.
 - O painel abria com "Sessão inválida" no Chrome do Android quando chamado pelo Termux ou pelo ícone. Visto no Galaxy A15.
 - O painel oferecia o endereço da operadora como se fosse da rede de casa; agora pede para ligar o Wi-Fi.

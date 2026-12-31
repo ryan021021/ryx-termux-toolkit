@@ -165,6 +165,20 @@ class DetectTest(ProjectsCase):
             with self.subTest(found), self.assertRaisesRegex(UserError, "não reconheci"):
                 look(**found)
 
+    def test_ambiente_do_python_usa_o_pip_do_sistema_quando_ele_existe(self):
+        # No Termux o Python vem sem o pip embutido, e `venv` sem `--without-pip` falha.
+        with (
+            mock.patch.object(projects.importlib.util, "find_spec", return_value=object()),
+            mock.patch.object(projects.sys, "prefix", projects.sys.base_prefix),
+        ):
+            command = projects.venv("v")
+            self.assertIn("--without-pip", command)
+            code, _ = projects.run_command(command, self.source, 60)
+        self.assertEqual(code, 0)
+        self.assertTrue((self.source / "v" / "pyvenv.cfg").is_file())
+        with mock.patch.object(projects.importlib.util, "find_spec", return_value=None):
+            self.assertNotIn("--without-pip", projects.venv("v"))
+
     def test_origem_estranha_e_recusada(self):
         bad_ones = (
             "http://a.b/c ssh://a/b git@github.com:a/b file:///etc ext::sh "

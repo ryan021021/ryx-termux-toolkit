@@ -134,6 +134,8 @@ class PaintTest(ScreenCase):
         self.assertIn("Medindo este aparelho", self.text())
 
     def test_medida_que_falta_aparece_como_desconhecida(self) -> None:
+        node = self.screen.state["node"]  # a máquina do teste pode ter todas as medidas
+        self.screen.state["node"] = {**node, "mobile": True, "battery_percent": None}
         self.assertIn("desconhecido", self.text(rows=120))
 
     def test_so_com_dados_moveis_pede_o_wifi_em_vez_de_dar_endereco(self) -> None:
