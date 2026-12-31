@@ -16,7 +16,9 @@ from urllib.parse import urlsplit
 
 from ryx.ai import accounts
 from ryx.ai.accounts import DOORS, Account, Grant, Login
-from ryx.ai.providers import PROBE_TIMEOUT_S, Compat, LlamaServer, ProviderError
+from ryx.ai.adapters.compat import Compat
+from ryx.ai.adapters.llama import LlamaServer
+from ryx.ai.providers import PROBE_TIMEOUT_S, ProviderError
 from ryx.core.locks import LockBusy, exclusive
 from ryx.core.outcome import UserError
 from ryx.core.paths import Paths

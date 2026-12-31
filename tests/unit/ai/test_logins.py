@@ -8,12 +8,10 @@ import unittest
 from dataclasses import replace
 from unittest import mock
 
-from ryx.ai import accounts, logins
+from ryx.ai import accounts, dialogue, logins, signin
 from ryx.ai.accounts import DOORS, Account, Grant
 from ryx.ai.providers import ProviderError
 from ryx.core.outcome import UserError
-from ryx.modules import accounts as cli
-from ryx.modules import ai
 from tests.unit.ai.test_accounts import AccountCase, said
 
 ACCESS, RENEW = "acesso-" + "a" * 40, "renova-" + "b" * 40
@@ -71,7 +69,7 @@ class EnterTest(LoginsCase):
         asked = self.bodies("/register")[0]
         self.assertEqual(asked["redirect_uris"], [BACK])
         self.assertEqual(asked["token_endpoint_auth_method"], "none")
-        found = cli.finish(self.ctx, login, "codigo-certo", "")
+        found = signin.finish(self.ctx, login, "codigo-certo", "")
         body = self.bodies("/token")[0]
         self.assertEqual(body, {
             "grant_type": "authorization_code", "code": "codigo-certo", "client_id": CLIENT,
@@ -98,12 +96,12 @@ class EnterTest(LoginsCase):
             {"id": "a/imagem", "output_modalities": ["image"]}, {"id": "b/caro"}, {"id": first},
         ]})  # fmt: skip
         login = logins.open_login("pollinations", BACK)
-        self.assertEqual(cli.finish(self.ctx, login, "codigo-certo", "").model, first)
+        self.assertEqual(signin.finish(self.ctx, login, "codigo-certo", "").model, first)
 
     def test_entrar_de_novo_mantem_modelo_e_tetos(self):
         self.saved(renew="", max_tokens=99, daily=7)
         login = logins.open_login("kilo", BACK)
-        found = cli.finish(self.ctx, login, "codigo-certo", "casa")
+        found = signin.finish(self.ctx, login, "codigo-certo", "casa")
         self.assertEqual((found.model, found.max_tokens, found.daily), ("bom/gratis:free", 99, 7))
         self.assertEqual(found.renew, RENEW)
 
@@ -116,7 +114,7 @@ class EnterTest(LoginsCase):
                 self.server.routes["/token"] = reply
                 login = logins.open_login("kilo", BACK)
                 with self.assertRaises(UserError):
-                    cli.finish(self.ctx, login, "codigo-certo", "")
+                    signin.finish(self.ctx, login, "codigo-certo", "")
         self.assertEqual(accounts.load(self.paths), {})
         for client in (None, 7, "", "com espaço", "x" * 300):
             with self.subTest(client):
@@ -151,7 +149,7 @@ class RenewTest(LoginsCase):
     def test_bot_aberto_ha_dias_pergunta_com_a_chave_nova(self):
         self.saved()
         self.server.routes["/token"] = token("nova-chave-1", "novo-renova-1")
-        brain = ai.build(self.ctx, "conta:casa", {})
+        brain = dialogue.build(self.ctx, "conta:casa", {})
         self.assertEqual(brain.chat([{"role": "user", "content": "oi"}], 9).text, "oi")
         sent = [h["Authorization"] for p, h, _ in self.server.seen if p.endswith("completions")]
         self.assertEqual(sent, ["Bearer nova-chave-1"])
@@ -253,7 +251,7 @@ class RenewTest(LoginsCase):
         path.write_text(text.replace('"until": 0', '"outro": 0'), "utf-8")
         self.assertEqual(accounts.get(self.paths, "casa").until, 0)
         self.server.routes["/v1/chat/completions"] = said("ok")
-        brain = ai.build(self.ctx, "conta:casa", {})
+        brain = dialogue.build(self.ctx, "conta:casa", {})
         self.assertEqual(brain.chat([{"role": "user", "content": "oi"}], 9).text, "ok")
 
 

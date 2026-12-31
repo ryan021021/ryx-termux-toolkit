@@ -10,9 +10,10 @@ import time
 import unittest
 from unittest import mock
 
-from ryx.modules import server
-from ryx.network import fleet, invite, joining, mesh, mesh_tasks
-from ryx.network.mesh import LinkError, MeshError, RefusedError
+from ryx.core.paths import mesh_files
+from ryx.host import device
+from ryx.network import access, fleet, invite, joining, mesh_tasks, pairing, ssh, wire
+from ryx.network.errors import LinkError, MeshError, RefusedError
 from tests.helpers import make_ctx
 from tests.unit.network.test_fleet import FleetCase
 from tests.unit.network.test_mesh import fake_identity, key_line
@@ -246,7 +247,7 @@ class JoiningTest(unittest.TestCase):
         self.there, _ = make_ctx(Path(tmp.name) / "la")
         self.me, self.other = fake_identity(self.here.paths), fake_identity(self.there.paths)
         self.enterContext(mock.patch.object(invite, "POLL_S", 0.02))
-        self.enterContext(mock.patch.object(mesh, "forced_command", lambda *_a: "cmd"))
+        self.enterContext(mock.patch.object(access, "forced_command", lambda *_a: "cmd"))
         self.enterContext(mock.patch.object(joining, "own_card", self.card))
         self.ping = self.enterContext(
             mock.patch.object(mesh_tasks, "contact", return_value={"ok": True})
@@ -285,21 +286,21 @@ class JoiningTest(unittest.TestCase):
         self.assertEqual((host["state"], host["detail"]), (joining.JOINED, ""))
         self.assertEqual((guest["state"], guest["name"]), (joining.JOINED, "casa"))
         for ctx, who in ((self.here, self.other), (self.there, self.me)):
-            peer = mesh.load_peers(ctx.paths)[who.node_id]
+            peer = pairing.load_peers(ctx.paths)[who.node_id]
             self.assertEqual(peer["state"], "AUTHORIZED")
             self.assertEqual(mesh_tasks.granted(who.node_id, peer), [])
             self.assertFalse(mesh_tasks.may_help(who.node_id, peer))
             self.assertIn(
-                "restrict,command=", mesh.authorized_keys_path(ctx.paths.home).read_text()
+                "restrict,command=", access.authorized_keys_path(ctx.paths.home).read_text()
             )
 
     def test_quem_so_chama_nao_ganha_visita(self):
         self.calls_only = True
         _, host, guest = self.join()
         self.assertEqual((host["detail"], guest["detail"]), ("", ""))
-        self.assertNotIn("endpoint", mesh.load_peers(self.here.paths)[self.other.node_id])
-        self.assertTrue(mesh.load_peers(self.there.paths)[self.me.node_id]["calls_only"])
-        self.assertFalse(mesh.authorized_keys_path(self.there.paths.home).exists())
+        self.assertNotIn("endpoint", pairing.load_peers(self.here.paths)[self.other.node_id])
+        self.assertTrue(pairing.load_peers(self.there.paths)[self.me.node_id]["calls_only"])
+        self.assertFalse(access.authorized_keys_path(self.there.paths.home).exists())
 
     def test_quem_ja_saiu_volta_avisado_e_sem_as_permissoes_velhas(self):
         self.join()
@@ -308,7 +309,7 @@ class JoiningTest(unittest.TestCase):
         asked, host, _ = self.join()
         self.assertTrue(asked["returning"])
         self.assertEqual(host["state"], joining.JOINED)
-        peer = mesh.load_peers(self.here.paths)[self.other.node_id]
+        peer = pairing.load_peers(self.here.paths)[self.other.node_id]
         self.assertEqual(mesh_tasks.granted(self.other.node_id, peer), [])
 
     def test_juntou_mas_nao_responde_conta_a_verdade(self):
@@ -333,19 +334,19 @@ class JoiningTest(unittest.TestCase):
 
     def test_dois_do_mesmo_modelo_ganham_nomes_diferentes(self):
         third = fake_identity(make_ctx(self.here.paths.home / "x")[0].paths)
-        plan = mesh.plan_pair(
+        plan = pairing.plan_pair(
             self.here.paths, third.node_id, "novo", third.key.line, third.key.fingerprint
         )
-        mesh.apply_pair(self.here.paths, self.here.paths.home, plan, "cmd")
+        pairing.apply_pair(self.here.paths, self.here.paths.home, plan, "cmd")
         self.join()
-        self.assertEqual(mesh.load_peers(self.here.paths)[self.other.node_id]["name"], "novo-2")
+        self.assertEqual(pairing.load_peers(self.here.paths)[self.other.node_id]["name"], "novo-2")
 
     def test_sem_wifi_e_resposta_fora_de_hora(self):
         for found in ((None, False), ("100.70.0.1", True), ("8.8.8.8", False)):
             side = joining.Joining(self.here)
             with (
                 self.subTest(found),
-                mock.patch.object(server, "network", return_value=found),
+                mock.patch.object(device, "network", return_value=found),
                 self.assertRaises(MeshError),
             ):
                 side.show()
@@ -361,10 +362,10 @@ class JoiningTest(unittest.TestCase):
 class LeaveTest(FleetCase):
     def test_quem_sai_so_tira_a_si_mesmo(self):
         self.assertTrue(self.call(None, None, "leave")["ok"])
-        peers = mesh.load_peers(self.there.paths)
+        peers = pairing.load_peers(self.there.paths)
         self.assertEqual(peers[self.me.node_id]["state"], "REVOKED")
         self.assertFalse(self.call(None, None, "leave")["ok"])
-        self.assertNotIn("leave", mesh.READ_TYPES)
+        self.assertNotIn("leave", wire.READ_TYPES)
 
     def test_aviso_vai_depois_do_corte_e_com_a_chave_fixada(self):
         seen = {}
@@ -374,38 +375,38 @@ class LeaveTest(FleetCase):
             seen["known"] = known
             message = json.loads(input)
             seen["type"] = message["type"]
-            seen["state"] = mesh.load_peers(self.here.paths)[self.other.node_id]["state"]
+            seen["state"] = pairing.load_peers(self.here.paths)[self.other.node_id]["state"]
             reply = json.dumps({"v": 1, "id": message["id"], "ok": True, "result": {}})
             return mock.Mock(stdout=reply, stderr="", returncode=0)
 
-        tell = mesh.farewell(self.here.paths, self.other.node_id, run)
+        tell = ssh.farewell(self.here.paths, self.other.node_id, run)
         mesh_tasks.revoke(self.here.paths, self.here.paths.home, self.other.node_id, "cmd")
         self.assertTrue(tell())
         self.assertEqual((seen["type"], seen["state"]), ("leave", "REVOKED"))
-        self.assertNotIn(str(mesh.mesh_files(self.here.paths).known_hosts), seen["known"])
-        self.assertFalse(mesh.farewell(self.here.paths, self.other.node_id, run)())
-        self.assertFalse(mesh.farewell(self.here.paths, "0" * 16, run)())
+        self.assertNotIn(str(mesh_files(self.here.paths).known_hosts), seen["known"])
+        self.assertFalse(ssh.farewell(self.here.paths, self.other.node_id, run)())
+        self.assertFalse(ssh.farewell(self.here.paths, "0" * 16, run)())
 
     def test_par_fora_do_ar_nao_impede_a_saida(self):
         def run(*_args, **_more):
             raise OSError("sem rede")
 
-        self.assertFalse(mesh.farewell(self.here.paths, self.other.node_id, run)())
+        self.assertFalse(ssh.farewell(self.here.paths, self.other.node_id, run)())
 
     def moved(self, **body):
         return self.call(None, None, "moved", body)
 
     def test_so_troca_o_proprio_endereco_e_a_chave_fica(self):
-        before = dict(mesh.load_peers(self.there.paths)[self.me.node_id]["endpoint"])
+        before = dict(pairing.load_peers(self.there.paths)[self.me.node_id]["endpoint"])
         self.assertTrue(self.moved(host="192.168.0.99", port=8022)["ok"])
-        after = mesh.load_peers(self.there.paths)[self.me.node_id]["endpoint"]
+        after = pairing.load_peers(self.there.paths)[self.me.node_id]["endpoint"]
         self.assertEqual(after, {**before, "host": "192.168.0.99"})
         for host, port in (("8.8.8.8", 22), ("casa.lan", 22), ("127.0.0.1", 22), (None, 22),
                            ("192.168.0.9", "22"), ("192.168.0.9", True), ("192.168.0.9", 0),
                            ("-oProxyCommand=x", 22)):  # fmt: skip
             with self.subTest(host=host, port=port):
                 self.assertFalse(self.moved(host=host, port=port)["ok"])
-        self.assertEqual(mesh.load_peers(self.there.paths)[self.me.node_id]["endpoint"], after)
+        self.assertEqual(pairing.load_peers(self.there.paths)[self.me.node_id]["endpoint"], after)
 
     def test_avisa_uma_vez_e_insiste_com_quem_estava_desligado(self):
         calls, down = [], [True]

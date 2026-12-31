@@ -8,8 +8,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from ryx.dashboard.panel_data import clean
-from ryx.terminal.screen_views import (
+from ryx.dashboard.service import readings
+from ryx.terminal.screen_bits import (
     SERVICE,
     UNKNOWN,
     Data,
@@ -289,7 +289,12 @@ def files(app: Screen, columns: int, _room: int) -> list[Line]:
         if path:
             up = go(shelf, path.rpartition("/")[0])
             lines += [
-                press([Span("‹ ", "info"), Span(cut(clean(path), inner - 2))], inner, "up", up),
+                press(
+                    [Span("‹ ", "info"), Span(cut(readings.clean(path), inner - 2))],
+                    inner,
+                    "up",
+                    up,
+                ),
                 [],
             ]
         for item in here["items"]:
@@ -298,7 +303,7 @@ def files(app: Screen, columns: int, _room: int) -> list[Line]:
             on = go(shelf, full) if is_folder else (lambda full=full: app.open_file(shelf, full))
             left = [
                 Span("▸ " if is_folder else "  ", "info"),
-                Span(clean(item["name"]), bold=is_folder),
+                Span(readings.clean(item["name"]), bold=is_folder),
             ]
             right = [Span(_kind_size(item), "quiet")]
             lines += [press(ends(left, right, inner), inner, f"file:{full}", on), []]
@@ -330,7 +335,7 @@ def files(app: Screen, columns: int, _room: int) -> list[Line]:
 def file_sheet(app: Screen, shelf: str, path: str, columns: int) -> list[Line]:
     inner = inside(columns)
     found = app.hub.get("file")
-    name = clean(path.rpartition("/")[2])
+    name = readings.clean(path.rpartition("/")[2])
 
     def build() -> list[Line]:
         assert found is not None  # noqa: S101

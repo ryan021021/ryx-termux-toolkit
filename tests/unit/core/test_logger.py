@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from ryx.core.logger import REDACTED, JsonRedactingFormatter, get_logger, redact
+from ryx.dashboard.service.readings import clean, clean_text
 from tests.helpers import IS_WINDOWS
 
 
@@ -104,6 +105,34 @@ class LoggerTest(unittest.TestCase):
         self.assertEqual(
             redact("task-force e desk-1234567890123456"), "task-force e desk-1234567890123456"
         )
+
+    def test_cor_encostada_nao_esconde_a_chave(self):
+        key = "mlNWd06NlK1w0U4W6LMeIXmlJUEi2xOX0"
+        colors = [
+            "\x1b[31m",
+            "abc\x1b[31m",
+            "\x1b[1;94m",
+            "\x1b(B",
+            "\x1b]0;x\x07",
+            "\x1b[ ",
+            "\x1b ",
+            "\x1b",
+        ]
+        for color in colors:
+            for text in (f"ghp_{key}", f"sk-{key}", f"--token {key}", f"senha='{key}'"):
+                for seen in (redact(color + text), clean(color + text), clean_text(color + text)):
+                    self.assertNotIn(key, seen, repr(color + text))
+        self.assertNotIn(key, redact(f"senha=\x1b[1m{key}\x1b[0m"))
+        self.assertNotIn(key[-9:], redact(f"ghp_{key[:-9]}\x1b[0m{key[-9:]}"))
+
+    def test_json_colorido_nao_esconde_a_senha(self):
+        # Como o `jq` escreve: cor em volta do nome, dos dois-pontos e do valor.
+        line = '\x1b[34;1m"password"\x1b[0m\x1b[1;39m:\x1b[0m \x1b[0;32m"abre te sesamo"\x1b[0m'
+        for seen in (redact(line), clean(line), clean_text(line)):
+            self.assertNotIn("sesamo", seen)
+
+    def test_texto_colorido_sem_segredo_fica_com_as_cores(self):
+        self.assertEqual(redact("\x1b[32mpronto\x1b[0m"), "\x1b[32mpronto\x1b[0m")
 
     def test_arquivo_de_log_nao_leva_segredo(self):
         with tempfile.TemporaryDirectory() as tmp:

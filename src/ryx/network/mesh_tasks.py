@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import re
 import secrets
 import time
@@ -24,13 +25,13 @@ from pathlib import Path
 from typing import Any
 
 from ryx.core import capabilities
-from ryx.core.paths import Paths
+from ryx.core.paths import Paths, mesh_files
 from ryx.core.permissions import Approval, Level, Plan, decide_plan
 from ryx.core.state import StateError, save_state
-from ryx.network import mesh
-from ryx.network.mesh import (
-    Clock,
-    Handler,
+from ryx.core.text import printable
+from ryx.network import access, pairing, ssh
+from ryx.network.errors import (
+    AlreadyRevoked,
     LinkError,
     MeshBusy,
     MeshError,
@@ -38,19 +39,22 @@ from ryx.network.mesh import (
     SetupError,
     StoreError,
 )
+from ryx.network.identity import parse_public_key
+from ryx.network.meshstore import MESH_VERSION, Clock, locked, read_json, save_peers
+from ryx.network.wire import Handler
 from ryx.work import scheduler
 from ryx.work.facts import measure_facts
+from ryx.work.kinds import KINDS, TaskError
 from ryx.work.taskqueue import (
     FAILED,
     FINAL_STATES,
-    KINDS,
+    QUEUE_FILE,
     QUEUED,
     RUNNING,
     STATES,
     SUCCEEDED,
     TaskBusy,
-    TaskError,
-    open_queue,
+    TaskQueue,
 )
 
 STORE_VERSION = 1
@@ -98,14 +102,14 @@ def grantable() -> list[str]:
 
 def _grant_plan(peer_id: str, peer: Mapping[str, Any], kind: str) -> Plan:
     """A liberação vale para este tipo, este par, esta chave e esta versão do protocolo."""
-    return Plan("mesh.task", (kind,), f"{peer_id} {peer['key']}", str(mesh.MESH_VERSION))
+    return Plan("mesh.task", (kind,), f"{peer_id} {peer['key']}", str(MESH_VERSION))
 
 
 def grant(paths: Paths, peer_id: str, kind: str) -> None:
     if kind not in grantable():
         raise MeshError(f"tipo de tarefa que não pode ser liberado: {kind!r}")
-    with mesh.locked(mesh.mesh_files(paths)):
-        peers = mesh.load_peers(paths)
+    with locked(mesh_files(paths)):
+        peers = pairing.load_peers(paths)
         peer = peers.get(peer_id)
         if peer is None or peer["state"] != "AUTHORIZED":
             raise MeshError(f"par não autorizado: {peer_id}")
@@ -113,17 +117,17 @@ def grant(paths: Paths, peer_id: str, kind: str) -> None:
         grants = {name: peer["grants"][name] for name in kept}
         grants[kind] = _grant_plan(peer_id, peer, kind).digest()
         peer["grants"] = grants
-        mesh.save_peers(paths, peers)
+        save_peers(paths, peers)
 
 
 def deny(paths: Paths, peer_id: str, kind: str) -> None:
-    with mesh.locked(mesh.mesh_files(paths)):
-        peers = mesh.load_peers(paths)
+    with locked(mesh_files(paths)):
+        peers = pairing.load_peers(paths)
         peer = peers.get(peer_id)
         repeated = peer is None or not _allowed(peer_id, peer, kind)
         if peer is not None and not repeated:
             del peer["grants"][kind]
-            mesh.save_peers(paths, peers)
+            save_peers(paths, peers)
     # Repetir o comando termina a limpeza que a fila ocupada ou uma queda deixou pela metade.
     cancelled, problem = _drop_tasks(paths, peer_id, kind)
     if problem:
@@ -155,23 +159,23 @@ def revoke(
 
     Repetir termina a limpeza da fila que tenha ficado pela metade.
     """
-    repeated: mesh.AlreadyRevoked | None = None
+    repeated: AlreadyRevoked | None = None
     backup = None
     try:
-        backup = mesh.revoke(paths, home, peer_id, command, now)
-    except mesh.AlreadyRevoked as exc:
+        backup = pairing.revoke(paths, home, peer_id, command, now)
+    except AlreadyRevoked as exc:
         repeated = exc
     cancelled, problem = _drop_tasks(paths, peer_id)
     if repeated is not None and not cancelled and problem is None:
         raise repeated
-    key = mesh.parse_public_key(mesh.load_peers(paths)[peer_id]["key"])
-    return Revocation(backup, cancelled, mesh.loose_keys(home, key), problem)
+    key = parse_public_key(pairing.load_peers(paths)[peer_id]["key"])
+    return Revocation(backup, cancelled, access.loose_keys(home, key), problem)
 
 
 def may_run(paths: Paths, peer_id: str, kind: str) -> bool:
     """Lê o registro de novo: a revogação vale até para o pedido que já tinha passado pela porta."""
     try:
-        peer = mesh.load_peers(paths).get(peer_id)
+        peer = pairing.load_peers(paths).get(peer_id)
     except MeshError as exc:
         raise TaskError("não dá para conferir a liberação do par agora") from exc
     return peer is not None and peer["state"] == "AUTHORIZED" and _allowed(peer_id, peer, kind)
@@ -276,7 +280,7 @@ def handlers(
             raise MeshError("fila deste nó ilegível") from exc
         return {
             "version": version,
-            "protocol": mesh.MESH_VERSION,
+            "protocol": MESH_VERSION,
             "capabilities": {cap.id: cap.state for cap in capabilities.collect(is_termux)},
             "task_kinds": granted(peer_id, peer),
             "facts": look(open_tasks).as_dict(),
@@ -285,7 +289,7 @@ def handlers(
     def on_submit(peer_id: str, peer: Mapping[str, Any], body: Mapping[str, Any]) -> dict[str, Any]:
         kind = body["kind"]
         if kind not in remote_kinds() or not _allowed(peer_id, peer, kind):
-            raise MeshError(f"tarefa não liberada para este par: {mesh.printable(repr(kind))}")
+            raise MeshError(f"tarefa não liberada para este par: {printable(repr(kind))}")
         try:
             return _run_submitted(paths, peer_id, body, look, is_termux)
         except TaskBusy as exc:
@@ -303,8 +307,8 @@ def handlers(
 
 
 def _load_store(paths: Paths, name: str, what: str, empty: Any) -> Any:
-    path = mesh.mesh_files(paths).root / name
-    data = mesh.read_json(path, what)
+    path = mesh_files(paths).root / name
+    data = read_json(path, what)
     if data is None:
         return empty
     if not isinstance(data, dict) or data.get("version") != STORE_VERSION:
@@ -319,7 +323,7 @@ def _load_store(paths: Paths, name: str, what: str, empty: Any) -> Any:
 
 
 def _save_store(paths: Paths, name: str, items: Any) -> None:
-    save_state(mesh.mesh_files(paths).root / name, {"version": STORE_VERSION, "items": items})
+    save_state(mesh_files(paths).root / name, {"version": STORE_VERSION, "items": items})
 
 
 # ---------------------------------------------------------------- presença
@@ -339,7 +343,7 @@ def contact(
     kind: str,
     body: Mapping[str, Any] | None = None,
     now: Clock = time.time,
-    caller: Caller = mesh.call,
+    caller: Caller = ssh.call,
 ) -> dict[str, Any]:
     """`mesh.call` que anota se o par respondeu. Recusa também conta como resposta."""
     error: LinkError | None = None
@@ -350,7 +354,7 @@ def contact(
         error = exc
     answered = error is None or isinstance(error, RefusedError)
     # A presença é só um aviso de 2 minutos: não gravar não pode jogar a resposta fora.
-    with suppress(MeshBusy, OSError), mesh.locked(mesh.mesh_files(paths)):
+    with suppress(MeshBusy, OSError), locked(mesh_files(paths)):
         contacts = _load_contacts(paths)
         seen = contacts.setdefault(peer_id, {})
         seen["tried_at"] = int(now())
@@ -400,7 +404,7 @@ def load_outbox(paths: Paths) -> list[dict[str, Any]]:
 
 def check_request(paths: Paths, peer_id: str, kind: str, args: Mapping[str, Any]) -> dict[str, Any]:
     """Valida o pedido neste nó, antes de guardar ou enviar. Devolve os argumentos normalizados."""
-    peer = mesh.load_peers(paths).get(peer_id)
+    peer = pairing.load_peers(paths).get(peer_id)
     if peer is None or peer["state"] != "AUTHORIZED":
         raise MeshError(f"par não autorizado: {peer_id}")
     if not isinstance(peer.get("endpoint"), dict):
@@ -425,7 +429,7 @@ def enqueue(
 ) -> str:
     """Guarda o pedido antes de enviar: se cair no meio, a chave continua a mesma."""
     clean = check_request(paths, peer_id, kind, args)
-    with mesh.locked(mesh.mesh_files(paths)):
+    with locked(mesh_files(paths)):
         items = load_outbox(paths)
         if sum(item["state"] == PENDING for item in items) >= OUTBOX_PENDING_LIMIT:
             raise MeshError(f"fila de saída cheia ({OUTBOX_PENDING_LIMIT} pendentes)")
@@ -469,7 +473,7 @@ def _update(
     `sending` soma um envio ao que está no disco: outro processo pode ter contado o dele.
     `answer_of` é o par que respondeu: se o pedido já passou para outro, a resposta não vale.
     """
-    with mesh.locked(mesh.mesh_files(paths)):
+    with locked(mesh_files(paths)):
         items = load_outbox(paths)
         for item in items:
             if item["key"] == key:
@@ -484,7 +488,7 @@ def _update(
 def _read_outcome(key: str, reply: Mapping[str, Any]) -> dict[str, Any]:
     """Traduz a resposta do par. Ela não é confiável: formato estranho não vira sucesso."""
     if not reply["ok"]:
-        error = mesh.printable(reply.get("error"))
+        error = printable(reply.get("error"))
         return {"error": error} if reply.get("retry") is True else {"state": FAILED, "error": error}
     body = reply.get("result")
     if not isinstance(body, dict) or body.get("key") != key or body.get("state") not in STATES:
@@ -497,17 +501,17 @@ def _read_outcome(key: str, reply: Mapping[str, Any]) -> dict[str, Any]:
         if not flat or len(result) > MAX_RESULT_FIELDS:
             return {"state": FAILED, "error": "resultado do par com formato inválido"}
         clean = {
-            mesh.printable(name): mesh.printable(value) if isinstance(value, str) else value
+            printable(name): printable(value) if isinstance(value, str) else value
             for name, value in result.items()
         }
         return {"state": SUCCEEDED, "result": clean, "error": None}
     if body["state"] in FINAL_STATES:
-        return {"state": FAILED, "error": mesh.printable(body.get("error") or body["state"])}
+        return {"state": FAILED, "error": printable(body.get("error") or body["state"])}
     return {"error": f"ainda {body['state']} no par"}
 
 
 def deliver(
-    paths: Paths, key: str, now: Clock = time.time, caller: Caller = mesh.call
+    paths: Paths, key: str, now: Clock = time.time, caller: Caller = ssh.call
 ) -> tuple[dict[str, Any], bool]:
     """Tenta entregar um pedido. Devolve (pedido, o par respondeu?). O envio é feito sem trava."""
     item = next((i for i in load_outbox(paths) if i["key"] == key), None)
@@ -543,7 +547,7 @@ def deliver(
     return _update(paths, key, answer_of=peer, **_read_outcome(key, reply)), True
 
 
-def sync(paths: Paths, now: Clock = time.time, caller: Caller = mesh.call) -> list[dict[str, Any]]:
+def sync(paths: Paths, now: Clock = time.time, caller: Caller = ssh.call) -> list[dict[str, Any]]:
     """Reenvia o que está pendente: prioridade maior primeiro, depois o mais antigo.
 
     Par que não respondeu, ou que já gastou o tempo dele, fica para a próxima rodada: um par ruim
@@ -564,3 +568,19 @@ def sync(paths: Paths, now: Clock = time.time, caller: Caller = mesh.call) -> li
             silent.add(peer)
         touched.append(current)
     return touched
+
+
+def open_queue(paths: Paths) -> TaskQueue:
+    """A fila deste nó. Tarefa de arquivo só lê a pasta de config."""
+
+    def allow(peer: str, kind: str) -> bool:
+        from ryx.network import mesh_tasks
+
+        return mesh_tasks.may_run(paths, peer, kind)
+
+    return TaskQueue(
+        paths.state_dir / QUEUE_FILE,
+        root=paths.config_dir,
+        owner=f"pid-{os.getpid()}",
+        allow=allow,
+    )

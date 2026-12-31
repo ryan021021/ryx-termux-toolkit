@@ -54,7 +54,7 @@ class TreeTest(unittest.TestCase):
 
 class PulseTest(unittest.TestCase):
     def test_pulso_soma_por_servico(self):
-        from ryx.dashboard.panel_data import Service
+        from ryx.dashboard.service import Service
 
         items = [{**one, "cpu_percent": 1.5} for one in FOUND]
         service = mock.Mock()

@@ -98,3 +98,19 @@ def update_state(path: Path, change: Callable[[dict[str, Any]], None]) -> dict[s
             return data
     except LockBusy as exc:
         raise StateError(f"{path}: outro ryx está gravando o estado; {exc}") from exc
+
+
+def write_atomic(path: Path, text: str) -> None:
+    mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".ryx-rc-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            handle.write(text)
+            flush_to_disk(handle)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    flush_folder(path.parent)

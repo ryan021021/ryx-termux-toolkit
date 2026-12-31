@@ -7,7 +7,7 @@ import json
 import socket
 from unittest import mock
 
-from ryx.dashboard import panel
+from ryx.dashboard import guard, panel
 from ryx.host import files
 from tests.helpers import IS_WINDOWS
 from tests.security.test_panel_http import PanelServerCase
@@ -27,7 +27,7 @@ class FilesHttpTest(PanelServerCase):
             "Content-Type": "application/octet-stream",
         }
         merged = {k: v for k, v in {**base, **headers}.items() if v is not None}
-        connection.request("POST", panel.UPLOAD + QUERY + path, body=data, headers=merged)
+        connection.request("POST", guard.UPLOAD + QUERY + path, body=data, headers=merged)
         answer = connection.getresponse()
         return answer.status, json.loads(answer.read())
 
@@ -73,7 +73,7 @@ class FilesHttpTest(PanelServerCase):
         for _ in range(panel.MAX_TRANSFERS + 1):
             with socket.create_connection(("127.0.0.1", self.port), timeout=5) as sock:
                 head = (
-                    f"POST {panel.UPLOAD}{QUERY}meio HTTP/1.0\r\nHost: 127.0.0.1:{self.port}\r\n"
+                    f"POST {guard.UPLOAD}{QUERY}meio HTTP/1.0\r\nHost: 127.0.0.1:{self.port}\r\n"
                     f"Origin: http://127.0.0.1:{self.port}\r\nContent-Length: 1000\r\n"
                     f"Cookie: ryx_painel_{self.port}={self.server.session}\r\n"
                     f"X-Ryx-CSRF: {self.server.csrf}\r\n"

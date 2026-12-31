@@ -14,20 +14,20 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import urlencode
 
-from ryx.dashboard import panel, panel_actions
+from ryx.dashboard import guard, panel
 from ryx.dashboard.panel import PanelServer
-from ryx.dashboard.panel_data import Service
-from ryx.host import services
-from ryx.modules import server as server_module
-from ryx.network import guests, mesh, mesh_tasks, panel_app
-from ryx.work.taskqueue import open_queue
+from ryx.dashboard.service import Service, actions
+from ryx.host import hosting, services
+from ryx.network import guests, mesh_tasks, pairing, panel_app
+from ryx.network.identity import parse_public_key
+from ryx.network.mesh_tasks import open_queue
 from tests.helpers import IS_WINDOWS, REPO, make_ctx, write
 from tests.unit.host.test_services import FakeSv
 from tests.unit.network.test_mesh import fake_identity, key_line
 
 HOSTILE = '<img src=x onerror=alert(1)>"\u202e\x1b[2J'
 STATIC = REPO / "src" / "ryx" / "static"
-SCRIPTS = ("panel.js", "panel-store.js", "panel-mesh.js", "panel-hub.js")
+SCRIPTS = panel.SCRIPTS
 
 
 class PanelServerCase(unittest.TestCase):
@@ -98,9 +98,9 @@ class VisitorTest(PanelServerCase):
         self.server.visits = self.paths
         fake_identity(self.paths)
         line = key_line()
-        print_of = mesh.parse_public_key(line).fingerprint
-        plan = mesh.plan_pair(self.paths, self.PC, "computador", line, print_of)
-        mesh.apply_pair(self.paths, self.paths.home, plan, "cmd")
+        print_of = parse_public_key(line).fingerprint
+        plan = pairing.plan_pair(self.paths, self.PC, "computador", line, print_of)
+        pairing.apply_pair(self.paths, self.paths.home, plan, "cmd")
         mesh_tasks.grant(self.paths, self.PC, mesh_tasks.PANEL)
 
     def far(self, method, path, body=None, cookie=None, port=None, **more):
@@ -166,7 +166,7 @@ class VisitorTest(PanelServerCase):
         for path in ("/api/mesh/invite", "/api/mesh/answer", "/api/mesh/enter"):
             with self.subTest(path):
                 self.assertEqual(self.far("POST", path, {}, cookie)[0], 403)
-        known = set(panel_actions.ACTIONS)
+        known = set(actions.ACTIONS)
         for action in panel.ONLY_HERE:
             with self.subTest(action):
                 sent = {"action": action, "peer": self.PC, "kind": "painel"}
@@ -343,7 +343,7 @@ class HeadersTest(PanelServerCase):
         used = set(re.findall(r'data-do="([^"]+)"', page))
         used |= set(re.findall(r'\bdoing\("([^"]+)"', script))
         self.assertGreater(len(used), 50)
-        self.assertEqual(used - set(panel_actions.ACTIONS), set())
+        self.assertEqual(used - set(actions.ACTIONS), set())
 
     def test_toda_secao_desenhada_tem_lugar_na_pagina(self):
         page = (STATIC / "panel.html").read_text(encoding="utf-8")
@@ -487,7 +487,7 @@ class ServiceWriteTest(PanelServerCase):
         self.sv = FakeSv(root)
         self.unit = services.Runit(prefix, self.sv, which=lambda c: c, sleep=lambda _s: None)
         self.unit.create("site", ["/bin/true"], prefix)
-        patcher = mock.patch.object(server_module, "runit", lambda _ctx, _status=None: self.unit)
+        patcher = mock.patch.object(hosting, "runit", lambda _ctx, _status=None: self.unit)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -735,7 +735,7 @@ class LimitsTest(PanelServerCase):
         self.assertIn(b" 400 ", self.raw(b"GET /api/state\r\n\r\n").split(b"\r\n")[0])
 
     def test_cliente_lento_e_cortado_pelo_prazo_total(self):
-        with mock.patch.object(panel, "REQUEST_TIMEOUT_S", 0.6):
+        with mock.patch.object(guard, "REQUEST_TIMEOUT_S", 0.6):
             sock = socket.create_connection(("127.0.0.1", self.port), timeout=5)
             self.addCleanup(sock.close)
             started = time.monotonic()

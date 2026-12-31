@@ -76,5 +76,18 @@ class ProvaTest(unittest.TestCase):
         self.assertIn("PASSOU: 1 de 1 áreas, 60 casos", found.stdout)
 
 
+@unittest.skipIf(os.name == "nt", "as áreas lentas usam permissão, sinal e porta do Linux")
+class SabotagemTest(unittest.TestCase):
+    """A sabotagem troca uma função pelo nome: mudou de arquivo, e a prova fica cega sem avisar."""
+
+    def test_as_outras_areas_tambem_percebem(self) -> None:
+        for name in sorted(set(AREAS) - set(QUICK)):
+            with self.subTest(name):
+                bad = prova.one_area(name, 1, 1, None, True)["falha"]
+                self.assertIsNotNone(bad, "a sabotagem não faz efeito")
+                # Sem a sabotagem o mesmo caso passa: a falha veio dela, não da prova quebrada.
+                self.assertIsNone(prova.one_area(name, 1, 1, bad["caso"], False)["falha"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -10,15 +10,15 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from typing import Any
 
-from ryx.ai import accounts, agents, brains
+from ryx.ai import accounts, agents, brains, duty, templates
 from ryx.core.locks import LockBusy, exclusive
 from ryx.core.logger import redact
 from ryx.core.outcome import UserError, add_apply_flags
+from ryx.core.paths import agent_files
 from ryx.core.permissions import Risk, decide
 from ryx.core.registry import Context, ModuleSpec
 from ryx.core.text import printable
-from ryx.host import services, web
-from ryx.modules import ai, server
+from ryx.host import hosting, services, web
 from ryx.work import scheduler
 
 SPEC = ModuleSpec("agents", "Agentes de IA que trabalham sozinhos, na hora marcada")
@@ -34,7 +34,7 @@ def _shape(parser: argparse.ArgumentParser, needed: bool) -> None:
     parser.add_argument(
         "--reserve", type=brains.argument, metavar="IA", help="quem responde se a primeira falhar"
     )
-    parser.add_argument("--template", default="", choices=("", *agents.TEMPLATES), metavar="ID")
+    parser.add_argument("--template", default="", choices=("", *templates.TEMPLATES), metavar="ID")
     parser.add_argument("--task", default="", help="o pedido, se não usar um modelo pronto")
     parser.add_argument("--every", type=int, default=0, metavar="MIN", help="intervalo em minutos")
     parser.add_argument("--at", default="", metavar="HH:MM", help="todo dia neste horário")
@@ -91,9 +91,10 @@ def _lines(text: str) -> list[str]:
 
 def _runner(ctx: Context) -> Any:
     """Junta IA, fontes e Telegram num `run_one` pronto para usar."""
-    from ryx.ai import bot
+    from ryx.ai import bot, dialogue
     from ryx.ai.telegram import Telegram
-    from ryx.dashboard.panel_data import Service
+    from ryx.dashboard.service import Service
+    from ryx.work.facts import active_events
 
     service = Service(ctx)
 
@@ -103,8 +104,8 @@ def _runner(ctx: Context) -> Any:
             raise UserError("módulo ai desligado em modules.toml")
         history = [{"role": "user", "content": text}]
         names = [name for name in (agent["brain"], agent["reserve"]) if name]
-        found, by = ai.first_answer(
-            fresh, names, history, os.environ, agent["share"], agent["heavy"], agents.SYSTEM
+        found, by = dialogue.first_answer(
+            fresh, names, history, os.environ, agent["share"], agent["heavy"], duty.SYSTEM
         )
         return found.text.strip(), by
 
@@ -118,9 +119,9 @@ def _runner(ctx: Context) -> Any:
         return "\n".join(service.service_log(name)["lines"][-LOG_LINES:])
 
     readers = {
-        "aparelho": lambda _value: agents.measures_text(service.snapshot()),
+        "aparelho": lambda _value: duty.measures_text(service.snapshot()),
         "pagina": web.fetch,
-        "arquivo": lambda name: agents.read_file(ctx.paths, name),
+        "arquivo": lambda name: duty.read_file(ctx.paths, name),
         "registro": log,
         "agente": lambda name: agents.last_answer(ctx.paths, name),
     }
@@ -131,10 +132,10 @@ def _runner(ctx: Context) -> Any:
         items = unit.get("services") or [] if unit["status"] == "ok" else []
         failing = any(item["state"] == services.FAILING for item in items)
         facts = scheduler.read_facts(node if node["status"] == "ok" else {})
-        return agents.active_events(facts, failing)
+        return active_events(facts, failing)
 
     def work(name: str, active: Collection[str] = (), forced: bool = False) -> Any:
-        return agents.run_one(ctx.paths, name, answer, readers, deliver, ctx.logger, forced, active)
+        return duty.run_one(ctx.paths, name, answer, readers, deliver, ctx.logger, forced, active)
 
     return Runner(work, answer, readers, events)
 
@@ -142,7 +143,7 @@ def _runner(ctx: Context) -> Any:
 @dataclass(frozen=True)
 class Runner:
     work: Callable[..., tuple[bool, str] | None]
-    answer: agents.Answer
+    answer: duty.Answer
     readers: dict[str, Callable[[str], str]]
     events: Callable[[], set[str]]
 
@@ -170,15 +171,15 @@ def _list(ctx: Context) -> int:
 
 
 def _templates(ctx: Context) -> int:
-    for key, item in agents.TEMPLATES.items():
+    for key, item in templates.TEMPLATES.items():
         needs = f" Precisa de --source {item.needs}:..." if item.needs else ""
         ctx.out(f"{key}: {item.name}. {item.about}{needs}")
-    ctx.out(f"arquivos que os agentes podem ler ficam em {agents.folder(ctx.paths)}")
+    ctx.out(f"arquivos que os agentes podem ler ficam em {agent_files(ctx.paths)}")
     return 0
 
 
 def _tools(ctx: Context) -> int:
-    for item in agents.tools(shutil.which):
+    for item in templates.tools(shutil.which):
         state = "instalado" if item["found"] else f"instalar: {item['install']}"
         ctx.out(f"{item['name']} ({item['command']}): {state}")
     return 0
@@ -262,8 +263,8 @@ def _try(ctx: Context, args: argparse.Namespace) -> int:
         _describe(ctx, agent)
         return 0
     runner = _runner(ctx)
-    readers = {**runner.readers, "memoria": lambda _value: agents.past_answers(agent)}
-    text, by = runner.answer(agent, agent["task"] + agents.gather(agent, readers))
+    readers = {**runner.readers, "memoria": lambda _value: duty.past_answers(agent)}
+    text, by = runner.answer(agent, agent["task"] + duty.gather(agent, readers))
     for line in _lines(text):
         ctx.out(line)
     ctx.out(f"[quem respondeu: {brains.label(by)}; nada foi guardado]")
@@ -361,7 +362,7 @@ def _run(ctx: Context) -> int:
             ctx.out("agentes no ar; Ctrl-C encerra")
             sys.stdout.flush()
             runner = _runner(ctx)
-            agents.loop(ctx.paths, runner.work, ctx.logger, events=runner.events)
+            duty.loop(ctx.paths, runner.work, ctx.logger, events=runner.events)
     except LockBusy:
         raise UserError("os agentes já estão rodando neste aparelho") from None
     return 0
@@ -370,9 +371,9 @@ def _run(ctx: Context) -> int:
 def run(args: argparse.Namespace, ctx: Context) -> int:
     if args.action == "serve":
         notes = ["roda só os agentes que você criou, um por vez, e não executa nada"]
-        command = server.own_command("agents", "run")
+        command = hosting.own_command("agents", "run")
         home = ctx.paths.home
-        server.host(ctx, agents.SERVICE, command, home, args.apply, args.yes, notes)
+        hosting.host(ctx, agents.SERVICE, command, home, args.apply, args.yes, notes)
         return 0
     if args.action in ("pause", "resume", "remove"):
         return _edit(ctx, args)

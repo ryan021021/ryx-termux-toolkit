@@ -72,6 +72,11 @@ class Registry:
         return [m for n, m in self._modules.items() if self._enabled[n]]
 
 
+def always_on() -> list[ModuleType]:
+    """Comandos que não se desligam. Mesmo contrato dos módulos, sem SPEC."""
+    return [importlib.import_module("ryx.modules.backup")]
+
+
 def build_registry(flags: dict[str, bool]) -> Registry:
     registry = Registry()
     for name in MODULE_NAMES:

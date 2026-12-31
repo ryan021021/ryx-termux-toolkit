@@ -22,12 +22,10 @@ from ryx.core.outcome import OK, WARN, Check, UserError
 from ryx.core.permissions import inside
 from ryx.core.platform import run_status
 from ryx.core.registry import Context
-from ryx.host import boot, guard, processes, projects, services, upkeep
-from ryx.modules import server
-from ryx.modules.shell import write_atomic
+from ryx.core.state import write_atomic
+from ryx.host import boot, device, guard, hosting, processes, projects, services, upkeep
 from ryx.network import fleet, panel_app
-from ryx.network.mesh import MeshError
-from ryx.shop import store
+from ryx.network.errors import MeshError
 from ryx.work import journal
 from ryx.work.facts import measure_facts
 
@@ -135,7 +133,7 @@ def checks(ctx: Context, unit: services.Runit, app: bool | None) -> list[Check]:
         elif not unit.managed(own.name):
             problem = "há um serviço com esse nome que não é do ryx"
         elif item.state != services.RUNNING:
-            problem = server.STATE_TEXT[item.state]
+            problem = hosting.STATE_TEXT[item.state]
         elif not item.enabled:
             problem = "no ar, mas não volta depois de reiniciar"
         else:
@@ -158,7 +156,7 @@ def checks(ctx: Context, unit: services.Runit, app: bool | None) -> list[Check]:
             "economia de bateria",
             WARN,
             "o Android não deixa medir; confira uma vez à mão",
-            server.battery_tip(),
+            device.battery_tip(),
         )
     )
     return found
@@ -166,7 +164,7 @@ def checks(ctx: Context, unit: services.Runit, app: bool | None) -> list[Check]:
 
 def fix(ctx: Context, status: services.Status = run_status) -> None:
     """Faz o que falta. Quem chama já conferiu a permissão da pessoa."""
-    unit = server.runit(ctx, status)
+    unit = hosting.runit(ctx, status)
     unit.require()
     if boot.starter(ctx.paths.home) is None:
         path = boot.boot_file(ctx.paths.home, boot.SERVER)
@@ -182,8 +180,8 @@ def fix(ctx: Context, status: services.Status = run_status) -> None:
         ctx.out("pedi ao Android para manter o processador acordado")
     for own in wanted(ctx):
         try:
-            server.host(
-                ctx, own.name, server.own_command(*own.command), ctx.paths.home, True, True, []
+            hosting.host(
+                ctx, own.name, hosting.own_command(*own.command), ctx.paths.home, True, True, []
             )
         except UserError as exc:  # um que não sobe não impede os outros
             ctx.out(f"{own.name}: {exc}")
@@ -194,33 +192,33 @@ def fix(ctx: Context, status: services.Status = run_status) -> None:
 
 def probe(ctx: Context, name: str, unit: services.Runit) -> str | None:
     """Pergunta ao programa se ele responde. Só para serviço do ryx cuja porta ele conhece."""
-    from ryx.modules.store import healthy
+    from ryx.shop import store
 
     if not unit.managed(name):
         return None
     if name == panel_app.SERVICE:
         saved = panel_app.load(ctx.paths)
-        return None if saved is None or server.port_open(saved[0]) else f"porta {saved[0]}"
+        return None if saved is None or device.port_open(saved[0]) else f"porta {saved[0]}"
     if name.startswith(projects.PREFIX):
         for item in projects.overview(ctx.paths):
-            if item["service"] == name and item["web"] and not server.port_open(item["port"]):
+            if item["service"] == name and item["web"] and not device.port_open(item["port"]):
                 return f"porta {item['port']}"
         return None
     app = store.by_service(name)
     if app is None:
         return None
     app = store.here(app, store.ports(ctx.paths))
-    return None if healthy(app, 0) else f"porta {app.web.port if app.web else 0}"
+    return None if store.healthy(app, 0) else f"porta {app.web.port if app.web else 0}"
 
 
 def eyes(ctx: Context) -> guard.Eyes:
-    unit = server.runit(ctx)
+    unit = hosting.runit(ctx)
     unit.require()
     profile = ctx.config.get("worker", "profile")
 
     def measure() -> tuple[Any, int | None]:
         found = measure_facts(ctx.platform.is_termux, profile, ctx.paths.state_dir, 0)
-        return found, server.load_percent()
+        return found, device.load_percent()
 
     def tell(text: str) -> bool:
         saved = bot.load(ctx.paths)  # relido: o bot pode ser configurado depois
@@ -238,7 +236,7 @@ def eyes(ctx: Context) -> guard.Eyes:
 
         def tell_peers() -> None:
             try:
-                address, _mobile = server.network()
+                address, _mobile = device.network()
                 fleet.announce(ctx.paths, address, ctx.config.get("server", "ssh_port"), now)
             except (UserError, MeshError, OSError) as exc:
                 ctx.logger.warning("mesh: não avisei o endereço novo (%s)", type(exc).__name__)
@@ -252,7 +250,7 @@ def eyes(ctx: Context) -> guard.Eyes:
         """Em outra sessão: a guarda pode reiniciar sem cortar o apt no meio."""
         started[:] = [child for child in started if child.poll() is None]
         if not started:
-            command = server.own_command("store", "update", "--apply", "--yes")
+            command = hosting.own_command("store", "update", "--apply", "--yes")
             started.append(
                 subprocess.Popen(  # noqa: S603 — comando escrito aqui
                     command,

@@ -11,16 +11,9 @@ from unittest import mock
 
 from ryx.core.locks import exclusive
 from ryx.core.state import StateError
-from ryx.work import taskqueue
-from ryx.work.taskqueue import (
-    CANCELLED,
-    FAILED,
-    QUEUED,
-    RUNNING,
-    SUCCEEDED,
-    TaskError,
-    TaskQueue,
-)
+from ryx.work import kinds, taskqueue
+from ryx.work.kinds import KINDS, Kind, TaskError, _open_regular
+from ryx.work.taskqueue import CANCELLED, FAILED, QUEUED, RUNNING, SUCCEEDED, TaskQueue
 from tests.helpers import write
 
 T0 = datetime(2026, 12, 14, 10, 0, tzinfo=UTC)
@@ -177,10 +170,10 @@ class QueueTest(unittest.TestCase):
         def stop(_root, _args):
             raise KeyboardInterrupt
 
-        real = taskqueue.KINDS["checksum"]
+        real = KINDS["checksum"]
         kind = replace(real, execute=stop, max_attempts=attempts)
         task = self.queue().submit("checksum", {"path": "config.toml"})
-        with mock.patch.dict(taskqueue.KINDS, {"checksum": kind}):
+        with mock.patch.dict(KINDS, {"checksum": kind}):
             with self.assertRaises(KeyboardInterrupt):
                 self.queue().run_pending()
         return self.queue().get(task["id"])
@@ -198,8 +191,8 @@ class QueueTest(unittest.TestCase):
             raise KeyboardInterrupt
 
         for attempts, state in ((2, QUEUED), (1, taskqueue.FAILED)):
-            kind = replace(taskqueue.KINDS["checksum"], execute=stop, max_attempts=attempts)
-            with self.subTest(attempts), mock.patch.dict(taskqueue.KINDS, {"checksum": kind}):
+            kind = replace(KINDS["checksum"], execute=stop, max_attempts=attempts)
+            with self.subTest(attempts), mock.patch.dict(KINDS, {"checksum": kind}):
                 task = self.queue().submit("checksum", {"path": "config.toml"})
                 with self.assertRaises(KeyboardInterrupt):
                     self.queue().run_one(task["id"])
@@ -229,7 +222,7 @@ class QueueTest(unittest.TestCase):
 
     def test_trava_ocupada_por_um_instante_nao_joga_fora_o_resultado(self):
         task = self.queue().submit("checksum", {"path": "config.toml"})
-        real = taskqueue.KINDS["checksum"]
+        real = KINDS["checksum"]
         held, release = threading.Event(), threading.Event()
 
         def hold():
@@ -245,7 +238,7 @@ class QueueTest(unittest.TestCase):
             threading.Timer(0.2, release.set).start()
             return real.execute(root, args)
 
-        with mock.patch.dict(taskqueue.KINDS, {"checksum": replace(real, execute=execute)}):
+        with mock.patch.dict(KINDS, {"checksum": replace(real, execute=execute)}):
             done = self.queue().run_one(task["id"])
         other.join(5)
         self.assertEqual((done["state"], done["attempts"]), (SUCCEEDED, 1))
@@ -440,7 +433,7 @@ class QueueTest(unittest.TestCase):
         for swap, text in ((fifo, "arquivo comum"), (link, "erro de leitura")):
             with self.subTest(swap=swap.__name__):
                 write(target, "bom")
-                real = taskqueue._open_regular
+                real = _open_regular
 
                 def opened(path, swap=swap, real=real):
                     target.unlink()
@@ -448,7 +441,7 @@ class QueueTest(unittest.TestCase):
                     return real(path)
 
                 task = self.queue().submit("checksum", {"path": "alvo"})
-                with mock.patch.object(taskqueue, "_open_regular", opened):
+                with mock.patch.object(kinds, "_open_regular", opened):
                     done = self.queue().run_one(task["id"])
                 target.unlink()
                 self.assertEqual(done["state"], FAILED)
@@ -467,14 +460,14 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(self.queue().get(task["id"])["state"], FAILED)
 
     def test_arquivo_grande_demais_e_recusado(self):
-        with mock.patch.object(taskqueue, "MAX_CHECKSUM_BYTES", 10):
+        with mock.patch.object(kinds, "MAX_CHECKSUM_BYTES", 10):
             self.queue().submit("checksum", {"path": "config.toml"})
             done = self.queue().run_pending()
         self.assertEqual(done[0]["state"], FAILED)
         self.assertIn("maior que", done[0]["error"])
 
     def test_erro_de_leitura_transitorio_volta_para_fila_e_depois_conclui(self):
-        real = taskqueue.KINDS["checksum"]
+        real = KINDS["checksum"]
         chamadas = {"n": 0}
 
         def instavel(root, args):
@@ -483,8 +476,8 @@ class QueueTest(unittest.TestCase):
                 raise OSError(5, "entrada/saída")
             return real.execute(root, args)
 
-        falsa = taskqueue.Kind("checksum", 2, 60, real.check_args, instavel)
-        with mock.patch.dict(taskqueue.KINDS, {"checksum": falsa}):
+        falsa = Kind("checksum", 2, 60, real.check_args, instavel)
+        with mock.patch.dict(KINDS, {"checksum": falsa}):
             task = self.queue().submit("checksum", {"path": "config.toml"})
             primeira = self.queue().run_one(task["id"])
             self.assertEqual(primeira["state"], QUEUED)

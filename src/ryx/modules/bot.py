@@ -16,7 +16,6 @@ from ryx.core.outcome import UserError, add_apply_flags
 from ryx.core.permissions import Risk, decide
 from ryx.core.registry import Context, ModuleSpec
 from ryx.core.text import printable
-from ryx.modules import server
 
 SPEC = ModuleSpec("bot", "bots do Telegram: um de controle, só seu, e os de IA que você criar")
 SERVICE_HINT = "ryx bot serve --apply --yes"
@@ -147,10 +146,10 @@ def _brain(ctx: Context, args: argparse.Namespace) -> int:
 
 
 def _run(ctx: Context) -> int:
-    from ryx.ai import agents, bot, personas
+    from ryx.ai import bot, dialogue, duty, personas
     from ryx.ai.telegram import Telegram
-    from ryx.dashboard.panel_data import Service
-    from ryx.modules import ai
+    from ryx.dashboard import control_bot
+    from ryx.dashboard.service import Service
 
     if bot.load(ctx.paths) is None and not personas.load(ctx.paths):
         raise UserError("nenhum bot configurado; rode: ryx bot setup --apply --yes")
@@ -161,7 +160,7 @@ def _run(ctx: Context) -> int:
         if not flags.get("ai", False):
             raise UserError("módulo ai desligado em modules.toml")
         names = [name for name in (item["brain"], item["reserve"]) if name]
-        found, _by = ai.first_answer(
+        found, _by = dialogue.first_answer(
             fresh, names, history, os.environ, item["share"], item["heavy"], system
         )
         return found.text
@@ -172,7 +171,7 @@ def _run(ctx: Context) -> int:
         )
 
     def knowledge(name: str) -> str:
-        return agents.read_file(ctx.paths, name, personas.KNOWLEDGE_BYTES)
+        return duty.read_file(ctx.paths, name, personas.KNOWLEDGE_BYTES)
 
     fleet, stop = personas.Fleet(ctx.paths, make, ctx.logger), threading.Event()
 
@@ -189,7 +188,7 @@ def _run(ctx: Context) -> int:
             try:
                 while (saved := bot.load(ctx.paths)) is None:  # o de controle pode vir depois
                     stop.wait(personas.RELOAD_S)
-                bot.Bot(Telegram(saved["token"]), saved["owner"], service, ctx.logger).run()
+                control_bot.Bot(Telegram(saved["token"]), saved["owner"], service, ctx.logger).run()
             finally:
                 stop.set()
                 fleet.stop()
@@ -228,7 +227,7 @@ def _add(ctx: Context, args: argparse.Namespace) -> int:
 
 
 def _edit(ctx: Context, args: argparse.Namespace) -> int:
-    from ryx.ai import agents, personas
+    from ryx.ai import duty, personas
 
     old = personas.get(ctx.paths, args.name)
     asked = {
@@ -252,7 +251,7 @@ def _edit(ctx: Context, args: argparse.Namespace) -> int:
     new["share"], new["heavy"] = bool(outside), len(outside) < len(used)
     changes |= {"share": new["share"], "heavy": new["heavy"]}
     if new["file"]:
-        agents.read_file(ctx.paths, new["file"], personas.KNOWLEDGE_BYTES)
+        duty.read_file(ctx.paths, new["file"], personas.KNOWLEDGE_BYTES)
     personas.checked(new)
     decision = decide(Risk.SENSITIVE, args.apply, args.yes)
     if not decision.execute:
@@ -325,6 +324,7 @@ def _change(ctx: Context, args: argparse.Namespace) -> int:
 
 def run(args: argparse.Namespace, ctx: Context) -> int:
     from ryx.ai import bot, personas
+    from ryx.host import hosting
 
     if args.action == "list":
         return _personas(ctx)
@@ -345,8 +345,8 @@ def run(args: argparse.Namespace, ctx: Context) -> int:
     if args.action == "serve":
         if bot.load(ctx.paths) is None and not personas.load(ctx.paths):
             raise UserError("configure antes, num terminal: ryx bot setup --apply --yes")
-        command, home = server.own_command("bot", "run"), ctx.paths.home
-        server.host(
+        command, home = hosting.own_command("bot", "run"), ctx.paths.home
+        hosting.host(
             ctx,
             "bot",
             command,

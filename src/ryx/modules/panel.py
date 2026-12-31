@@ -33,7 +33,7 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
 
 def _app(ctx: Context) -> int:
     from ryx.dashboard.panel import PanelServer
-    from ryx.dashboard.panel_data import Service
+    from ryx.dashboard.service import Service
     from ryx.network import panel_app
 
     port, session = panel_app.key(ctx.paths)
@@ -57,7 +57,7 @@ def _app(ctx: Context) -> int:
 
 
 def _terminal(ctx: Context) -> int:
-    from ryx.dashboard.panel_data import Service
+    from ryx.dashboard.service import Service
     from ryx.terminal import term
     from ryx.terminal.screen import Screen
 
@@ -79,7 +79,7 @@ def run(args: argparse.Namespace, ctx: Context) -> int:
         return _app(ctx)
     # Importa aqui: o servidor HTTP só é carregado por quem abre o painel.
     from ryx.dashboard.panel import PanelServer
-    from ryx.dashboard.panel_data import Service
+    from ryx.dashboard.service import Service
 
     service = Service(ctx)
     try:

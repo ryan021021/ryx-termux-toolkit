@@ -20,13 +20,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ryx.ai import agents
 from ryx.core.locks import LockBusy, exclusive
 from ryx.core.outcome import UserError
 from ryx.core.paths import Paths
 from ryx.core.state import save_state
 from ryx.host.services import FAILING, RUNNING, STOPPED, ServiceInfo
 from ryx.work import journal
+from ryx.work.facts import active_events
 from ryx.work.scheduler import Facts
 
 SERVICE = "guarda"
@@ -243,7 +243,7 @@ class Guard:
         }
         journal.sample(self.paths, values, now)
         self.eyes.moved(now)
-        active = agents.active_events(facts, False)
+        active = active_events(facts, False)
         for kind, text in LEVELS.items():
             if kind in active:
                 who = self.eyes.heavy() if kind == "memoria" else None

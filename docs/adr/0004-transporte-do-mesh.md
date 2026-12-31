@@ -34,7 +34,7 @@ mostrar e confirmar a impressão digital nos dois aparelhos; autorização = lin
 
 ## Implementação (mesh v1)
 
-`src/ryx/network/mesh.py`, `src/ryx/network/mesh_tasks.py` e o módulo `node`. O que a v1 faz e
+`src/ryx/network/` (`identity`, `pairing`, `access`, `wire`, `ssh`, `mesh_tasks`) e o módulo `node`. O que a v1 faz e
 não faz:
 
 - RPC com `ping`, `status`, `capabilities` e `submit`. `submit` passa pela ADR-0002: o dono do nó libera um

@@ -10,11 +10,13 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
 import secrets
 import shutil
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -24,7 +26,8 @@ from ryx.core.paths import Paths
 from ryx.core.platform import run_status
 from ryx.core.state import save_state
 from ryx.core.text import printable
-from ryx.shop import outside
+from ryx.host import device
+from ryx.shop import outside, store
 from ryx.shop.catalogue import APPS, CATALOGUE, KITS, SECRET, App
 from ryx.shop.catalogue import Kit as Kit  # quem usa a loja importa só a loja
 
@@ -417,3 +420,29 @@ def overview(
         }
         for app in (here(item, chosen or {}) for item in APPS)
     ]
+
+
+def healthy(app: store.App, wait_s: float | None = None) -> bool:
+    """O app responde na porta dele? Tenta até o prazo: programa grande demora a abrir."""
+    if app.web is None:
+        return False
+    end = time.monotonic() + (app.web.wait if wait_s is None else wait_s)
+    while not app.web.page:  # banco ou fila: não fala HTTP, basta aceitar conexão
+        if device.port_open(app.web.port):
+            return True
+        if time.monotonic() >= end:
+            return False
+        time.sleep(1)
+    while True:
+        connection = http.client.HTTPConnection("127.0.0.1", app.web.port, timeout=3)
+        try:
+            connection.request("GET", app.web.health)
+            if connection.getresponse().status < 500:
+                return True
+        except (OSError, http.client.HTTPException):
+            pass
+        finally:
+            connection.close()
+        if time.monotonic() >= end:
+            return False
+        time.sleep(1)

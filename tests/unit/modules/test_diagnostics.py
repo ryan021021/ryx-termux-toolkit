@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from ryx import __version__
 from ryx.core.outcome import FAIL, OK, WARN, worst
 from ryx.modules import diagnostics
+from ryx.ops import doctor
 from tests.helpers import FIXTURES, make_ctx, write
 
 MB = 1024 * 1024
@@ -42,7 +43,7 @@ class RunChecksTest(unittest.TestCase):
             "disk_usage": disk(5000),
             "meminfo": FIXTURES / "meminfo.txt",
         }
-        return by_name(diagnostics.run_checks(self.ctx, **{**defaults, **kwargs}))
+        return by_name(doctor.run_checks(self.ctx, **{**defaults, **kwargs}))
 
     def test_ambiente_saudavel_tudo_ok(self):
         checks = self.checks()
@@ -81,7 +82,7 @@ class RunChecksTest(unittest.TestCase):
 
     def test_fora_do_termux_e_aviso(self):
         ctx, _ = make_ctx(self.root / "outro", termux=False)
-        checks = by_name(diagnostics.run_checks(ctx, which=which_all, disk_usage=disk(5000)))
+        checks = by_name(doctor.run_checks(ctx, which=which_all, disk_usage=disk(5000)))
         self.assertEqual(checks["ambiente"].status, WARN)
 
     def test_config_invalida_e_estado_corrompido_sao_falhas(self):
@@ -102,7 +103,7 @@ class AndroidChecksTest(unittest.TestCase):
         ctx = replace(ctx, platform=replace(ctx.platform, android_sdk=sdk))
         ctx = replace(ctx, paths=replace(ctx.paths, **moved))
         meminfo = write(self.root / "meminfo", f"MemTotal: {total_kb} kB\n")
-        return by_name(diagnostics.android_checks(ctx, meminfo))
+        return by_name(doctor.android_checks(ctx, meminfo))
 
     def test_fora_do_termux_nao_diz_nada(self):
         self.assertEqual(self.checks(termux=False), {})
@@ -131,12 +132,12 @@ class AndroidChecksTest(unittest.TestCase):
 
 class MemInfoTest(unittest.TestCase):
     def test_le_o_valor_em_mb(self):
-        self.assertEqual(diagnostics.read_mem_available_mb(FIXTURES / "meminfo.txt"), 1205)
+        self.assertEqual(doctor.read_mem_available_mb(FIXTURES / "meminfo.txt"), 1205)
 
     def test_lixo_devolve_none(self):
         with tempfile.TemporaryDirectory() as tmp:
             junk = write(Path(tmp) / "m", "MemAvailable: abc kB\n")
-            self.assertIsNone(diagnostics.read_mem_available_mb(junk))
+            self.assertIsNone(doctor.read_mem_available_mb(junk))
 
 
 class CommandsTest(unittest.TestCase):
@@ -190,9 +191,9 @@ class NodeStateAndObservabilityTest(unittest.TestCase):
         now = datetime(2026, 10, 22, 12, 0, 0, tzinfo=UTC)
         checks = [Check("python", OK, "3.11"), Check("disco", OK, "1000 MB")]
         caps = [Capability("runtime.python", SUPPORTED, "3.11", now, 3600)]
-        state, sev = diagnostics.determine_node_state(checks, caps, heartbeat_at=now, now=now)
-        self.assertEqual(state, diagnostics.NODE_HEALTHY)
-        self.assertEqual(sev, diagnostics.SEV_INFO)
+        state, sev = doctor.determine_node_state(checks, caps, heartbeat_at=now, now=now)
+        self.assertEqual(state, doctor.NODE_HEALTHY)
+        self.assertEqual(sev, doctor.SEV_INFO)
 
     def test_heartbeat_velho_vira_unknown_nunca_healthy(self):
         from datetime import datetime, timedelta
@@ -204,12 +205,12 @@ class NodeStateAndObservabilityTest(unittest.TestCase):
         old_heartbeat = now - timedelta(seconds=300)  # 5 minutos atrás, ttl padrão 120s
         checks = [Check("python", OK, "3.11")]
         caps = [Capability("runtime.python", SUPPORTED, "3.11", now, 3600)]
-        state, sev = diagnostics.determine_node_state(
+        state, sev = doctor.determine_node_state(
             checks, caps, heartbeat_at=old_heartbeat, heartbeat_ttl_s=120, now=now
         )
-        self.assertNotEqual(state, diagnostics.NODE_HEALTHY)
-        self.assertEqual(state, diagnostics.NODE_UNKNOWN)
-        self.assertEqual(sev, diagnostics.SEV_WARNING)
+        self.assertNotEqual(state, doctor.NODE_HEALTHY)
+        self.assertEqual(state, doctor.NODE_UNKNOWN)
+        self.assertEqual(sev, doctor.SEV_WARNING)
 
     def test_capacidade_vencida_vira_unknown_nunca_healthy(self):
         from datetime import datetime, timedelta
@@ -221,10 +222,10 @@ class NodeStateAndObservabilityTest(unittest.TestCase):
         stale_time = now - timedelta(seconds=70)  # bateria com ttl de 60s
         checks = [Check("python", OK, "3.11")]
         caps = [Capability("battery.read", SUPPORTED, "80%", stale_time, 60)]
-        state, sev = diagnostics.determine_node_state(checks, caps, heartbeat_at=now, now=now)
-        self.assertNotEqual(state, diagnostics.NODE_HEALTHY)
-        self.assertEqual(state, diagnostics.NODE_UNKNOWN)
-        self.assertEqual(sev, diagnostics.SEV_WARNING)
+        state, sev = doctor.determine_node_state(checks, caps, heartbeat_at=now, now=now)
+        self.assertNotEqual(state, doctor.NODE_HEALTHY)
+        self.assertEqual(state, doctor.NODE_UNKNOWN)
+        self.assertEqual(sev, doctor.SEV_WARNING)
 
     def test_node_offline_e_blocked(self):
         from datetime import datetime
@@ -234,17 +235,17 @@ class NodeStateAndObservabilityTest(unittest.TestCase):
         now = datetime(2026, 10, 22, 12, 0, 0, tzinfo=UTC)
         checks_ok = [Check("python", OK, "3.11")]
         # offline
-        state, sev = diagnostics.determine_node_state(checks_ok, offline=True, now=now)
-        self.assertEqual(state, diagnostics.NODE_OFFLINE)
-        self.assertEqual(sev, diagnostics.SEV_ERROR)
+        state, sev = doctor.determine_node_state(checks_ok, offline=True, now=now)
+        self.assertEqual(state, doctor.NODE_OFFLINE)
+        self.assertEqual(sev, doctor.SEV_ERROR)
 
         # blocked (falha crítica de check)
         checks_fail = [Check("config", FAIL, "corrompida")]
-        state_blocked, sev_blocked = diagnostics.determine_node_state(
+        state_blocked, sev_blocked = doctor.determine_node_state(
             checks_fail, offline=False, now=now
         )
-        self.assertEqual(state_blocked, diagnostics.NODE_BLOCKED)
-        self.assertEqual(sev_blocked, diagnostics.SEV_CRITICAL)
+        self.assertEqual(state_blocked, doctor.NODE_BLOCKED)
+        self.assertEqual(sev_blocked, doctor.SEV_CRITICAL)
 
     def test_doctor_json_inclui_node_state_e_severity(self):
         code = diagnostics.run(Namespace(handler=diagnostics._doctor, json=True), self.ctx)
@@ -252,8 +253,8 @@ class NodeStateAndObservabilityTest(unittest.TestCase):
         self.assertEqual(code, 1 if payload["status"] == "fail" else 0)
         self.assertIn("node_state", payload)
         self.assertIn("severity", payload)
-        self.assertIn(payload["node_state"], diagnostics.NODE_STATES)
-        self.assertIn(payload["severity"], diagnostics.SEVERITIES)
+        self.assertIn(payload["node_state"], doctor.NODE_STATES)
+        self.assertIn(payload["severity"], doctor.SEVERITIES)
 
     def test_doctor_no_color_sem_ansi(self):
         import os

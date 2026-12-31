@@ -10,16 +10,19 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from ryx.ai import accounts, agents
+from ryx.ai import accounts, agents, duty
 from ryx.core.outcome import UserError
-from ryx.dashboard.panel_actions import ACTIONS
-from ryx.dashboard.panel_data import Service
+from ryx.dashboard.service import Service
+from ryx.dashboard.service.actions import ACTIONS
 from ryx.host import files
+from ryx.network.mesh_tasks import open_queue
 from ryx.shop import store
 from ryx.terminal import screen_views as views
-from ryx.terminal.screen import FIND, GROUPS, LOG, NAMES, TABS, TALK, Screen
+from ryx.terminal.screen import Screen
+from ryx.terminal.screen_bits import ago, number, size
+from ryx.terminal.screen_map import FIND, GROUPS, LOG, NAMES, TABS, TALK
 from ryx.terminal.term import Event, width
-from ryx.work.taskqueue import QUEUED, open_queue
+from ryx.work.taskqueue import QUEUED
 from tests.helpers import make_ctx, write
 
 NOW = datetime(2026, 1, 2, 12, 0, tzinfo=UTC)
@@ -158,10 +161,10 @@ class PaintTest(ScreenCase):
         self.assertIn("módulo tasks desligado", self.text())
 
     def test_numeros_em_portugues(self) -> None:
-        self.assertEqual(views.number(1234.5, 1), "1.234,5")
-        self.assertEqual(views.number(200, 1), "200")
-        self.assertEqual(views.size(2048), "2 GB")
-        self.assertEqual(views.ago("nada", NOW), "data desconhecida")
+        self.assertEqual(number(1234.5, 1), "1.234,5")
+        self.assertEqual(number(200, 1), "200")
+        self.assertEqual(size(2048), "2 GB")
+        self.assertEqual(ago("nada", NOW), "data desconhecida")
 
 
 class MoveTest(ScreenCase):
@@ -349,7 +352,7 @@ class HubTest(ScreenCase):
 
     def test_respostas_do_agente_aparecem_sem_mandar_no_terminal(self) -> None:
         agents.add(self.ctx.paths, agents.make("vigia", "llama", 60, task="oi", heavy=True))
-        agents._note(self.ctx.paths, "vigia", True, "linha 1\nlinha \x1b[2J2", 1.0, "grok")
+        duty._note(self.ctx.paths, "vigia", True, "linha 1\nlinha \x1b[2J2", 1.0, "grok")
         self.open("Agentes")
         self.assertIn("linha 1", self.text())
         self.tap("vigia")

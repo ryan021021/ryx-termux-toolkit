@@ -7,15 +7,17 @@ from unittest import mock
 
 from ryx.core.outcome import FAIL, OK, WARN
 from ryx.modules import node
-from ryx.network import mesh, mesh_diag
+from ryx.network import mesh_diag, pairing
+from ryx.network.errors import LinkError, MeshError
+from ryx.network.identity import parse_public_key
 from tests.unit.network.test_mesh import Base, key_line
 
 
 class DiagTest(Base):
     def setUp(self):
         super().setUp()
-        self.host_key = mesh.parse_public_key(key_line())
-        self.pair(endpoint=mesh.make_endpoint("192.168.1.20", 8022, "u0_a1", self.host_key.line))
+        self.host_key = parse_public_key(key_line())
+        self.pair(endpoint=pairing.make_endpoint("192.168.1.20", 8022, "u0_a1", self.host_key.line))
         self.used: list[str] = []
 
     def run_diag(self, addresses=("192.168.1.20",), closed=False, found="", reply=None):
@@ -66,7 +68,7 @@ class DiagTest(Base):
                 self.assertEqual(self.used, used)
 
     def test_par_revogado_nao_recebe_conexao(self):
-        mesh.revoke(self.paths, self.home, self.peer_id)
+        pairing.revoke(self.paths, self.home, self.peer_id)
         self.assertEqual(self.last(self.run_diag()), ("par", FAIL))
         self.assertEqual(self.used, [])
 
@@ -76,7 +78,7 @@ class DiagTest(Base):
         self.assertEqual(self.last(checks), ("ryx", OK))
 
     def test_recusa_e_falha_do_ssh_aparecem_sem_controle_do_terminal(self):
-        for reply in ({"ok": False, "error": "não\x1b[2J"}, mesh.LinkError("negado\x1b[2J")):
+        for reply in ({"ok": False, "error": "não\x1b[2J"}, LinkError("negado\x1b[2J")):
             checks = self.run_diag(reply=reply)
             self.assertEqual(self.last(checks), ("ryx", FAIL))
             self.assertNotIn("\x1b", checks[-1].detail)
@@ -94,7 +96,7 @@ class DiagTest(Base):
     def test_par_sem_endereco_ou_desconhecido(self):
         self.pair()  # de novo, agora sem endereço
         self.assertEqual(self.last(self.run_diag()), ("endereço", WARN))
-        with self.assertRaisesRegex(mesh.MeshError, "desconhecido"):
+        with self.assertRaisesRegex(MeshError, "desconhecido"):
             mesh_diag.diagnose(self.paths, "0" * 16)
 
     def test_leitor_da_chave_do_sshd(self):

@@ -8,10 +8,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from ryx.ai import grok, providers
-from ryx.ai.providers import Grok, ProviderError
+from ryx.ai import dialogue, grok, providers
+from ryx.ai.adapters.grok import Grok
+from ryx.ai.providers import ProviderError
 from ryx.core.outcome import UserError
-from ryx.modules import ai
 from tests.helpers import IS_WINDOWS, make_ctx, write
 from tests.unit.ai.test_providers import FakeServer
 
@@ -133,9 +133,9 @@ class ModelTest(GrokCase):
     def test_sem_chave_ou_sem_marca_nada_sai(self):
         history = [{"role": "user", "content": "oi"}]
         with self.assertRaisesRegex(UserError, "para fora do aparelho"):
-            ai.converse(self.ctx, "grok", history, {}, False, False)
+            dialogue.converse(self.ctx, "grok", history, {}, False, False)
         with self.assertRaisesRegex((UserError, ProviderError), "grok-set"):
-            ai.converse(self.ctx, "grok", history, {}, True, False)
+            dialogue.converse(self.ctx, "grok", history, {}, True, False)
 
 
 if __name__ == "__main__":

@@ -36,8 +36,10 @@ SRC = Path(__file__).resolve().parent.parent / "src"
 sys.path.insert(0, str(SRC))
 
 from ryx.core.paths import resolve_paths  # noqa: E402
-from ryx.network import mesh, mesh_tasks  # noqa: E402
-from ryx.work.taskqueue import open_queue  # noqa: E402
+from ryx.network import access, mesh_tasks, pairing, ssh  # noqa: E402
+from ryx.network.errors import MeshError  # noqa: E402
+from ryx.network.identity import load_identity, parse_public_key  # noqa: E402
+from ryx.network.mesh_tasks import open_queue  # noqa: E402
 
 CARD = "RYX1"
 FIELDS = {
@@ -204,7 +206,7 @@ class Side:
 
     def identity(self) -> dict[str, object]:
         self.ryx("node", "init", "--apply")
-        me = mesh.load_identity(self.paths)
+        me = load_identity(self.paths)
         self.check(me is not None, "a identidade foi criada")
         self.fingerprint = me.key.fingerprint
         return {"lado": self.name, "id": me.node_id, "chave": me.key.line}
@@ -219,9 +221,9 @@ class Side:
                 self.other = read_card(
                     self.ask("Cole aqui o cartão do outro e aperte Enter:"), side
                 )
-                theirs = mesh.parse_public_key(str(self.other["chave"])).fingerprint
+                theirs = parse_public_key(str(self.other["chave"])).fingerprint
                 break
-            except (ValueError, mesh.MeshError) as exc:
+            except (ValueError, MeshError) as exc:
                 self.say(f"  {exc}")
         self.say(f"\nImpressão digital DESTE aparelho: {self.fingerprint}")
         typed = self.ask("Digite os 6 últimos caracteres da impressão que está na TELA do outro:")
@@ -267,7 +269,7 @@ class Receiver(Side):
             encoding="utf-8",
         )
         self.listen()
-        return mesh.parse_public_key(key.with_suffix(".pub").read_text(encoding="utf-8")).line
+        return parse_public_key(key.with_suffix(".pub").read_text(encoding="utf-8")).line
 
     def listen(self) -> None:
         before = len(self.sshd_log())
@@ -363,7 +365,7 @@ class Receiver(Side):
 
         self.ask("Quando o OUTRO mostrar FIM, aperte Enter aqui:")
         self.check(len(self.tasks()) == total, "o par revogado não deixou tarefa")
-        self.check(mesh.load_peers(self.paths)[self.peer]["state"] == "REVOKED", "par revogado")
+        self.check(pairing.load_peers(self.paths)[self.peer]["state"] == "REVOKED", "par revogado")
         self.passed("12", "o par revogado não entrou")
 
 
@@ -381,8 +383,8 @@ class Sender(Side):
 
     def shell_attempt(self) -> str:
         """Pede um comando qualquer com a chave do par: tem de cair no RPC, nunca num shell."""
-        argv = mesh.ssh_argv(
-            self.paths, mesh.load_peers(self.paths)[self.peer]["endpoint"], self.peer
+        argv = ssh.ssh_argv(
+            self.paths, pairing.load_peers(self.paths)[self.peer]["endpoint"], self.peer
         )
         done = subprocess.run(  # noqa: S603
             [*argv[:-1], "echo ABRIU-SHELL"],
@@ -463,7 +465,7 @@ def prerequisites(side: str) -> None:
     if missing:
         raise NotReady(f"falta {', '.join(missing)}: no Termux, rode pkg install openssh")
     for path in (str(SRC), sys.executable):
-        if not mesh.SAFE_PATH_RE.fullmatch(path):
+        if not access.SAFE_PATH_RE.fullmatch(path):
             raise NotReady(f"mude de pasta: o mesh não aceita espaço nem acento em {path!r}")
 
 
@@ -507,7 +509,7 @@ def main(argv: list[str] | None = None) -> int:
         except NotReady as exc:
             side.note(f"não comecei: {exc}")
             return 2
-        except (Failed, mesh.MeshError, OSError, subprocess.SubprocessError) as exc:
+        except (Failed, MeshError, OSError, subprocess.SubprocessError) as exc:
             side.note(f"RESULTADO MESH1-{side.step} ({args.lado}): FAIL {exc}")
             side.say(f"\nParei aqui. Relatório: {report}")
             return 1

@@ -298,7 +298,7 @@ class MainCapturaOsErrosDeSistemaTest(unittest.TestCase):
             env = {"HOME": tmp, "RYX_HOME": str(Path(tmp) / "ryx"), "RYX_RESOURCES": str(REPO)}
             err = io.StringIO()
             with (
-                mock.patch.object(cli, "create_backup", side_effect=side_effect),
+                mock.patch("ryx.modules.backup.create_backup", side_effect=side_effect),
                 contextlib.redirect_stderr(err),
             ):
                 code = cli.main(["backup", "create", "--apply"], env, lambda _line: None)

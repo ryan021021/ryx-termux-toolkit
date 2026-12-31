@@ -4,7 +4,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 
 ## [Unreleased]
 
+### Segurança
+- Chave ou token com cor de terminal encostada saía sem máscara no registro e no painel. Agora sai mascarada.
+
 ### Mudado
+- Código dividido por assunto: nenhum arquivo Python passa de 600 linhas, nenhum grupo depende de outro acima dele, e
+  `docs/engineering/EXTENDING.md` diz onde entra cada coisa nova. Três testes reprovam quem voltar atrás. Nada muda no uso.
 - Repositório reorganizado: código, testes e documentos em pastas por assunto, apps em `apps/` e regras cobradas por teste. Os
   comandos são os mesmos; o que mudou de lugar está em `docs/engineering/STRUCTURAL_MIGRATION_LOG.md`.
 - Painel refeito do zero, com 15 seções, no navegador (`ryx panel`) e em tela cheia no Termux (`ryx panel --terminal`).

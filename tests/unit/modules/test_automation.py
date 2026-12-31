@@ -15,6 +15,7 @@ from ryx.core.state import load_state
 from ryx.host import boot
 from ryx.host.backup import create_backup, list_backups
 from ryx.modules import automation
+from ryx.ops import routines
 from tests.helpers import make_ctx, write
 
 
@@ -37,8 +38,8 @@ class AutomationTest(unittest.TestCase):
             create_backup(self.ctx.paths, [source], datetime(2026, 1, day))
 
     def test_rotinas_sao_fechadas_e_tem_risco_declarado(self):
-        self.assertEqual(set(automation.ROUTINES), {"doctor", "backup-config", "prune-backups"})
-        risks = {n: r.risk for n, r in automation.ROUTINES.items()}
+        self.assertEqual(set(routines.ROUTINES), {"doctor", "backup-config", "prune-backups"})
+        risks = {n: r.risk for n, r in routines.ROUTINES.items()}
         self.assertEqual(risks["doctor"], Risk.READ)
         self.assertEqual(risks["backup-config"], Risk.REVERSIBLE)
         self.assertEqual(risks["prune-backups"], Risk.SENSITIVE)
@@ -53,7 +54,7 @@ class AutomationTest(unittest.TestCase):
             automation.run(args(name="rm -rf"), self.ctx)
 
     def test_doctor_roda_sem_apply(self):
-        with mock.patch.object(automation, "doctor_checks", return_value=[Check("x", OK, "bem")]):
+        with mock.patch.object(routines.doctor, "run_checks", return_value=[Check("x", OK, "bem")]):
             self.assertEqual(automation.run(args(name="doctor"), self.ctx), 0)
         self.assertIn("[ok]    x: bem", self.lines)
 
@@ -96,34 +97,34 @@ class AutomationTest(unittest.TestCase):
         self.assertTrue(any("prune-backups --apply --yes" in line for line in self.lines))
 
     def test_crontab_nao_sugere_rotina_desligada(self):
-        desligada = automation.Routine(
+        desligada = routines.Routine(
             "backup-config",
             "x",
-            automation.Risk.REVERSIBLE,
+            Risk.REVERSIBLE,
             lambda c: 0,
-            automation.Budget(enabled=False),
+            routines.Budget(enabled=False),
         )
-        with mock.patch.dict(automation.ROUTINES, {"backup-config": desligada}):
+        with mock.patch.dict(routines.ROUTINES, {"backup-config": desligada}):
             automation.run(args("crontab"), self.ctx)
         self.assertFalse(any("backup-config" in line for line in self.lines))
         self.assertTrue(any("prune-backups --apply --yes" in line for line in self.lines))
 
     def test_rotina_desligada_nao_roda_nem_com_yes(self):
         rodou = mock.Mock(return_value=0)
-        desligada = automation.Routine(
-            "doctor", "x", automation.Risk.READ, rodou, automation.Budget(enabled=False)
+        desligada = routines.Routine(
+            "doctor", "x", Risk.READ, rodou, routines.Budget(enabled=False)
         )
-        with mock.patch.dict(automation.ROUTINES, {"doctor": desligada}):
+        with mock.patch.dict(routines.ROUTINES, {"doctor": desligada}):
             with self.assertRaisesRegex(UserError, "desligada no orçamento"):
                 automation.run(args(name="doctor", apply=True, yes=True), self.ctx)
         rodou.assert_not_called()
 
     def test_confirmacao_no_orcamento_exige_yes_em_rotina_reversivel(self):
         rodou = mock.Mock(return_value=0)
-        exigente = automation.Routine(
-            "backup-config", "x", automation.Risk.REVERSIBLE, rodou, automation.Budget(enabled=True)
+        exigente = routines.Routine(
+            "backup-config", "x", Risk.REVERSIBLE, rodou, routines.Budget(enabled=True)
         )
-        with mock.patch.dict(automation.ROUTINES, {"backup-config": exigente}):
+        with mock.patch.dict(routines.ROUTINES, {"backup-config": exigente}):
             automation.run(args(name="backup-config", apply=True), self.ctx)
             rodou.assert_not_called()
             self.assertIn("ação sensível", self.lines[-1])
@@ -131,16 +132,16 @@ class AutomationTest(unittest.TestCase):
         rodou.assert_called_once()
 
     def test_orcamento_embutido_e_valido_e_seguro_por_padrao(self):
-        padrao = automation.Budget()
+        padrao = routines.Budget()
         self.assertFalse(padrao.enabled)
         self.assertFalse(padrao.allow_cellular_data)
         self.assertTrue(padrao.require_confirmation)
-        for name, routine in automation.ROUTINES.items():
+        for name, routine in routines.ROUTINES.items():
             self.assertTrue(routine.budget.enabled, name)
             self.assertFalse(routine.budget.allow_cellular_data, name)
 
     def test_validate_aceita_orcamento_completo_valido(self):
-        b = automation.validate_budget(
+        b = routines.validate_budget(
             {
                 "enabled": True,
                 "max_attempts": 3,
@@ -156,17 +157,17 @@ class AutomationTest(unittest.TestCase):
 
     def test_validate_recusa_campo_desconhecido(self):
         with self.assertRaisesRegex(UserError, "campo desconhecido.*comando"):
-            automation.validate_budget({"enabled": True, "comando": "rm -rf"}, "x")
+            routines.validate_budget({"enabled": True, "comando": "rm -rf"}, "x")
 
     def test_validate_recusa_bool_onde_vai_numero(self):
         with self.assertRaisesRegex(UserError, "max_attempts: precisa ser inteiro"):
-            automation.validate_budget({"max_attempts": True}, "x")
+            routines.validate_budget({"max_attempts": True}, "x")
 
     def test_validate_recusa_numero_onde_vai_bool(self):
         with self.assertRaisesRegex(UserError, "enabled: precisa ser true ou false"):
-            automation.validate_budget({"enabled": 1}, "x")
+            routines.validate_budget({"enabled": 1}, "x")
         with self.assertRaisesRegex(UserError, "allow_cellular_data: precisa ser true ou false"):
-            automation.validate_budget({"allow_cellular_data": "sim"}, "x")
+            routines.validate_budget({"allow_cellular_data": "sim"}, "x")
 
     def test_validate_recusa_fora_dos_limites(self):
         casos = {
@@ -178,11 +179,11 @@ class AutomationTest(unittest.TestCase):
             for valor in valores:
                 with self.subTest(campo=campo, valor=valor):
                     with self.assertRaisesRegex(UserError, f"{campo}: use de"):
-                        automation.validate_budget({campo: valor}, "x")
+                        routines.validate_budget({campo: valor}, "x")
 
     def test_validate_aceita_os_limites_inclusivos(self):
         limites = {"max_attempts": 5, "cooldown_seconds": 0, "max_runtime_seconds": 1}
-        b = automation.validate_budget(limites, "x")
+        b = routines.validate_budget(limites, "x")
         self.assertEqual((b.max_attempts, b.cooldown_seconds, b.max_runtime_seconds), (5, 0, 1))
 
 
@@ -193,7 +194,7 @@ class BudgetRuntimeTest(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.ctx, self.lines = make_ctx(Path(self._tmp.name))
         self.clock = 1_000_000.0
-        patcher = mock.patch.object(automation, "_now", lambda: self.clock)
+        patcher = mock.patch.object(routines, "_now", lambda: self.clock)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -202,10 +203,10 @@ class BudgetRuntimeTest(unittest.TestCase):
 
     def routine(self, fn, risk=Risk.REVERSIBLE, uses_network=False, **budget):
         budget = {"enabled": True, "require_confirmation": False, **budget}
-        r = automation.Routine(
-            "teste", "x", risk, fn, automation.validate_budget(budget, "teste"), uses_network
+        r = routines.Routine(
+            "teste", "x", risk, fn, routines.validate_budget(budget, "teste"), uses_network
         )
-        patcher = mock.patch.dict(automation.ROUTINES, {"teste": r})
+        patcher = mock.patch.dict(routines.ROUTINES, {"teste": r})
         patcher.start()
         self.addCleanup(patcher.stop)
         return r
@@ -281,7 +282,7 @@ class BudgetRuntimeTest(unittest.TestCase):
     def test_sem_poder_gravar_a_pausa_a_rotina_nao_roda(self):
         rodou = mock.Mock(return_value=0)
         self.routine(rodou, cooldown_seconds=60)
-        full = mock.patch.object(automation, "update_state", side_effect=OSError(28, "sem espaço"))
+        full = mock.patch.object(routines, "update_state", side_effect=OSError(28, "sem espaço"))
         with full, self.assertRaisesRegex(UserError, "sem isso a pausa não vale"):
             self.go()
         rodou.assert_not_called()
@@ -309,13 +310,13 @@ class BudgetRuntimeTest(unittest.TestCase):
         for leitura, motivo in casos.items():
             with self.subTest(leitura=leitura):
                 with mock.patch.object(
-                    automation.capabilities, "read_charging", return_value=leitura
+                    routines.capabilities, "read_charging", return_value=leitura
                 ):
                     with self.assertRaisesRegex(UserError, f"exige carregador.*{motivo}"):
                         self.go()
         rodou.assert_not_called()
         with mock.patch.object(
-            automation.capabilities, "read_charging", return_value=(True, "plugged=PLUGGED_AC")
+            routines.capabilities, "read_charging", return_value=(True, "plugged=PLUGGED_AC")
         ):
             self.assertEqual(self.go(), 0)
         rodou.assert_called_once()
@@ -402,7 +403,7 @@ class BootTest(unittest.TestCase):
             return None if code is None else (code, "")
 
         ns = Namespace(action="boot", boot_action=action, apply=apply, yes=yes)
-        return automation._boot(self.ctx, ns, status)
+        return routines.on_boot(self.ctx, ns, status)
 
     def test_instala_confere_e_remove(self):
         self.assertEqual(self.boot("install"), 0)

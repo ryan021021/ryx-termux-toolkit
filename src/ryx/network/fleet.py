@@ -15,13 +15,13 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from ryx.core.outcome import UserError
-from ryx.core.paths import Paths
+from ryx.core.paths import Paths, mesh_files
 from ryx.core.state import save_state
 from ryx.core.text import printable
 from ryx.host import services
 from ryx.host.guard import SERVICE as GUARD
-from ryx.network import guests, mesh, mesh_tasks, panel_app
-from ryx.network.mesh import MeshError
+from ryx.network import access, guests, mesh_tasks, pairing, panel_app, wire
+from ryx.network.errors import MeshError, RefusedError
 
 CARD = "ryx1."
 MAX_CARD = 2000
@@ -71,7 +71,7 @@ def same_code(card: str, typed: str) -> bool:
 # ---- lado que recebe -----------------------------------------------------------------------------
 
 
-def handlers(paths: Paths, unit: Callable[[], services.Runit]) -> dict[str, mesh.Handler]:
+def handlers(paths: Paths, unit: Callable[[], services.Runit]) -> dict[str, wire.Handler]:
     def check(peer_id: str) -> services.Runit:
         if not mesh_tasks.may_run(paths, peer_id, mesh_tasks.SERVICES):
             raise MeshError("serviços não liberados para este par")
@@ -113,7 +113,7 @@ def handlers(paths: Paths, unit: Callable[[], services.Runit]) -> dict[str, mesh
         return {"left": True}
 
     def on_moved(peer_id: str, _peer: Mapping[str, Any], body: Mapping[str, Any]) -> dict[str, Any]:
-        mesh.move(paths, peer_id, body["host"], body["port"])
+        pairing.move(paths, peer_id, body["host"], body["port"])
         return {"moved": True}
 
     def on_panel(peer_id: str, peer: Mapping[str, Any], body: Mapping[str, Any]) -> dict[str, Any]:
@@ -199,7 +199,7 @@ def look(paths: Paths, call: mesh_tasks.Caller = mesh_tasks.contact) -> list[dic
     """Pergunta a todos ao mesmo tempo. Quem não responde aparece fora do ar, sem medida."""
     peers = {
         key: peer
-        for key, peer in sorted(mesh.load_peers(paths).items())
+        for key, peer in sorted(pairing.load_peers(paths).items())
         if peer["state"] == "AUTHORIZED" and "endpoint" in peer
     }
     if not peers:
@@ -237,12 +237,12 @@ def announce(
     """O Wi-Fi trocou o endereço daqui: conta a cada par, pela chave de sempre. Devolve quantos."""
     peers = {
         peer_id: peer
-        for peer_id, peer in mesh.load_peers(paths).items()
-        if peer["state"] == "AUTHORIZED" and "endpoint" in peer and mesh.receives(peer)
+        for peer_id, peer in pairing.load_peers(paths).items()
+        if peer["state"] == "AUTHORIZED" and "endpoint" in peer and access.receives(peer)
     }
-    if not mesh.nearby(host) or not peers:
+    if not pairing.nearby(host) or not peers:
         return 0
-    file = mesh.mesh_files(paths).root / "address.json"
+    file = mesh_files(paths).root / "address.json"
     try:
         old = json.loads(file.read_text(encoding="utf-8"))
         same = old["host"] == host and old["port"] == port
@@ -258,7 +258,7 @@ def announce(
     for peer_id in missing:
         try:
             caller(paths, peer_id, "moved", body={"host": host, "port": port})
-        except mesh.RefusedError:
+        except RefusedError:
             pass  # respondeu, mas é de uma versão que não conhece o aviso
         except (MeshError, OSError):
             continue

@@ -20,8 +20,9 @@ from typing import Any
 
 from ryx.core.paths import Paths
 from ryx.core.text import printable
-from ryx.network import mesh, mesh_tasks
-from ryx.network.mesh import MeshError
+from ryx.network import mesh_tasks, pairing, ssh
+from ryx.network.errors import MeshError
+from ryx.network.identity import QUIET
 
 HOST = "127.0.0.1"
 OPEN_S = 15.0
@@ -40,7 +41,7 @@ def phones(paths: Paths) -> dict[str, dict[str, Any]]:
     """Os aparelhos que este computador sabe chamar."""
     return {
         key: peer
-        for key, peer in sorted(mesh.load_peers(paths).items())
+        for key, peer in sorted(pairing.load_peers(paths).items())
         if peer["state"] == "AUTHORIZED" and "endpoint" in peer
     }
 
@@ -120,7 +121,7 @@ class Tunnel:
         peer = phones(self.paths).get(self.peer_id)
         if peer is None:
             raise MeshError("este celular saiu da rede")
-        argv = mesh.tunnel_argv(self.paths, peer["endpoint"], self.peer_id, self.port, self._there)
+        argv = ssh.tunnel_argv(self.paths, peer["endpoint"], self.peer_id, self.port, self._there)
         with self._lock:
             if self._over.is_set():
                 return
@@ -129,7 +130,7 @@ class Tunnel:
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
-                creationflags=mesh.QUIET,
+                creationflags=QUIET,
             )
 
     def open(self) -> str:

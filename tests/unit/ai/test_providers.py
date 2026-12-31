@@ -17,11 +17,15 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import parse_qsl
 
-from ryx.ai import providers
-from ryx.ai.providers import ClaudeCode, LlamaServer, ProviderError, Rules
+from ryx.ai import adapters, dialogue, providers
+from ryx.ai.adapters.claude import ClaudeCode
+from ryx.ai.adapters.llama import _PROPOSE_PROMPT, LlamaServer
+from ryx.ai.adapters.rules import Rules
+from ryx.ai.providers import ProviderError
 from ryx.core.outcome import UserError
 from ryx.modules import ai
-from ryx.work import taskqueue
+from ryx.network import mesh_tasks
+from ryx.work.kinds import KINDS
 from ryx.work.scheduler import Facts
 from tests.helpers import make_ctx, write
 
@@ -170,12 +174,12 @@ class ContratoTest(ServerCase):
     def test_todo_adaptador_da_config_existe_e_diz_o_que_faz(self):
         settings = {"llama_url": "", "timeout_seconds": 1, "claude_max_usd": 0.0}
         for name in ai.AI_ADAPTERS:
-            provider = providers.build(name, settings, {})
+            provider = adapters.build(name, settings, {})
             self.assertEqual(provider.name, name)
             known = {providers.GENERATE, providers.PROPOSE, providers.CHAT}
             self.assertTrue(provider.supports <= known)
         with self.assertRaises(ProviderError):
-            providers.build("nuvem", settings, {})
+            adapters.build("nuvem", settings, {})
 
     def test_estado_proposta_e_o_que_nao_e_suportado(self):
         for provider, request in self.adapters():
@@ -516,8 +520,8 @@ class AcaoTest(unittest.TestCase):
         self.assertEqual(providers.parse_action(action()).path, "a")
 
     def test_o_modelo_conhece_todos_os_tipos(self):
-        for kind in taskqueue.KINDS:
-            self.assertIn(f"\n{kind}: ", providers._PROPOSE_PROMPT)
+        for kind in KINDS:
+            self.assertIn(f"\n{kind}: ", _PROPOSE_PROMPT)
 
     def test_clean_tira_controle_do_terminal(self):
         self.assertEqual(providers.clean("a\x1b[31mb\r\x07\u202ec\n\td"), "a[31mbc\n\td")
@@ -538,7 +542,7 @@ class CliTest(ServerCase):
     def cli(self, action, text="oi", env=None, **values):
         args = {"text": text, "adapter": None, "yes": False, "share": False, "max_tokens": 5}
         args.update(values)
-        with mock.patch.object(ai.facts, "measure_facts", lambda *_a: self.facts):
+        with mock.patch.object(dialogue.facts, "measure_facts", lambda *_a: self.facts):
             return ai.run(argparse.Namespace(action=action, **args), self.ctx, env or {})
 
     def test_status_e_ask(self):
@@ -557,7 +561,7 @@ class CliTest(ServerCase):
         self.server.routes["/completion"] = (200, {**DONE, "content": action})
         self.cli("propose")
         self.assertIn("ryx tasks submit checksum 'a; rm -rf x' --apply", self.lines[-1])
-        self.assertEqual(taskqueue.open_queue(self.ctx.paths).list_tasks(), [])
+        self.assertEqual(mesh_tasks.open_queue(self.ctx.paths).list_tasks(), [])
         action = json.dumps({"kind": "checksum", "path": "nao-existe"})
         self.server.routes["/completion"] = (200, {**DONE, "content": action})
         with self.assertRaisesRegex(UserError, "não existe"):
