@@ -211,7 +211,7 @@ class UpkeepTest(FilesCase):
         later = now + upkeep.DAY_S
         self.assertIn("não deu certo", upkeep.run_update(self.paths, plugged, later, start))
 
-    @unittest.skipIf(IS_WINDOWS, "precisa de /proc")
+    @unittest.skipUnless(Path("/proc/self/stat").exists(), "precisa de /proc")
     def test_encerra_so_o_que_pode(self):
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
         waiter = __import__("threading").Thread(target=child.wait, daemon=True)

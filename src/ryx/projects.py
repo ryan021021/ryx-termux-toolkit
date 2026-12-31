@@ -191,7 +191,7 @@ def fetch(source: tuple[str, str], target: Path, run: Runner = run_command) -> N
         shutil.rmtree(target / ".git", ignore_errors=True)
         return
     origin, count, size = Path(where), 0, 0
-    if target.resolve().is_relative_to(origin):
+    if target.resolve().is_relative_to(origin.resolve()):  # um atalho não esconde a pasta
         raise UserError("escolha a pasta do projeto, e não uma que contém o próprio ryx")
     for folder, dirs, names in os.walk(origin):
         dirs[:] = [d for d in dirs if d not in SKIP]

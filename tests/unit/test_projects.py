@@ -204,6 +204,13 @@ class DetectTest(ProjectsCase):
         with self.assertRaises(UserError):
             projects.fetch(("pasta", str(self.root)), self.root / "z" / "copia")
 
+    @unittest.skipIf(IS_WINDOWS, "atalho pede permissão no Windows")
+    def test_atalho_nao_esconde_que_a_copia_cairia_dentro(self):
+        (self.root / "atalho").symlink_to(self.root / "real")
+        write(self.root / "real" / "a", "x")
+        with self.assertRaises(UserError):
+            projects.fetch(("pasta", str(self.root / "atalho")), self.root / "real" / "copia")
+
 
 class EnvTest(ProjectsCase):
     def setUp(self):
