@@ -291,6 +291,24 @@ class OverviewTest(RunitCase):
         self.assertIsNone(found["address"])
         self.assertEqual(found["services"], [])
 
+    def test_endereco_da_operadora_nao_passa_por_rede_de_casa(self):
+        wifi, carrier = "192.168.0.9", "100.93.44.27"
+        cases = (
+            (None, {}, (None, False)),
+            (wifi, {"wlan0": wifi}, (wifi, False)),
+            (wifi, {"wlan0": wifi, "rmnet0": carrier}, (wifi, False)),
+            (carrier, {"rmnet0": carrier}, (None, True)),
+            (carrier, {"ccmni1": carrier}, (None, True)),
+            (carrier, {"rmnet0": carrier, "swlan0": "192.168.43.1"}, ("192.168.43.1", False)),
+            ("100.64.0.7", {"rmnet0": carrier}, ("100.64.0.7", False)),  # VPN ligada
+        )
+        for route, names, expected in cases:
+            with (
+                self.subTest(route=route, names=names),
+                mock.patch.object(server, "lan_address", lambda r=route: r),
+            ):
+                self.assertEqual(server.network(names.get), expected)
+
     def test_carga_negada_fica_desconhecida(self):
         self.assertIsNone(server.load_percent(self.root / "nada"))
 

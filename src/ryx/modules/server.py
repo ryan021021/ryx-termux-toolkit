@@ -12,6 +12,7 @@ import shlex
 import shutil
 import socket
 import stat
+import struct
 import sys
 import time
 from collections.abc import Callable
@@ -650,8 +651,36 @@ def battery_tip(runner: Callable[[list[str]], str | None] = run_text) -> str:
     return f"{ANY_TIP}; e {extra}" if extra else ANY_TIP
 
 
+# O Android nega a lista de interfaces a um app, mas responde o endereço de um nome conhecido.
+MOBILE = tuple(f"{kind}{n}" for kind in ("rmnet", "rmnet_data", "ccmni") for n in range(8))
+LOCAL = ("wlan0", "wlan1", "swlan0", "ap0", "eth0", "rndis0")
+
+
+def interface_address(name: str) -> str | None:
+    try:
+        import fcntl
+
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            asked = struct.pack("256s", name.encode("ascii"))
+            return socket.inet_ntoa(fcntl.ioctl(sock, 0x8915, asked)[20:24])  # SIOCGIFADDR
+    except (ImportError, OSError):
+        return None
+
+
+def network(ask: Callable[[str], str | None] = interface_address) -> tuple[str | None, bool]:
+    """Endereço em que outro aparelho da rede entra, e se só há dados móveis.
+
+    O endereço da operadora fica de fora: ela não deixa ninguém entrar por ele.
+    """
+    found = lan_address()
+    if found is None or found not in map(ask, MOBILE):
+        return found, False
+    near = next(filter(None, map(ask, LOCAL)), None)  # roteando o Wi-Fi com os dados ligados
+    return near, near is None
+
+
 def lan_address() -> str | None:
-    """IP deste aparelho na rede. `connect` em UDP só escolhe a rota: nenhum pacote sai."""
+    """IP da rota de saída. `connect` em UDP só escolhe a rota: nenhum pacote sai."""
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             sock.connect(("192.0.2.1", 9))  # endereço reservado para documentação
@@ -695,6 +724,7 @@ def disk_total_mb(folder: Path) -> int | None:
 def overview(ctx: Context) -> dict[str, object]:
     """O servidor de relance, para o painel. O que não deu para medir sai como None."""
     port = ctx.config.get("server", "ssh_port")
+    address, mobile_only = network()
     found: dict[str, object] = {
         "supported": ctx.platform.is_termux,
         "installed": False,
@@ -704,7 +734,8 @@ def overview(ctx: Context) -> dict[str, object]:
         "load_percent": load_percent(),
         "cores": os.cpu_count(),
         "disk_total_mb": disk_total_mb(ctx.paths.home),
-        "address": lan_address(),
+        "address": address,
+        "mobile_only": mobile_only,
         "user": login_name(),
         "ssh_port": port,
         "boot": boot.inspect(ctx.paths.home, boot.SERVER) == boot.MANAGED,

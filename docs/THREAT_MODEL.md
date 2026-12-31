@@ -73,7 +73,7 @@ As correções da revisão de 26/12/2026 têm ainda 36 mutantes próprios (S1 a 
 | # | Ameaça | Fronteira | Controle | Teste |
 |---|---|---|---|---|
 | P1 | Outro aparelho ou app abre o painel | B7 | só `127.0.0.1`, sem opção de endereço; token de 256 bits por execução, de um acesso, comparado em tempo constante | `test_panel_http.py::SessionTest` |
-| P2 | Página de fora lê ou age (CSRF, DNS rebinding, moldura) | B7 | `Host` exato, `Origin`, `Sec-Fetch-Site`, cookie `SameSite=Strict`, prova contra CSRF em POST, sem CORS, `frame-ancestors 'none'` | `SessionTest`, `WriteTest`, `HeadersTest` |
+| P2 | Página de fora lê ou age (CSRF, DNS rebinding, moldura) | B7 | `Host` exato, `Origin`, `Sec-Fetch-Site`, cookie `SameSite=Lax`, prova contra CSRF em POST, sem CORS, `frame-ancestors 'none'` | `SessionTest`, `WriteTest`, `HeadersTest` |
 | P3 | Texto hostil de par, tarefa ou log vira script | B7 | JSON e `textContent`, CSP sem inline e com Trusted Types, controle e bidi trocados por `?` | `test_texto_hostil_sai_so_como_dado`, `test_arquivos_sem_nada_inline_nem_de_fora` |
 | P4 | Painel fura a permissão da CLI | B1, B7 | só ação de lista fechada, pelo próprio `ryx`, sem shell e com o mesmo `decide`; hash do plano; módulos relidos a cada pedido | `test_panel_data.py::CancelTest` |
 | P5 | Cliente lento ou corpo grande trava o painel | B7 | 10 s para o pedido inteiro, tamanho por caminho (1 KiB a 4 MiB), 16 conexões | `LimitsTest` |

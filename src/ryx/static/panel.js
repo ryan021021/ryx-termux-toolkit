@@ -226,7 +226,7 @@ function drawServer(server) {
   const boot = server.boot ? "Liga junto com o celular." : "Não liga junto com o celular.";
   const enter = !sshUp(server) ? [el("p", { class: "quiet", text: "Ninguém entra por SSH: o sshd não está no ar pelo supervisor." }), copyable("ryx server setup")]
     : server.address && server.user ? [el("p", { class: "quiet", text: "Para entrar, na mesma rede:" }), copyable(`ssh -p ${server.ssh_port} ${server.user}@${server.address}`)]
-      : [el("p", { class: "quiet", text: "Endereço na rede desconhecido." })];
+      : [el("p", { class: "quiet", text: server.mobile_only ? "Só nos dados móveis, ninguém entra por SSH. Ligue o Wi-Fi do celular." : "Endereço na rede desconhecido." })];
   return [el("p", { class: "say", text: `${count}${up}${boot}` }), ...enter];
 }
 

@@ -25,7 +25,8 @@ saída, que exige aparelho real. Elas seguem **não concluídas**.
    Primeiro simula e recebe o hash do plano (ADR-0002); confirmar manda esse hash, e se a tarefa mudou nada acontece. Config e
    módulos são relidos a cada pedido: módulo desligado ou config inválida fecham a ação como fecham o comando.
 5. **Sessão.** O endereço mostrado leva um token de 256 bits que vale um acesso; ele é trocado por um cookie `HttpOnly`,
-   `SameSite=Strict`, e some do endereço. Todo pedido confere `Host`; `Origin` é conferido quando vem e obrigatório em POST, que
+   `SameSite=Lax`, e some do endereço (com `Strict`, o Chrome do Android abria sem sessão quando outro app chamava o
+   endereço; visto no A15 em 31/12/2026). Todo pedido confere `Host`; `Origin` é conferido quando vem e obrigatório em POST, que
    também exige a prova contra CSRF. As comparações são em tempo constante.
 6. **Limites.** Corpo de 1 KiB, 10 s para o pedido inteiro chegar, 16 conexões, uma medida guardada por 15 s. Erro interno
    vira 500 sem detalhe, e nenhum pedido é registrado, porque o primeiro leva o token.

@@ -383,7 +383,10 @@ class PanelHandler(BaseHTTPRequestHandler):
         if self.server.use_entry(token):
             value = f"{self._cookie_name}={self.server.session}"
             age = f"; Max-Age={YEAR_S}" if self.server.lasting else ""
-            extra["Set-Cookie"] = f"{value}; Path=/; HttpOnly; SameSite=Strict{age}"
+            # Lax, e não Strict: no Android o Chrome trata o endereço aberto por outro app (o Termux
+            # ou o ícone) como vindo de fora, e com Strict a página abria sem sessão. O que lê ou
+            # grava confere a origem em `_check_source`, sem depender do cookie.
+            extra["Set-Cookie"] = f"{value}; Path=/; HttpOnly; SameSite=Lax{age}"
         else:
             self._check_session()
         self._send(HTTPStatus.SEE_OTHER, b"", "text/plain; charset=utf-8", extra)

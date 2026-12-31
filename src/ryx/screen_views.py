@@ -258,6 +258,10 @@ def _hero(app: Screen, columns: int, room: int) -> list[Line]:
         if "sshd" in up and server["address"] and server["user"]:
             enter = f"ssh -p {server['ssh_port']} {server['user']}@{server['address']}"
             lines.append([Span("Entrar: ", "quiet"), Span(enter, "info")])
+        elif "sshd" in up and server["mobile_only"]:
+            lines += text(
+                "Só nos dados móveis, ninguém entra por SSH. Ligue o Wi-Fi.", inner, "warn"
+            )
     elif server["status"] == "ok" and server["supported"]:
         lines += text("Instale antes: pkg install termux-services openssh", inner, "quiet")
     elif server["status"] != "ok":

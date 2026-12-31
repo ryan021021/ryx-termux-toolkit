@@ -32,6 +32,7 @@ SERVER = {
     "services": [service("sshd"), service("proxy", "FAILING"), service("cron", "STOPPED", False)],
     "uptime_s": 4000, "load_percent": None, "cores": 8, "disk_total_mb": 1000, "boot": True,
     "address": "192.168.0.9", "user": "u0", "ssh_port": 8022, "tip": None,
+    "mobile_only": False,
 }  # fmt: skip
 PEER = {"id": "ryx-a1", "name": "moto\x1b[2J", "state": "AUTHORIZED", "fingerprint": "x",
         "address": "192.168.0.8:8022", "presence": "ONLINE", "seen_seconds_ago": 5,
@@ -131,6 +132,13 @@ class PaintTest(ScreenCase):
 
     def test_medida_que_falta_aparece_como_desconhecida(self) -> None:
         self.assertIn("desconhecido", self.text(rows=120))
+
+    def test_so_com_dados_moveis_pede_o_wifi_em_vez_de_dar_endereco(self) -> None:
+        self.assertIn("ssh -p 8022 u0@192.168.0.9", self.text())
+        only_mobile = {**SERVER, "address": None, "mobile_only": True}
+        self.screen.state["server"] = only_mobile
+        self.assertIn("Ligue o Wi-Fi", self.text())
+        self.assertNotIn("ssh -p", self.text())
 
     def test_servico_caindo_vem_primeiro(self) -> None:
         self.screen.go(1)

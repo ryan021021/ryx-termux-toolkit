@@ -21,6 +21,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
   mesmo Wi-Fi, com um cartão para trocar as chaves e um `sshd` temporário. Em aparelho, ainda NOT RUN.
 
 ### Corrigido
+- O painel abria com "Sessão inválida" no Chrome do Android quando chamado pelo Termux ou pelo ícone. Visto no Galaxy A15.
+- O painel oferecia o endereço da operadora como se fosse da rede de casa; agora pede para ligar o Wi-Fi.
+- `scripts/mutar.py` confundia dois mutantes gravados no mesmo segundo.
 - `ryx doctor` e `ryx server status` não travam mais quando um `Include` do sshd aponta para um FIFO.
 - `ryx node pair` rodado com `PYTHONPATH=src`, como o README ensina, era recusado: caminho relativo em `PYTHONPATH` e
   `RYX_HOME` agora vai absoluto para o `authorized_keys`.

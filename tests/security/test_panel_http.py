@@ -114,7 +114,7 @@ class SessionTest(PanelServerCase):
         status, headers, body = self.ask("GET", path, session=False)
         self.assertEqual((status, headers["Location"], body), (303, "/", b""))
         cookie = headers["Set-Cookie"]
-        for flag in ("HttpOnly", "SameSite=Strict", "Path=/"):
+        for flag in ("HttpOnly", "SameSite=Lax", "Path=/"):
             self.assertIn(flag, cookie.split("; "))
         self.assertNotIn(path.split("=", 1)[1], cookie)
         jar = {"Cookie": cookie.split(";")[0]}
@@ -528,7 +528,7 @@ class AppTest(PanelServerCase):
         token = panel_app.invite(self.ctx.paths).partition("token=")[2]
         status, headers, _ = self.ask("GET", f"/?token={token}", session=False)
         self.assertEqual(status, 303)
-        for part in ("HttpOnly", "SameSite=Strict", "Max-Age="):
+        for part in ("HttpOnly", "SameSite=Lax", "Max-Age="):
             self.assertIn(part, headers["Set-Cookie"])
         self.assertEqual(self.ask("GET", f"/?token={token}", session=False)[0], 401)
         self.assertEqual(self.ask("GET", "/api/state")[0], 200)
