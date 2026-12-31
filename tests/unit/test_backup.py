@@ -8,10 +8,12 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
+from ryx import accounts, agents, personas
 from ryx import backup as backup_module
 from ryx.backup import (
     BackupError,
     create_backup,
+    everyday,
     list_backups,
     prune_backups,
     restore_backup,
@@ -98,6 +100,27 @@ class BackupTest(unittest.TestCase):
                 self.assertEqual(result.files, 1)
                 self.assertTrue(any("chave privada" in note for note in result.skipped))
         self.assertEqual(create_backup(self.paths, [mesh_dir, key], NOW).files, 2)
+
+    def test_backup_de_sempre_leva_os_agentes_e_deixa_as_senhas(self):
+        state, env = self.paths.state_dir, self.paths.config_dir / "projetos"
+        kept = [
+            write(self.paths.config_dir / "config.toml", ""),
+            write(agents.path_of(self.paths), "{}"),
+            write(agents.answers_folder(self.paths, "resumo") / "1.md", "resposta"),
+        ]
+        for secret in (
+            accounts.secret_path(self.paths),
+            personas.path_of(self.paths),
+            state / "bot.json",
+            env / "loja.json",
+        ):
+            write(secret, "SENHA")
+        with tarfile.open(create_backup(self.paths, everyday(self.paths), NOW).archive) as tar:
+            manifest = json.load(tar.extractfile("manifest.json"))
+            self.assertEqual(len(tar.getnames()), len(kept) + 1)
+        names = sorted(Path(entry["rel"]).name for entry in manifest["files"])
+        self.assertEqual(names, sorted(path.name for path in kept))
+        self.assertEqual(create_backup(self.paths, [env], NOW).files, 1)  # pedida pelo nome
 
     def test_arquivo_de_backup_fica_com_modo_0600(self):
         archive = create_backup(self.paths, [self.a], NOW).archive

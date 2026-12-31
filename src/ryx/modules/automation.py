@@ -17,7 +17,7 @@ from dataclasses import dataclass, fields
 from typing import Any
 
 from ryx import boot, capabilities
-from ryx.backup import BackupError, create_backup, prune_backups
+from ryx.backup import BackupError, create_backup, everyday, prune_backups
 from ryx.modules import UserError, add_apply_flags, report
 from ryx.modules.diagnostics import run_checks as doctor_checks
 from ryx.modules.shell import write_atomic
@@ -120,7 +120,7 @@ def _doctor(ctx: Context) -> int:
 
 def _backup_config(ctx: Context) -> int:
     try:
-        result = create_backup(ctx.paths, [ctx.paths.config_dir, ctx.paths.state_file])
+        result = create_backup(ctx.paths, everyday(ctx.paths))
     except BackupError as exc:
         raise UserError(str(exc)) from exc
     ctx.out(f"backup criado: {result.archive} ({result.files} arquivo(s))")
@@ -150,7 +150,7 @@ ROUTINES = {
         ),
         Routine(
             "backup-config",
-            "backup da config e do estado do ryx",
+            "backup da config e dos agentes do ryx",
             Risk.REVERSIBLE,
             _backup_config,
             validate_budget(

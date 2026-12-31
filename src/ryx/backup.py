@@ -37,6 +37,10 @@ MAX_FILES = 50_000
 MAX_RUN_BYTES = 32 * 1024 * 1024  # cabem o manifesto e 50 mil cabeçalhos de 512 bytes seguidos
 MAX_SIDECAR_BYTES = 4096
 MAX_MESSAGE = 8000
+LEFT_OUT = (
+    "ficam fora: contas de IA, bots e variáveis de projeto (têm senha), e os seus arquivos e o "
+    "código dos projetos (use --path)"
+)
 READ_ERRORS = (tarfile.TarError, EOFError, zlib.error, gzip.BadGzipFile)
 # Com dir_fd dá para gravar sem seguir link que apareça no meio do caminho. O Windows não tem.
 FOLLOWS_NO_LINK = (
@@ -145,7 +149,7 @@ def _logical_name(path: Path, home: Path) -> str:
     return str(PurePosixPath(prefix, *[re.sub(r"[:\\]", "_", p) for p in parts]))
 
 
-def _collect(sources: list[Path], node_key: Path) -> tuple[list[Path], list[str]]:
+def _collect(sources: list[Path], node_key: Path, env_dir: Path) -> tuple[list[Path], list[str]]:
     """Arquivos a salvar, sem repetir o mesmo arquivo (mesmo caminho resolvido) e sem links.
 
     A chave privada do nó só entra se for pedida pelo nome, nunca de carona numa pasta.
@@ -171,6 +175,8 @@ def _collect(sources: list[Path], node_key: Path) -> tuple[list[Path], list[str]
                     skipped.append(f"{item}: link simbólico")
                 elif item.resolve() == node_key:
                     skipped.append(f"{item}: chave privada do nó (só entra pedida pelo nome)")
+                elif item.is_file() and item.resolve().parent == env_dir != source.resolve():
+                    skipped.append(f"{item}: variáveis de projeto (só entram com --path na pasta)")
                 elif item.is_file():
                     add(item)
                 elif not item.is_dir():
@@ -247,8 +253,23 @@ def _write_archive(fd: int, files: list[Path], home: Path) -> None:
         flush_to_disk(raw)
 
 
+def _found(paths: Paths, sources: list[Path]) -> tuple[list[Path], list[str]]:
+    env_dir = (paths.config_dir / "projetos").resolve()
+    return _collect(sources, mesh_files(paths).key.resolve(), env_dir)
+
+
+def everyday(paths: Paths) -> list[Path]:
+    """O que o backup guarda sem ninguém pedir. O que tem senha fica fora: LEFT_OUT."""
+    agents = (paths.state_dir / "agentes.json", paths.data_dir / "agentes")
+    return [paths.config_dir, paths.state_file, *(path for path in agents if path.exists())]
+
+
+def anything(paths: Paths, sources: list[Path]) -> bool:
+    return bool(_found(paths, sources)[0])
+
+
 def create_backup(paths: Paths, sources: list[Path], now: datetime | None = None) -> BackupResult:
-    files, skipped = _collect(sources, mesh_files(paths).key.resolve())
+    files, skipped = _found(paths, sources)
     if not files:
         raise BackupError("nada para salvar: nenhuma das origens tem arquivo")
     if len(files) > MAX_FILES:

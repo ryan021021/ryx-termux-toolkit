@@ -49,7 +49,7 @@ ryx server setup                # simula: SSH só com chave e sshd sempre de pé
 ryx server list                 # seus serviços: no ar, parado ou caindo
 ryx bot setup                   # simula: bot do Telegram que só responde a você
 ryx panel                       # painel no navegador do próprio aparelho
-ryx backup create --apply       # backup da config e do estado
+ryx backup create --apply       # backup da config e dos agentes
 ryx backup verify <arquivo>     # confere manifesto e SHA-256
 ryx automation list             # rotinas fechadas: doctor, backup-config, prune-backups
 ryx ai check                    # quais CLIs de IA existem e se há chave (nunca mostra a chave)

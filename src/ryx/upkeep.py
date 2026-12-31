@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from ryx import files, processes
-from ryx.backup import BackupError, create_backup, prune_backups
+from ryx.backup import BackupError, create_backup, everyday, prune_backups
 from ryx.modules import UserError
 from ryx.paths import Paths
 from ryx.scheduler import Facts
@@ -129,7 +129,7 @@ def run_nightly(paths: Paths, keep: int, facts: Facts, now: float) -> str | None
         return None
     save_state(nightly_path(paths), {**nightly(paths), "tried": int(now)})
     try:
-        made = create_backup(paths, [paths.config_dir, paths.state_dir / "state.json"])
+        made = create_backup(paths, everyday(paths))
         prune_backups(paths, keep)
     except (BackupError, OSError) as exc:
         return f"O backup do dia não deu certo: {exc}"

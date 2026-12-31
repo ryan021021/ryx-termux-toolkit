@@ -130,7 +130,7 @@ _ALL = (
     Action("doctor", "Manutenção", "diagnostics", "Diagnóstico completo",
            "Confere ambiente, disco, memória, config e processos.", ("doctor",)),
     Action("backup.create", "Manutenção", None, "Fazer backup",
-           "Guarda a config e o estado do ryx num arquivo com soma de verificação.",
+           "Guarda a config e os agentes num arquivo com soma de verificação.",
            ("backup", "create"), writes=True, timeout_s=600),
     Action("backup.verify", "Manutenção", None, "Conferir um backup",
            "Relê o arquivo inteiro e compara cada soma.", ("backup", "verify", "{archive}"),

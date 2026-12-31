@@ -425,7 +425,7 @@ dialog::backdrop { background: color-mix(in srgb, var(--obsidian) 78%, transpare
   .top { position: static; justify-content: flex-end; background: none; }
   .search { flex: none; width: 2.75rem; margin: 0; padding: 0; justify-content: center; border-color: transparent; background: transparent; color: var(--text); }
   .search span, .search kbd, #medido { display: none; }
-  .busy { max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .busy:not([hidden]) { display: block; max-width: 9rem; padding: .5rem .75rem; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
   .tabs { position: fixed; inset: auto 0 0; z-index: 3; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); padding-bottom: env(safe-area-inset-bottom, 0px); border-top: 1px solid var(--line); background: var(--bg); }
   .tabs a { position: relative; display: flex; flex-direction: column; justify-content: center; gap: .125rem; min-height: 4rem; padding: 0; border: 0; border-radius: 0; color: var(--text-quiet); font-size: .75rem; }
   .tabs a[aria-current] { color: var(--text); box-shadow: inset 0 3px var(--accent); }

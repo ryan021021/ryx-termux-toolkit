@@ -258,6 +258,12 @@ class ErrosSemTracebackTest(CliTestCase):
         self.assertIn("ignorado: ", out)
         self.assertIn("state.json: não existe", out)
 
+    def test_simulacao_nao_promete_backup_do_que_nao_existe(self):
+        for extra in ((), ("--apply",)):
+            code, _, err = self.ryx("backup", "create", *extra)
+            self.assertEqual(code, 1)
+            self.assertIn("nada para salvar", err)
+
     def test_path_explicito_existente_entra_no_backup(self):
         extra = write(self.root / "extra.txt", "dados")
         code, out, _ = self.ryx("backup", "create", "--apply", "--path", str(extra))
