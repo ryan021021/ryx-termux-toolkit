@@ -300,11 +300,11 @@ class ServeTest(RunitCase):
             mock.patch.object(server, "runit", lambda _c, _s=None: self.unit),
             mock.patch.object(cli.store, "Store", lambda: real(apt, lambda n: f"/bin/{n}")),
             mock.patch.object(cli, "healthy", lambda _app: self.answer),
-            mock.patch.object(server, "port_open", lambda _port: self.busy),
+            mock.patch.object(server, "port_open", lambda port: port in self.busy),
         ):
             patch.start()
             self.addCleanup(patch.stop)
-        self.busy = False
+        self.busy: set[int] = set()
 
     def serve(self, app, apply=True, yes=True, action="serve"):
         self.lines.clear()
@@ -354,16 +354,117 @@ class ServeTest(RunitCase):
 
         with mock.patch.object(cli, "_pkg", side_effect=pkg) as run:
             self.assertIn("depois sobe em 127.0.0.1:5001", install("dufs", yes=False)[1])
-            self.busy = True
-            with self.assertRaisesRegex(UserError, "já está em uso"):  # antes de baixar
-                install("dufs")
-            self.busy = False
             with self.assertRaisesRegex(UserError, "não tem página"):
                 install("micro")
             run.assert_not_called()
             self.assertEqual((install("dufs")[0], run.call_count), (0, 1))
             self.assertEqual(self.unit.info("dufs").state, "RUNNING")
             self.assertEqual((install("dufs")[0], run.call_count), (0, 1))  # já estava
+
+    def test_porta_de_outro_programa_leva_o_app_para_uma_livre(self):
+        self.busy = {5001}
+        self.assertIn("já é de outro programa", self.serve("dufs", yes=False)[1])
+        self.assertEqual(store.ports(self.ctx.paths), {})
+        out = self.serve("dufs")[1]
+        port = store.ports(self.ctx.paths)["dufs"]
+        self.assertIn(port, store.SPARE)
+        self.assertIn(f"127.0.0.1:{port}", out)
+        self.assertIn(f"--port {port} ", (self.unit.root / "dufs" / "run").read_text())
+        rows = {x["id"]: x for x in store.overview({"dufs"}, {}, chosen={"dufs": port})}
+        self.assertEqual(rows["dufs"]["url"], f"http://localhost:{port}")
+        self.busy = set()  # o outro fechou: o app continua onde estava
+        self.unit.remove("dufs")
+        self.serve("dufs")
+        self.assertEqual(store.ports(self.ctx.paths), {"dufs": port})
+
+    def test_porta_presa_na_config_nao_muda_sozinha(self):
+        self.apt.packages = "ii |forgejo\n"
+        app = store.CATALOGUE["forgejo"]
+        self.busy = {app.web.port}
+        self.serve("forgejo")
+        port = store.ports(self.ctx.paths)["forgejo"]
+        ini = store.data_dir(app, self.ctx.paths.home) / "app.ini"
+        self.assertIn(f"HTTP_PORT = {port}\n", ini.read_text())
+        self.unit.remove("forgejo")
+        self.busy = {port}
+        with self.assertRaisesRegex(UserError, "config"):
+            self.serve("forgejo")
+
+    def test_porta_anotada_estranha_e_ignorada(self):
+        place = self.ctx.paths.state_dir / "loja.json"
+        place.parent.mkdir(parents=True, exist_ok=True)
+        for bad in ("", "[]", '{"ports": 3}', '{"ports": {"dufs": 22, "x": 8701, "caddy": "a"}}'):
+            place.write_text(bad)
+            self.assertEqual(store.ports(self.ctx.paths), {})
+
+    def test_pacote_que_traz_servico_com_o_mesmo_nome_nao_atrapalha(self):
+        self.apt.packages = "ii |transmission\n"
+        theirs = self.unit.root / "transmission"
+        theirs.mkdir()
+        (theirs / "run").write_text("#!/bin/sh\n")
+        self.assertEqual(self.serve("transmission")[0], 0)
+        self.assertEqual(self.unit.info("transmission-ryx").state, "RUNNING")
+        self.assertEqual((theirs / "run").read_text(), "#!/bin/sh\n")
+        self.assertEqual(store.by_service("transmission-ryx").id, "transmission")
+
+    def outsider(self, fails=False):
+        """Instala o Node-RED com um npm de mentira. Devolve (código, saída)."""
+
+        def build(paths, app_id, item, _run, _prefix):
+            if fails:
+                raise UserError("o npm não instalou")
+            place = cli.outside.root(paths) / f".novo-{app_id}-x"
+            place.mkdir(parents=True)
+            sheet = {"version": item.version, "python": cli.outside._python()}
+            (place / cli.outside.RECEIPT).write_text(json.dumps(sheet))
+            return place
+
+        self.lines.clear()
+        args = argparse.Namespace(
+            action="install", app="node-red", serve=True, apply=True, yes=True
+        )
+        with (
+            mock.patch.object(cli.outside, "build", side_effect=build),
+            mock.patch.object(cli, "_pkg") as pkg,
+        ):
+            code = cli.run(args, self.ctx)
+        self.packed = [call.args[1:] for call in pkg.call_args_list]
+        return code, "\n".join(self.lines)
+
+    def test_programa_de_fora_instala_sobe_e_sai(self):
+        code, out = self.outsider()
+        self.assertEqual((code, self.unit.info("node-red").state), (0, "RUNNING"), out)
+        self.assertEqual(self.packed, [("install", "-y", "nodejs", "npm")])
+        folder = store.data_dir(store.CATALOGUE["node-red"], self.ctx.paths.home)
+        self.assertIn("uiPort: 1880", (folder / "settings.js").read_text())
+        self.assertIn("respondeu", self.serve("node-red")[1])
+        self.serve("node-red", action="remove")
+        self.assertEqual((self.unit.names(), store.programs(self.ctx.paths)), ([], {}))
+        self.assertTrue((folder / "settings.js").exists())
+
+    def test_versao_nova_que_nao_responde_volta_com_os_dados(self):
+        self.outsider()
+        paths, app = self.ctx.paths, store.CATALOGUE["node-red"]
+        sheet = cli.outside.root(paths) / "node-red" / cli.outside.RECEIPT
+        sheet.write_text('{"version": "5.0.0"}')
+        note = store.data_dir(app, paths.home) / "fluxos.json"
+        note.write_text("antes")
+        self.assertIn("node-red", store.programs(paths))
+
+        def answer(_app):
+            note.write_text("mudado pela nova")
+            return False
+
+        with (
+            mock.patch.object(cli, "healthy", side_effect=answer),
+            self.assertRaisesRegex(UserError, "voltei a anterior"),
+        ):
+            self.outsider()
+        self.assertEqual(cli.outside.version(paths, "node-red"), "5.0.0")
+        self.assertEqual(note.read_text(), "antes")
+        self.assertEqual(self.unit.info("node-red").state, "RUNNING")
+        self.assertEqual(self.outsider()[0], 0)
+        self.assertEqual(cli.outside.version(paths, "node-red"), app.outside.version)
 
     def test_copia_e_volta_param_e_ligam_o_app(self):
         def ask(action, **more):
@@ -418,9 +519,6 @@ class ServeTest(RunitCase):
             self.serve("syncthing")
         with self.assertRaisesRegex(UserError, "não tem página"):
             self.serve("micro")
-        self.busy = True
-        with self.assertRaisesRegex(UserError, "já está em uso"):
-            self.serve("dufs")
         self.assertEqual(self.unit.names(), [])
 
 

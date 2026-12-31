@@ -212,10 +212,11 @@ def probe(ctx: Context, name: str, unit: services.Runit) -> str | None:
             if item["service"] == name and item["web"] and not server.port_open(item["port"]):
                 return f"porta {item['port']}"
         return None
-    app = store.CATALOGUE.get(name)
-    if app is None or app.web is None:
+    app = store.by_service(name)
+    if app is None:
         return None
-    return None if healthy(app, 0) else f"porta {app.web.port}"
+    app = store.here(app, store.ports(ctx.paths))
+    return None if healthy(app, 0) else f"porta {app.web.port if app.web else 0}"
 
 
 def eyes(ctx: Context) -> guard.Eyes:

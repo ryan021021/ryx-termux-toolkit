@@ -47,6 +47,7 @@ from ryx import (
     mesh,
     mesh_help,
     mesh_tasks,
+    outside,
     panel_actions,
     phones,
     processes,
@@ -802,13 +803,16 @@ class Service:
 
     def store_state(self) -> Section:
         ctx, flags = self._module("store")
-        shop = store.Store()
-        items = store.overview(shop.installed(), self._states(ctx, flags))
+        installed, late = store.Store().installed(), store.programs(ctx.paths)
+        if installed is not None:
+            installed |= set(late)
+        ports = store.ports(ctx.paths)
+        items = store.overview(installed, self._states(ctx, flags), late, ports)
         ready = shutil.which("pkg") is not None
         return clean(
             {
                 "items": items,
-                "kits": store.kits(shop.installed()),
+                "kits": store.kits(installed),
                 "ready": ready,
                 "auto": upkeep.nightly(ctx.paths, upkeep.UPDATE)["on"],
             }
@@ -816,8 +820,15 @@ class Service:
 
     def store_info(self, name: str) -> Section:
         ctx, _flags = self._module("store")
-        found = store.Store().info(store.package_name(name))
         app = store.CATALOGUE.get(name) or store.by_package(name)
+        if app is not None and app.outside:
+            item = app.outside
+            found: dict[str, Any] = {
+                "version": item.version, "about": app.about, "keeper": None, "site": item.site,
+                "mb": app.mb, "download_mb": None, "depends": [], "tried": item.day,
+            }  # fmt: skip
+        else:
+            found = store.Store().info(store.package_name(name))
         if app is not None and app.web is not None:
             found["data"] = {
                 **appdata.overview(ctx.paths, app.id),
@@ -827,11 +838,17 @@ class Service:
 
     def store_updates(self) -> Section:
         """Monta a atualização sem baixar nada. Fica guardada um tempo: o apt demora no celular."""
-        self._module("store")
+        ctx, _flags = self._module("store")
 
         def read() -> Section:
             found = store.Store().updates()
             rows = [{"name": n, "from": a, "to": b} for n, a, b in found.versions]
+            for app_id, why in store.programs(ctx.paths).items():
+                if why:
+                    app = store.CATALOGUE[app_id]
+                    new = app.outside.version if app.outside else None
+                    old = outside.version(ctx.paths, app_id)
+                    rows.append({"name": app.name, "from": old, "to": new})
             return {"items": rows, "adds": list(found.adds), "drops": list(found.drops)}
 
         return clean(self._cached("updates", read))

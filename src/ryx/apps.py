@@ -9,6 +9,9 @@ from urllib.parse import urlsplit
 
 RE_ID = re.compile(r"^[a-z][a-z0-9-]{2,31}$")
 RE_PKG = re.compile(r"^[a-z0-9][a-z0-9+.-]*$")
+RE_REGISTRY = re.compile(r"(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*")
+RE_EXACT = re.compile(r"[0-9]+(\.[0-9]+)+([.+-]?[a-z0-9]+)*")
+REGISTRIES = ("npm", "pypi")
 RE_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 RE_ROUTE = re.compile(r"/[a-z0-9_-]+(/[a-z0-9_-]+)*")
 
@@ -54,7 +57,7 @@ def validate_manifest(manifest: object) -> list[str]:
 
     # Campo kind e campos permitidos na raiz
     kind = manifest.get("kind")
-    if kind == "termux-pkg":
+    if kind == "termux-pkg" or kind in REGISTRIES:
         allowed_root = ROOT_COMMON_FIELDS | {"package"}
     elif kind == "download":
         allowed_root = ROOT_COMMON_FIELDS | {"source"}
@@ -92,6 +95,14 @@ def validate_manifest(manifest: object) -> list[str]:
             errors.append(f"package inválido para termux-pkg: '{pkg}'")
         if "source" in manifest:
             errors.append("campo 'source' não é permitido para kind 'termux-pkg'")
+    elif kind in REGISTRIES:  # ADR-0031: nome no registro e versão exata, nunca faixa
+        pkg = manifest.get("package")
+        if not isinstance(pkg, str) or not RE_REGISTRY.fullmatch(pkg):
+            errors.append(f"package inválido para {kind}: '{pkg}'")
+        if not isinstance(version, str) or not RE_EXACT.fullmatch(version):
+            errors.append(f"{kind} pede a versão exata, não '{version}'")
+        if "source" in manifest:
+            errors.append(f"campo 'source' não é permitido para kind '{kind}'")
     elif kind == "download":
         if "package" in manifest:
             errors.append("campo 'package' não é permitido para kind 'download'")
@@ -188,8 +199,10 @@ def validate_manifest(manifest: object) -> list[str]:
             if s_key not in {"name", "run"}:
                 errors.append(f"campo desconhecido em service: '{s_key}'")
         svc_name = service.get("name")
-        if svc_name != app_id:
-            errors.append(f"service.name ('{svc_name}') deve ser igual ao id do app ('{app_id}')")
+        if svc_name not in (app_id, f"{app_id}-ryx"):  # o segundo, se o pacote já usa o primeiro
+            errors.append(
+                f"service.name ('{svc_name}') deve ser o id do app ('{app_id}'), ou ele com -ryx"
+            )
         run_cmd = service.get("run")
         if not isinstance(run_cmd, list) or not run_cmd:
             errors.append("service.run deve ser uma lista não vazia de argumentos")

@@ -30,6 +30,7 @@ SEAL = "# ryx-sha256: "
 TAI64_UNIX = 2**62 + 10  # como o runit conta: o segundo zero do Unix em TAI64
 SV_TIMEOUT_S = 20.0
 SETTLE_S = 2.0  # programa que morre ao abrir morre antes disso
+FORCE_S = 15  # segundo prazo, antes de encerrar à força
 RETRY_PAUSE_S = 10  # sem a pausa, o runit religa a cada segundo e gasta a bateria
 MAX_ARGS, MAX_ARG_CHARS = 64, 1024
 MAX_LISTED = 64
@@ -234,19 +235,41 @@ class Runit:
             return self.info(name)
         self.ensure_supervisor()
         self._wait_known(name)
+        before = self.info(name).pid
         code, out = self._sv("-w", str(RETRY_PAUSE_S + 3), action, name)
         if action == "stop":
             found = self.info(name)
             if found.state != STOPPED:
+                found = self._force(name)
+            if found.state != STOPPED:
                 raise UserError(f"{name} não parou: {printable(out, 200)}")
             return found
         first = self.info(name)
+        if action == "restart" and before is not None and first.pid == before:
+            self._force(name)  # não fechou para reabrir
+            code, out = self._sv("-w", str(RETRY_PAUSE_S + 3), "start", name)
+            first = self.info(name)
         self._sleep(SETTLE_S)
         found = self.info(name)
         if code != 0 or found.state != RUNNING or found.pid != first.pid:
             if action == "start":  # não fica tentando sem parar; o restart de algo que servia, sim
                 self._sv("down", name)
             raise UserError(f"{name} não ficou de pé; veja o motivo com: ryx server logs {name}")
+        return found
+
+    def _force(self, name: str) -> ServiceInfo:
+        """Mais um prazo para fechar e, por fim, à força. Só o que o ryx pôs no ar."""
+        if not self.managed(name):
+            return self.info(name)
+        self._sv("-w", str(FORCE_S), "stop", name)
+        found = self.info(name)
+        if found.state != STOPPED:
+            self._sv("kill", name)
+            for _ in range(5):
+                self._sleep(1)
+                found = self.info(name)
+                if found.state == STOPPED:
+                    break
         return found
 
     def _wait_known(self, name: str) -> None:

@@ -17,6 +17,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 - Loja (`ryx store`): vitrine de apps do Termux e busca nos demais pacotes, com o plano do apt antes de instalar.
 - Loja: um toque instala e põe no ar, o peso inclui as dependências, desinstalar tira do ar antes, e os dados de cada app têm
   cópia e volta (`store copy`, `copies`, `restore`, ADR-0030). Entram SFTPGo, Shiori e outros oito.
+- Loja aberta ao npm e ao PyPI, só com versão fixa já aberta num celular e sem script de instalação (ADR-0031): OpenClaw, Node-RED,
+  Qwen Code, Gemini CLI, Radicale, TiddlyWiki e gallery-dl. Atualização que não abre volta sozinha, com os dados.
+- Vitrine com destaques e prateleiras que rolam de lado.
 - Servidor: memória e processador de cada serviço na tela, e o aviso de memória baixa diz quem mais usa.
 - Agentes (`ryx agents`): IAs que rodam no aparelho na hora marcada, com teto por dia, sem computador ligado.
 - Git pelo painel (`ryx projects search`, `get`, `pull`, `serve`, `drop`): achar no GitHub, baixar sem rodar nada e pôr no ar.
@@ -29,6 +32,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
   mesmo Wi-Fi, com um cartão para trocar as chaves e um `sshd` temporário. Em aparelho, ainda NOT RUN.
 
 ### Corrigido
+- Loja: app cuja porta já é de outro programa vai para uma livre; Transmission, Mosquitto e Tor, que trazem serviço próprio, sobem;
+  e app que ignora o pedido de parar, como o Grafana, é encerrado e desinstala. Achado abrindo os 22 no Galaxy A15.
 - Publicar projeto Python no Termux: o Python de lá vem sem o pip embutido, e criar o ambiente falhava. Agora usa o do sistema.
 - O ícone do painel, criado pelo Chrome, abria a página de volta do login de outros programas, e o Codex mostrava erro mesmo ligado.
 - O painel abria com "Sessão inválida" no Chrome do Android quando chamado pelo Termux ou pelo ícone. Visto no Galaxy A15.

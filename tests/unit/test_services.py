@@ -39,6 +39,10 @@ class FakeSv:
             return 1, f"warning: {name}: unable to open supervise/ok: file does not exist"
         if not (self.root / name).is_dir():
             return 1, f"fail: {name}: unable to change to service directory: file does not exist"
+        if action == "restart" and name in self.stuck and name in self.up:
+            return 1, f"timeout: run: {name}: (pid {self.up[name]}) 13s, got TERM"
+        if action == "kill":
+            self.up.pop(name, None)
         if action in ("start", "restart"):
             self.pid += 1
             self.up[name] = self.pid
@@ -104,8 +108,22 @@ class RunitTest(RunitCase):
         self.add()
         self.unit.act("site", "start")
         self.sv.stuck.add("site")
-        with self.assertRaisesRegex(UserError, "não parou"):
+        with (
+            mock.patch.object(self.unit, "managed", return_value=False),
+            self.assertRaisesRegex(UserError, "não parou"),
+        ):
             self.unit.act("site", "stop")
+        self.assertNotIn("kill", [call[-2] for call in self.sv.calls])
+
+    def test_programa_do_ryx_que_ignora_o_pedido_fecha_a_forca(self):
+        self.add()
+        old = self.unit.act("site", "start").pid
+        self.sv.stuck.add("site")
+        self.assertNotEqual(self.unit.act("site", "restart").pid, old)
+        self.assertEqual(self.unit.act("site", "stop").state, "STOPPED")
+        self.unit.act("site", "start")
+        self.unit.remove("site")
+        self.assertEqual(self.unit.names(), [])
 
     def test_liga_o_supervisor_se_estiver_fora(self):
         self.add()

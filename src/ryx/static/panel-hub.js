@@ -311,7 +311,7 @@ function appOrders(item, open) {
   if (!shop.ready) return [];
   if (!item.installed) return [item.serves ? doing("store.start", "Instalar e pôr no ar", { app: item.id }) : doing("store.install", "Instalar", { app: item.package })];
   const up = item.service === "RUNNING";
-  return [up && item.url ? out(item.url, "Abrir", "main") : null, item.serves && !up ? doing("store.serve", "Pôr no ar", { app: item.id }, "main") : null,
+  return [item.update ? doing("store.install", "Atualizar", { app: item.id }) : null, up && item.url ? out(item.url, "Abrir", "main") : null, item.serves && !up ? doing("store.serve", "Pôr no ar", { app: item.id }, "main") : null,
     item.serves ? (open ? null : press("Cuidar", () => openApp(item.id), "plain")) : doing("store.remove", "Desinstalar", { app: item.package }, "plain")];
 }
 
@@ -323,10 +323,10 @@ const appLink = (id) => {
 /** O que dá para fazer com um app instalado que fica no ar. */
 function careApp(item) {
   if (!shop.ready || !item.installed || !item.serves) return null;
-  const service = (latest?.server?.services || []).find((one) => one.name === item.id);
+  const service = (latest?.server?.services || []).find((one) => one.name === item.unit);
   const order = (action) => press(ORDER[action].button, () => { $("ficha").close(); orderService(service, action); }, null);
-  return el("section", {}, service ? el("p", { class: "meta" }, status(SERVICE[service.state] || UNKNOWN), uses(item.id)) : null, el("div", { class: "orders" }, service ? (service.state === "STOPPED" ? order("start") : [order("restart"), order("stop")]) : null,
-    service ? press("Registro", () => { $("ficha").close(); openLog(item.id); }, "plain") : null, doing("store.remove", "Desinstalar", { app: item.package }, "plain")));
+  return el("section", {}, service ? el("p", { class: "meta" }, status(SERVICE[service.state] || UNKNOWN), uses(item.unit)) : null, el("div", { class: "orders" }, service ? (service.state === "STOPPED" ? order("start") : [order("restart"), order("stop")]) : null,
+    service ? press("Registro", () => { $("ficha").close(); openLog(item.unit); }, "plain") : null, doing("store.remove", "Desinstalar", { app: item.package }, "plain")));
 }
 
 /** Os dados do app: quanto ocupam, a senha da primeira vez e as cópias. */
@@ -340,7 +340,7 @@ function appData(item, data) {
 
 function appCard(item, at) {
   const up = item.service === "RUNNING";
-  const said = item.installed ? (up ? "no ar" : "instalado") : `${number(item.mb)} MB`;
+  const said = item.installed ? (up ? "no ar" : item.update ? "tem versão nova" : "instalado") : `${number(item.mb)} MB`;
   return el("li", {}, tile(item.name, at),
     el("button", { type: "button", class: "about", "aria-label": `Sobre ${item.name}`, on: () => openApp(item.id) }, el("span", { class: "what", text: item.name }), el("span", { class: "meta", text: item.about })),
     el("p", { class: `size ${up ? "ok" : ""}`, text: said }), el("div", { class: "orders" }, appOrders(item)));
@@ -355,13 +355,15 @@ async function openApp(id) {
   const kept = el("section", {});
   sheet(item.name, el("p", { class: "say", text: item.about }), item.note ? el("p", { class: "why", text: item.note }) : null,
     item.start ? el("div", {}, note("Para abrir no terminal:"), copyable(item.start)) : null,
+    item.update ? note(`Versão nova: ${item.update}`) : null, item.ram ? note(`Usa uns ${number(item.ram)} MB de memória.`) : null,
     item.serves ? note(item.url ? `Abre no navegador, em ${item.address}, só neste celular.` : `Atende outros programas em ${item.address}, só neste celular.`) : null,
     el("div", { class: "orders" }, appOrders(item, true)), careApp(item), kept, more);
   try {
     const found = await ask(`/api/store/info?name=${encodeURIComponent(item.package)}`);
     kept.replaceChildren(...appData(item, found.data));
+    const origin = found.tried ? note(`Vem do ${item.from}, na versão que foi aberta num celular em ${found.tried.split("-").reverse().join("/")}. Nada do pacote executa durante a instalação.`) : null;
     more.replaceChildren(el("h3", { text: "Pacote" }), tiles([["Versão", found.version], ["Ocupa", known(found.mb) ? size(found.mb) : null], ["Baixa", known(found.download_mb) ? size(found.download_mb) : null]]),
-      ...[found.depends.length ? note(`Precisa de: ${found.depends.join(", ")}`) : null, found.keeper ? note(`Empacotado por ${found.keeper}`) : null,
+      ...[origin, found.depends.length ? note(`Precisa de: ${found.depends.join(", ")}`) : null, found.keeper ? note(`Empacotado por ${found.keeper}`) : null,
         web(found.site) ? el("p", {}, el("a", { href: found.site, target: "_blank", rel: "noreferrer", text: "Site do programa" })) : null].filter(Boolean));
   } catch (error) {
     more.replaceChildren(note(error.message));
@@ -382,6 +384,15 @@ function drawUpdates(now) {
     el("div", { class: "orders" }, doing("store.update", "Atualizar tudo", {}, "main"), daily))];
 }
 
+/** O que mais muda o celular num servidor, em destaque enquanto a pessoa não tem. */
+const STARS = [["openclaw", "Um assistente que não dorme"], ["ollama", "IA rodando aqui dentro"], ["node-red", "O celular trabalha por você"], ["navidrome", "A sua música, sem mensalidade"], ["forgejo", "O seu GitHub, em casa"], ["pocketbase", "O servidor do seu app"], ["radicale", "Agenda sem nuvem dos outros"]];
+function drawStars(items, groups) {
+  const stars = STARS.map(([id, say]) => [items.find((item) => item.id === id), say]).filter(([item]) => item && !item.installed).slice(0, 3);
+  return stars.length ? el("ul", { class: "stars" }, stars.map(([item, say]) => el("li", {}, tile(item.name, groups.indexOf(item.group)),
+    el("p", { class: "what", text: say }), el("p", { class: "why" }, el("b", { text: item.name }), `. ${item.about}`),
+    el("div", { class: "orders" }, appOrders(item), press("Saber mais", () => openApp(item.id), "plain"))))) : null;
+}
+
 function drawShop(list, now) {
   const groups = [...new Set(list.items.map((item) => item.group))];
   const words = plain(now.sought).split(/\s+/).filter(Boolean);
@@ -391,9 +402,13 @@ function drawShop(list, now) {
   const found = list.items.filter(fits);
   return [list.ready ? null : el("p", { class: "banner", text: "Aqui é só a vitrine: instalar funciona no Termux do celular." }),
     el("div", { class: "filters", role: "group", "aria-label": "Categorias" }, pick("", list.items.length), mine.length ? pick("Instalados", mine.length) : null, pick("Abrem no navegador", list.items.filter((item) => item.url).length), groups.map((name) => pick(name, list.items.filter((item) => item.group === name).length))),
+    ...(words.length || now.category ? [] : [drawStars(list.items, groups)]),
     ...groups.map((name, at) => {
       const items = found.filter((item) => item.group === name);
-      return items.length ? el("section", {}, el("h2", { text: name }), el("ul", { class: "apps" }, items.map((item) => appCard(item, at)))) : null;
+      if (!items.length) return null;
+      const all = items.length > 3 && !words.length && !now.category;
+      return el("section", {}, el("div", { class: "shelf-title" }, el("h2", { text: name }), all ? press("Ver todos", () => { category = name; paintHub(); $("achar-app").scrollIntoView(); }, "plain") : null),
+        el("ul", { class: all ? "apps shelf" : "apps", tabindex: all ? "0" : null, "aria-label": all ? `${name}: role para o lado` : null }, items.map((item) => appCard(item, at))));
     }),
     found.length ? null : el("p", { class: "quiet", text: "Nada na vitrine com esse nome." })];
 }

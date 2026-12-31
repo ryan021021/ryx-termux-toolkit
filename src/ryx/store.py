@@ -15,11 +15,15 @@ import re
 import secrets
 import shutil
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from ryx import outside
 from ryx.modules import UserError
+from ryx.outside import NPM, PYPI, Outside
+from ryx.paths import Paths
 from ryx.platform import run_status
+from ryx.state import save_state
 from ryx.text import printable
 
 PACKAGE_RE = re.compile(r"[a-z0-9][a-z0-9+.-]{0,63}")
@@ -40,7 +44,10 @@ Status = Callable[..., "tuple[int, str] | None"]
 
 @dataclass(frozen=True)
 class Web:
-    """Como o app fica no ar. `{home}`, `{data}` e `{prefix}` viram pastas deste aparelho."""
+    """Como o app fica no ar. `{home}`, `{data}` e `{prefix}` viram pastas deste aparelho.
+
+    `{port}` vira a porta em que ele ficou aqui: a da vitrine, ou outra se ela estava ocupada.
+    """
 
     port: int
     argv: tuple[str, ...]
@@ -51,6 +58,7 @@ class Web:
     files: tuple[tuple[str, str], ...] = ()  # escritos só na primeira vez; `{secret}` é sorteado
     setup: tuple[str, ...] = ()  # roda uma vez, antes de abrir
     made: str = ""  # o que `setup` deixa pronto; se já existe, ele não roda
+    wait: int = 20  # segundos até abrir; programa grande demora
 
 
 @dataclass(frozen=True)
@@ -63,29 +71,47 @@ class App:
     package: str = ""
     start: str = ""  # como abrir no terminal
     web: Web | None = field(default=None)
+    outside: Outside | None = None  # de fora do Termux; aí `package` é o próprio id
+    ram: int = 0  # MB em uso, medidos num celular; 0 se não medi
+    service: str = ""  # nome do serviço; outro que o id se o pacote já traz um com esse nome
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "package", self.package or self.id)
+        object.__setattr__(self, "service", self.service or self.id)
 
 
 AI, WEB, FILES = "Inteligência artificial", "Servidores e páginas", "Arquivos e mídia"
+BOTS = "Bots e automação"
 CODE, DATA, NET = "Programar", "Bancos de dados", "Rede"
 SHELL, FUN = "Terminal melhor", "Jogos e diversão"
 
+DAY = "2026-12-31"  # quando os programas de fora do Termux foram abertos num celular
 SECRET = "senha.txt"  # noqa: S105 — nome do arquivo, dentro da pasta do app
 
 
-def _forge(port: int) -> str:
-    """Config do Gitea e do Forgejo. O primeiro que se cadastra vira o administrador."""
-    return (
-        "RUN_MODE = prod\nWORK_PATH = {data}\n\n[server]\nPROTOCOL = http\nHTTP_ADDR = 127.0.0.1\n"
-        f"HTTP_PORT = {port}\nROOT_URL = http://localhost:{port}/\nDISABLE_SSH = true\n"
-        "OFFLINE_MODE = true\n\n[database]\nDB_TYPE = sqlite3\nPATH = {data}/banco.db\n\n"
-        "[security]\nINSTALL_LOCK = true\nSECRET_KEY = {secret}\n"
-    )
+# Config do Gitea e do Forgejo. O primeiro que se cadastra vira o administrador.
+FORGE = """RUN_MODE = prod
+WORK_PATH = {data}
+
+[server]
+PROTOCOL = http
+HTTP_ADDR = 127.0.0.1
+HTTP_PORT = {port}
+ROOT_URL = http://localhost:{port}/
+DISABLE_SSH = true
+OFFLINE_MODE = true
+
+[database]
+DB_TYPE = sqlite3
+PATH = {data}/banco.db
+
+[security]
+INSTALL_LOCK = true
+SECRET_KEY = {secret}
+"""
 
 
-def _drive(port: int) -> str:
+def _drive() -> str:
     """Config do SFTPGo: só a página, com o SFTP dele desligado."""
     share = "{prefix}/share/sftpgo"
     return json.dumps(
@@ -101,19 +127,52 @@ def _drive(port: int) -> str:
                 "templates_path": f"{share}/templates",
                 "static_files_path": f"{share}/static",
                 "openapi_path": f"{share}/openapi",
-                "bindings": [{"port": port, "address": "127.0.0.1"}],
+                "bindings": [{"port": "{port}", "address": "127.0.0.1"}],
             },
         },
         indent=2,
-    )
+    ).replace('"{port}"', "{port}")
 
+
+NODE_RED = """// Escrito pela loja do ryx na primeira vez; pode mudar à vontade.
+const fs = require("fs"), crypto = require("crypto");
+const hash = (text) => crypto.createHash("sha256").update(String(text)).digest();
+const password = () => fs.readFileSync(__dirname + "/senha.txt", "utf8").trim();
+const admin = { username: "admin", permissions: "*" };
+const enter = (name, typed) =>
+  name === "admin" && crypto.timingSafeEqual(hash(typed), hash(password())) ? admin : null;
+
+module.exports = {
+  uiHost: "127.0.0.1",
+  uiPort: {port},
+  credentialSecret: "{secret}",
+  adminAuth: {
+    type: "credentials",
+    users: (name) => Promise.resolve(name === "admin" ? admin : null),
+    authenticate: (name, typed) => Promise.resolve(enter(name, typed)),
+  },
+  telemetry: { enabled: false, updateNotification: false },
+};
+"""
+RADICALE = """# Escrito pela loja do ryx na primeira vez; pode mudar à vontade.
+[server]
+hosts = 127.0.0.1:{port}
+
+[auth]
+type = htpasswd
+htpasswd_filename = {data}/usuarios
+htpasswd_encryption = plain
+
+[storage]
+filesystem_folder = {data}/agenda
+"""
 
 FORGE_NOTE = "O primeiro cadastro vira o administrador: faça o seu assim que abrir."
 OPEN_NOTE = "Sem senha: qualquer app deste celular alcança. Não ponha na internet."
 
 APPS = (
     App("ollama", "Ollama", AI, "Baixa e roda modelos de IA no próprio celular.", 62,
-        start="ollama run qwen3:0.6b", web=Web(11434, ("env", "OLLAMA_HOST=127.0.0.1:11434",
+        start="ollama run qwen3:0.6b", web=Web(11434, ("env", "OLLAMA_HOST=127.0.0.1:{port}",
         "ollama", "serve"), note="Modelo grande esquenta o celular e gasta memória.")),
     App("llama-cpp", "llama.cpp", AI, "Motor leve para modelos GGUF, com o llama-server.", 30,
         start="llama-server --help"),
@@ -123,38 +182,58 @@ APPS = (
         start="opencode"),
     App("aichat", "AIChat", AI, "Conversa no terminal com muitos provedores de IA.", 11,
         start="aichat"),
+    App("qwen", "Qwen Code", AI, "Agente de programação do Qwen, que lê e muda o seu projeto.", 142,
+        start="qwen", outside=Outside(NPM, "@qwen-code/qwen-code", "0.35.1", DAY, "cli-entry.js",
+        "qwen")),
+    App("gemini-cli", "Gemini CLI", AI, "Agente de programação do Google. Usa a sua conta.", 123,
+        start="gemini", outside=Outside(NPM, "@google/gemini-cli", "0.74.1", DAY,
+        "bundle/gemini.js", "gemini")),
+    App("openclaw", "OpenClaw", BOTS, "Assistente ligado 24 horas, que atende no Telegram, no "
+        "WhatsApp e em outros.", 575, start="openclaw onboard", ram=530,
+        outside=Outside(NPM, "openclaw", "2026.12.25", DAY, "openclaw.mjs", "openclaw",
+        env=("OPENCLAW_STATE_DIR={data}", "OPENCLAW_CONFIG_PATH={data}/openclaw.json")),
+        web=Web(18789, ("{open}", "gateway", "run", "--allow-unconfigured", "--bind", "loopback",
+        "--port", "{port}", "--auth", "password", "--password-file", "{data}/senha.txt"),
+        "/healthz",
+        "Entre com a senha de ryx-apps/openclaw/senha.txt. Ele alcança o mesmo que o Termux.",
+        files=((SECRET, "{secret}"),), wait=180)),
+    App("node-red", "Node-RED", BOTS, "Liga serviços, sensores e avisos desenhando, sem "
+        "programar.", 131, ram=119, outside=Outside(NPM, "node-red", "5.0.12", DAY, "red.js"),
+        web=Web(1880, ("{open}", "--userDir", "{data}"), "/",
+        "Entre com admin e a senha que está em ryx-apps/node-red/senha.txt.",
+        files=((SECRET, "{secret}"), ("settings.js", NODE_RED)), wait=60)),
     App("dufs", "Dufs", WEB, "Manda e baixa arquivos do celular pelo navegador.", 4,
-        web=Web(5001, ("dufs", "--bind", "127.0.0.1", "--port", "5001", "--allow-upload",
+        web=Web(5001, ("dufs", "--bind", "127.0.0.1", "--port", "{port}", "--allow-upload",
         "--allow-search", "{data}"), note="Mostra só a pasta do app, em ryx-apps/dufs.")),
     App("syncthing", "Syncthing", WEB, "Sincroniza pastas entre seus aparelhos, sem nuvem.", 34,
-        web=Web(8384, ("syncthing", "serve", "--no-browser", "--gui-address=127.0.0.1:8384"),
+        web=Web(8384, ("syncthing", "serve", "--no-browser", "--gui-address=127.0.0.1:{port}"),
         "/rest/noauth/health", "Fala com os seus outros aparelhos pela rede.")),
     App("pocketbase", "PocketBase", WEB, "Banco, login e API prontos para o seu app.", 33,
-        web=Web(8090, ("pocketbase", "serve", "--http=127.0.0.1:8090", "--dir={data}/pb"),
+        web=Web(8090, ("pocketbase", "serve", "--http=127.0.0.1:{port}", "--dir={data}/pb"),
         "/api/health")),
     App("caddy", "Caddy", WEB, "Servidor de sites moderno.", 57,
-        web=Web(8085, ("caddy", "file-server", "--root", "{data}", "--listen", "127.0.0.1:8085",
+        web=Web(8085, ("caddy", "file-server", "--root", "{data}", "--listen", "127.0.0.1:{port}",
         "--browse"), note="Publica a pasta ryx-apps/caddy.")),
     App("darkhttpd", "darkhttpd", WEB, "O menor servidor de páginas que existe.", 1,
-        web=Web(8086, ("darkhttpd", "{data}", "--port", "8086", "--addr", "127.0.0.1"))),
+        web=Web(8086, ("darkhttpd", "{data}", "--port", "{port}", "--addr", "127.0.0.1"))),
     App("nginx", "nginx", WEB, "Servidor web e porta de entrada para outros.", 2),
     App("gitea", "Gitea", WEB, "Seu próprio GitHub, no celular.", 128,
         web=Web(3001, ("gitea", "web", "--config", "{data}/app.ini"), "/api/healthz", FORGE_NOTE,
-        files=(("app.ini", _forge(3001)),))),
+        files=(("app.ini", FORGE),))),
     App("forgejo", "Forgejo", WEB, "Seu próprio GitHub, mantido pela comunidade.", 123,
         web=Web(3002, ("forgejo", "web", "--config", "{data}/app.ini"), "/api/healthz", FORGE_NOTE,
-        files=(("app.ini", _forge(3002)),))),
+        files=(("app.ini", FORGE),))),
     App("gotify", "Gotify", WEB, "Central de avisos: seus programas mandam, você recebe.", 66,
-        web=Web(8091, ("env", "GOTIFY_SERVER_LISTENADDR=127.0.0.1", "GOTIFY_SERVER_PORT=8091",
+        web=Web(8091, ("env", "GOTIFY_SERVER_LISTENADDR=127.0.0.1", "GOTIFY_SERVER_PORT={port}",
         "GOTIFY_DEFAULTUSER_PASS_FILE={data}/senha.txt", "gotify"), "/health",
         "Entre com admin e a senha que está em ryx-apps/gotify/senha.txt.", folders=("data",),
         files=((SECRET, "{secret}"),))),
     App("mailpit", "Mailpit", WEB, "Caixa de e-mail de mentira, para testar os seus programas.", 26,
-        web=Web(8025, ("mailpit", "--listen", "127.0.0.1:8025", "--smtp", "127.0.0.1:1025",
+        web=Web(8025, ("mailpit", "--listen", "127.0.0.1:{port}", "--smtp", "127.0.0.1:1025",
         "--database", "{data}/mailpit.db", "--disable-version-check"), "/livez", OPEN_NOTE)),
     App("grafana", "Grafana", WEB, "Gráficos e painéis de qualquer medida.", 734,
         web=Web(3003, ("grafana", "server", "--homepath", "{prefix}/share/grafana",
-        "cfg:server.http_addr=127.0.0.1", "cfg:server.http_port=3003",
+        "cfg:server.http_addr=127.0.0.1", "cfg:server.http_port={port}",
         "cfg:paths.data={data}/dados",
         "cfg:paths.logs={data}/registros", "cfg:paths.plugins={data}/extras",
         "cfg:analytics.reporting_enabled=false", "cfg:analytics.check_for_updates=false"),
@@ -162,11 +241,11 @@ APPS = (
     App("sftpgo", "SFTPGo", WEB, "O seu Google Drive: arquivos por pessoa, com senha.", 85,
         web=Web(8092, ("sftpgo", "serve", "-c", "{data}", "--log-file-path="), "/healthz",
         "Ao abrir, crie o administrador; depois, em Users, crie quem vai guardar arquivos.",
-        folders=("arquivos",), files=(("sftpgo.json", _drive(8092)),))),
+        folders=("arquivos",), files=(("sftpgo.json", _drive()),))),
     App("shiori", "Shiori", WEB, "Guarda links e páginas para ler depois.", 41,
         web=Web(8093, ("shiori", "--storage-directory", "{data}", "server", "--address",
-        "127.0.0.1", "--port", "8093"), note="Entre com shiori e a senha gopher, e troque a senha "
-        "em Settings.")),
+        "127.0.0.1", "--port", "{port}"), note="Entre com shiori e a senha gopher, e troque a "
+        "senha em Settings.")),
     App("lighttpd", "lighttpd", WEB, "Servidor de páginas leve.", 1),
     App("haproxy", "HAProxy", WEB, "Divide as visitas entre vários servidores.", 6),
     App("goaccess", "GoAccess", WEB, "Lê o registro do seu site e mostra as visitas.", 2,
@@ -176,8 +255,21 @@ APPS = (
         start="mdbook --help"),
     App("miniflux", "Miniflux", WEB, "Leitor de notícias. Precisa do PostgreSQL.", 24),
     App("hugo", "Hugo", WEB, "Gera sites completos a partir de texto.", 63, start="hugo help"),
+    App("radicale", "Radicale", WEB, "Agenda e contatos seus, para usar em qualquer aparelho.", 13,
+        ram=33, outside=Outside(PYPI, "radicale", "3.9.4", DAY, "radicale"),
+        web=Web(5232, ("{open}", "--config", "{data}/config.ini"), "/.web/",
+        "Entre com admin e a senha que está em ryx-apps/radicale/senha.txt.",
+        files=((SECRET, "{secret}"), ("usuarios", "admin:{password}\n"),
+        ("config.ini", RADICALE)))),
+    App("tiddlywiki", "TiddlyWiki", WEB, "Caderno de notas, tarefas e diário que vira site.", 67,
+        ram=106, outside=Outside(NPM, "tiddlywiki", "5.4.1", DAY, "tiddlywiki.js"),
+        web=Web(8094, ("{open}", "{data}/caderno", "--listen", "host=127.0.0.1", "port={port}",
+        "credentials=../usuarios.csv", "readers=(authenticated)", "writers=(authenticated)"), "/",
+        "Entre com admin e a senha que está em ryx-apps/tiddlywiki/senha.txt.",
+        files=((SECRET, "{secret}"), ("usuarios.csv", "username,password\nadmin,{password}\n")),
+        setup=("{open}", "{data}/caderno", "--init", "server"), made="caderno")),
     App("navidrome", "Navidrome", FILES, "O seu Spotify, com as suas músicas.", 70,
-        web=Web(4533, ("navidrome", "--address", "127.0.0.1", "--port", "4533", "--musicfolder",
+        web=Web(4533, ("navidrome", "--address", "127.0.0.1", "--port", "{port}", "--musicfolder",
         "{data}/musicas", "--datafolder", "{data}/dados"), "/ping",
         "Ponha as músicas em ryx-apps/navidrome/musicas.", folders=("musicas", "dados"))),
     App("jellyfin-server", "Jellyfin", FILES, "O seu Netflix, com os seus vídeos.", 110),
@@ -189,14 +281,18 @@ APPS = (
     App("restic", "restic", FILES, "Backup criptografado e rápido.", 51, start="restic help"),
     App("yt-dlp", "yt-dlp", FILES, "Baixa vídeo e áudio de páginas da internet.", 11,
         "python-yt-dlp", "yt-dlp --help"),
+    App("gallery-dl", "gallery-dl", FILES, "Baixa álbuns e galerias inteiras da internet.", 9,
+        start="gallery-dl --help",
+        outside=Outside(PYPI, "gallery-dl", "1.32.23", DAY, "gallery_dl", "gallery-dl")),
     App("kiwix", "Kiwix", FILES, "Lê a Wikipédia inteira sem internet.", 1, "kiwix-tools",
         "kiwix-serve --help"),
     App("espeak", "eSpeak", FILES, "Lê texto em voz alta.", 25, start="espeak --help"),
     App("aria2", "aria2", FILES, "Baixador com várias conexões e torrent.", 3,
         start="aria2c --help"),
     App("transmission", "Transmission", FILES, "Baixa torrent e mostra tudo numa página.", 13,
+        service="transmission-ryx",
         web=Web(9091, ("transmission-daemon", "--foreground", "--config-dir", "{data}/config",
-        "--download-dir", "{data}/baixados", "--port", "9091", "--rpc-bind-address", "127.0.0.1",
+        "--download-dir", "{data}/baixados", "--port", "{port}", "--rpc-bind-address", "127.0.0.1",
         "--allowed", "127.0.0.1"), "/transmission/web/",
         "Os arquivos ficam em ryx-apps/transmission/baixados. Troca dados com outras pessoas.",
         folders=("config", "baixados"))),
@@ -245,7 +341,7 @@ APPS = (
     App("proot-distro", "Linux completo", CODE, "Instala Debian ou Ubuntu dentro do Termux.", 2,
         start="proot-distro list"),
     App("postgresql", "PostgreSQL", DATA, "Banco de dados completo.", 30,
-        web=Web(5432, ("postgres", "-D", "{data}/banco", "-h", "127.0.0.1", "-p", "5432", "-k",
+        web=Web(5432, ("postgres", "-D", "{data}/banco", "-h", "127.0.0.1", "-p", "{port}", "-k",
         "{data}"), note="Usuário ryx, senha em ryx-apps/postgresql/senha.txt.", page=False,
         files=((SECRET, "{secret}"),),
         setup=("initdb", "-D", "{data}/banco", "--username=ryx", "--auth-local=trust",
@@ -253,7 +349,7 @@ APPS = (
         made="banco/PG_VERSION")),
     App("mariadb", "MariaDB", DATA, "Banco compatível com o MySQL.", 193,
         web=Web(3306, ("mariadbd", "--datadir={data}/banco", "--bind-address=127.0.0.1",
-        "--port=3306", "--socket={data}/mariadb.sock"), page=False,
+        "--port={port}", "--socket={data}/mariadb.sock"), page=False,
         note="Para entrar: mariadb --socket ~/ryx-apps/mariadb/mariadb.sock",
         setup=("mariadb-install-db", "--datadir={data}/banco", "--skip-test-db"),
         made="banco/mysql")),
@@ -262,16 +358,16 @@ APPS = (
         start="duckdb --help"),
     App("usql", "usql", DATA, "Um terminal só para todo tipo de banco.", 66, start="usql --help"),
     App("redis", "Redis", DATA, "Memória rápida para filas e cache.", 4,
-        web=Web(6380, ("redis-server", "--bind", "127.0.0.1", "--port", "6380", "--dir", "{data}",
+        web=Web(6380, ("redis-server", "--bind", "127.0.0.1", "--port", "{port}", "--dir", "{data}",
         "--appendonly", "yes"), note=OPEN_NOTE, page=False)),
     App("valkey", "Valkey", DATA, "Continuação livre do Redis.", 5,
-        web=Web(6379, ("valkey-server", "--bind", "127.0.0.1", "--port", "6379", "--dir", "{data}",
-        "--appendonly", "yes"), note=OPEN_NOTE, page=False)),
+        web=Web(6379, ("valkey-server", "--bind", "127.0.0.1", "--port", "{port}", "--dir",
+        "{data}", "--appendonly", "yes"), note=OPEN_NOTE, page=False)),
     App("memcached", "Memcached", DATA, "Cache simples na memória.", 1,
-        web=Web(11211, ("memcached", "-l", "127.0.0.1", "-p", "11211", "-U", "0"), note=OPEN_NOTE,
+        web=Web(11211, ("memcached", "-l", "127.0.0.1", "-p", "{port}", "-U", "0"), note=OPEN_NOTE,
         page=False)),
     App("mosquitto", "Mosquitto", NET, "Central de mensagens para casa inteligente.", 1,
-        web=Web(1883, ("mosquitto", "-p", "1883"), page=False,
+        service="mosquitto-ryx", web=Web(1883, ("mosquitto", "-p", "{port}"), page=False,
         note="Assim só atende este celular. Para a casa toda, precisa de config com senha.")),
     App("frp", "frp", NET, "Leva um servidor seu para fora, pela sua própria máquina.", 38,
         start="frpc --help"),
@@ -279,9 +375,10 @@ APPS = (
         28, start="cloudflared tunnel --help"),
     App("wireguard-tools", "WireGuard", NET, "Ferramentas de VPN. O túnel usa o app do Android.", 1,
         start="wg help"),
-    App("tor", "Tor", NET, "Rede anônima, pela porta 9050.", 29,
-        web=Web(9050, ("tor", "--SocksPort", "127.0.0.1:9050", "--DataDirectory", "{data}/tor"),
-        note="Aponte o programa para o SOCKS em 127.0.0.1:9050.", page=False)),
+    App("tor", "Tor", NET, "Rede anônima para os seus programas.", 29,
+        service="tor-ryx",
+        web=Web(9050, ("tor", "--SocksPort", "127.0.0.1:{port}", "--DataDirectory", "{data}/tor"),
+        note="Aponte o programa para o SOCKS em 127.0.0.1:{port}.", page=False)),
     App("speedtest-go", "Teste de velocidade", NET, "Mede a sua internet no terminal.", 9,
         start="speedtest-go"),
     App("gping", "gping", NET, "Ping com gráfico.", 2, start="gping 1.1.1.1"),
@@ -338,12 +435,16 @@ KITS = {
     for kit in (
         Kit("ia", "IA no celular", "Modelos rodando aqui dentro e conversa no terminal.",
             ("ollama", "aichat")),
+        Kit("bots", "Bots 24 horas", "Um assistente e as suas automações, sempre no ar.",
+            ("openclaw", "node-red")),
         Kit("site", "Site no ar", "Páginas, banco com login e a saída para a internet.",
             ("caddy", "pocketbase", "cloudflared")),
         Kit("programar", "Programar", "Editor, Git em tela cheia, GitHub e JavaScript.",
             ("neovim", "lazygit", "gh", "nodejs-lts", "ripgrep", "fd")),
         Kit("midia", "Música e vídeo", "O seu Spotify, conversor e downloads.",
             ("navidrome", "ffmpeg", "transmission")),
+        Kit("pessoal", "Agenda e notas", "Compromissos, contatos e caderno, sem nuvem.",
+            ("radicale", "tiddlywiki")),
         Kit("casa", "Casa e avisos", "Mensagens da casa, avisos e pastas sincronizadas.",
             ("mosquitto", "gotify", "syncthing")),
         Kit("dados", "Bancos de dados", "Banco completo, cache e consultas.",
@@ -356,6 +457,10 @@ KITS = {
 
 def by_package(package: str) -> App | None:
     return next((app for app in APPS if app.package == package), None)
+
+
+def by_service(name: str) -> App | None:
+    return next((app for app in APPS if app.web and app.service == name), None)
 
 
 def find(app_id: str) -> App:
@@ -541,26 +646,73 @@ def data_dir(app: App, home: Path) -> Path:
     return home / "ryx-apps" / app.id
 
 
-def _prefix() -> str:
+# ---- a porta de cada app neste aparelho ---------------------------------------------------------
+
+SPARE = range(8700, 8800)  # quando a da vitrine já é de outro programa
+
+
+def ports(paths: Paths) -> dict[str, int]:
+    try:
+        data = json.loads((paths.state_dir / "loja.json").read_text(encoding="utf-8"))
+        saved = data["ports"].items()
+    except (OSError, ValueError, RecursionError, KeyError, TypeError, AttributeError):
+        return {}
+    return {key: port for key, port in saved if key in CATALOGUE and port in SPARE}
+
+
+def keep_port(paths: Paths, app: App) -> None:
+    saved = ports(paths)
+    if app.web and app.web.port in SPARE and saved.get(app.id) != app.web.port:
+        found = {**saved, app.id: app.web.port}
+        save_state(paths.state_dir / "loja.json", {"version": 1, "ports": found})
+
+
+def on_port(app: App, port: int) -> App:
+    if app.web is None:
+        return app
+    note = app.web.note.replace("{port}", str(port))
+    return replace(app, web=replace(app.web, port=port, note=note))
+
+
+def here(app: App, chosen: Mapping[str, int]) -> App:
+    """O app na porta em que ele ficou neste aparelho."""
+    return on_port(app, chosen.get(app.id, app.web.port)) if app.web else app
+
+
+def tied(app: App, home: Path) -> bool:
+    """A config já escrita traz a porta? Aí ela não pode mais mudar sozinha."""
+    files = app.web.files if app.web else ()
+    return any("{port}" in text and (data_dir(app, home) / name).exists() for name, text in files)
+
+
+def prefix() -> str:
     return os.environ.get("PREFIX", "/data/data/com.termux/files/usr")
 
 
-def _fill(app: App, home: Path, parts: tuple[str, ...]) -> list[str]:
+def _fill(app: App, home: Path, parts: tuple[str, ...], programs: Path | None) -> list[str]:
     places = {
         "data": str(data_dir(app, home)),
         "home": str(home),
-        "prefix": _prefix(),
+        "prefix": prefix(),
+        "port": str(app.web.port) if app.web else "",
     }
-    return [part.format_map(places) if "{" in part else part for part in parts]
+    filled: list[str] = []
+    for part in parts:
+        if part == "{open}" and app.outside:
+            place = (programs or home / ".local/share/ryx/programas") / app.id
+            filled += outside.opener(app.outside, place, prefix(), data_dir(app, home))
+        else:
+            filled.append(part.format_map(places) if "{" in part else part)
+    return filled
 
 
-def command(app: App, home: Path) -> list[str]:
+def command(app: App, home: Path, programs: Path | None = None) -> list[str]:
     if app.web is None:
         raise UserError(f"{app.name} não tem página própria; abra pelo terminal")
-    return _fill(app, home, app.web.argv)
+    return _fill(app, home, app.web.argv, programs)
 
 
-def prepare(app: App, home: Path) -> list[str] | None:
+def prepare(app: App, home: Path, programs: Path | None = None) -> list[str] | None:
     """Cria a pasta e os arquivos da primeira vez, sem tocar nos que já existem.
 
     Devolve o comando que ainda falta rodar antes de abrir, se houver.
@@ -573,7 +725,9 @@ def prepare(app: App, home: Path) -> list[str] | None:
         (folder / name).mkdir(exist_ok=True, mode=0o700)
     for name, text in app.web.files:
         body = text.replace("{data}", str(folder)).replace("{secret}", secrets.token_urlsafe(18))
-        body = body.replace("{prefix}", _prefix())
+        body = body.replace("{prefix}", prefix()).replace("{port}", str(app.web.port))
+        if "{password}" in body:  # a mesma senha que a pessoa vê em senha.txt
+            body = body.replace("{password}", (folder / SECRET).read_text(encoding="utf-8").strip())
         flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
         try:
             fd = os.open(folder / name, flags, 0o600)
@@ -582,7 +736,7 @@ def prepare(app: App, home: Path) -> list[str] | None:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
             handle.write(body)
     if app.web.setup and not (folder / app.web.made).exists():
-        return _fill(app, home, app.web.setup)
+        return _fill(app, home, app.web.setup, programs)
     return None
 
 
@@ -594,17 +748,26 @@ def manifest(app: App) -> dict[str, object]:
     return {
         "id": app.id,
         "name": app.name,
-        "version": "repositório do Termux",
-        "kind": "termux-pkg",
-        "package": app.package,
+        "version": app.outside.version if app.outside else "repositório do Termux",
+        "kind": app.outside.registry if app.outside else "termux-pkg",
+        "package": app.outside.name if app.outside else app.package,
         "bind": "127.0.0.1",
         "port": app.web.port,
         "data_dir": folder,
-        "service": {"name": app.id, "run": command(app, Path("/home"))},
+        "service": {"name": app.service, "run": command(app, Path("/home"))},
         "route": {"path_prefix": f"/{app.id}"},
         "health": {"path": app.web.health, "expect_status": 200, "timeout_s": 10},
         "uninstall": {"remove_dirs": []},
         "personal_data": False,
+    }
+
+
+def programs(paths: Paths) -> dict[str, str | None]:
+    """Os de fora do Termux que estão instalados, e por que instalar de novo, se for o caso."""
+    return {
+        app.id: outside.stale(paths, app.id, app.outside)
+        for app in APPS
+        if app.outside and outside.version(paths, app.id)
     }
 
 
@@ -624,8 +787,15 @@ def kits(installed: set[str] | None) -> list[dict[str, object]]:
     ]
 
 
-def overview(installed: set[str] | None, services: Mapping[str, str]) -> list[dict[str, object]]:
+def overview(
+    installed: set[str] | None,
+    services: Mapping[str, str],
+    late: Mapping[str, str | None] | None = None,
+    chosen: Mapping[str, int] | None = None,
+) -> list[dict[str, object]]:
     """A vitrine com o estado de cada app. `installed` None vira desconhecido, nunca "não".
+
+    `installed` traz os pacotes do Termux e os ids dos programas de fora; `late`, os atrasados.
 
     O endereço usa `localhost`: o cookie do painel é de `127.0.0.1`, e o app aberto não o recebe.
     """
@@ -643,7 +813,11 @@ def overview(installed: set[str] | None, services: Mapping[str, str]) -> list[di
             "serves": app.web is not None,
             "package": app.package,
             "note": app.web.note if app.web else "",
-            "service": services.get(app.id),
+            "service": services.get(app.service),
+            "unit": app.service,
+            "from": app.outside.place if app.outside else "Termux",
+            "ram": app.ram or None,
+            "update": (late or {}).get(app.id),
         }
-        for app in APPS
+        for app in (here(item, chosen or {}) for item in APPS)
     ]

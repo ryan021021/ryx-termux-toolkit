@@ -287,8 +287,8 @@ def detect(folder: Path) -> Kind:
     )
 
 
-def free_port(taken: set[int]) -> int:
-    for port in PORTS:
+def free_port(taken: set[int], among: range = PORTS) -> int:
+    for port in among:
         if port in taken:
             continue
         with socket.socket() as sock:
@@ -297,7 +297,7 @@ def free_port(taken: set[int]) -> int:
             except OSError:
                 continue
             return port
-    raise UserError("não achei porta livre entre 8900 e 8999")
+    raise UserError(f"não achei porta livre entre {among[0]} e {among[-1]}")
 
 
 # ---- publicar -----------------------------------------------------------------------------------

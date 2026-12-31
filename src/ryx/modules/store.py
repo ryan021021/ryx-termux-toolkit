@@ -11,15 +11,15 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from ryx import appdata, journal, services, store, upkeep
+from ryx import appdata, capabilities, journal, outside, services, store, upkeep
 from ryx.modules import UserError, add_apply_flags, server
 from ryx.permissions import Risk, decide
+from ryx.projects import free_port, run_command
 from ryx.registry import Context, ModuleSpec
 from ryx.text import printable
 
 SPEC = ModuleSpec("store", "Loja: apps do Termux para instalar e deixar no ar")
 PKG_TIMEOUT_S = 1800
-HEALTH_WAIT_S = 20
 
 
 def add_parser(subparsers: argparse._SubParsersAction) -> None:
@@ -60,15 +60,44 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
 
 
 def _list(ctx: Context) -> int:
-    installed = store.Store().installed()
     group = ""
-    for item in store.overview(installed, {}):
+    for item in store.overview(_installed(ctx), {}, chosen=store.ports(ctx.paths)):
         if item["group"] != group:
             group = str(item["group"])
             ctx.out(f"\n{group}")
         have = {True: "instalado", False: f"{item['mb']} MB", None: "não sei se está instalado"}
         ctx.out(f"  {item['id']}: {item['about']} ({have[item['installed']]})")
     return 0
+
+
+def _installed(ctx: Context) -> set[str] | None:
+    """Pacotes do Termux mais os programas de fora dele, pelo id."""
+    found = store.Store().installed()
+    return None if found is None else found | set(store.programs(ctx.paths))
+
+
+def _here(ctx: Context, app: store.App) -> store.App:
+    return store.here(app, store.ports(ctx.paths))
+
+
+def _seat(ctx: Context, app: store.App) -> store.App:
+    """O app numa porta que dá para usar: a dele, ou outra se a dele já é de outro programa."""
+    app = _here(ctx, app)
+    if app.web is None:
+        raise UserError(f"{app.name} não tem página própria; instale sem o --serve")
+    unit = server.runit(ctx)
+    unit.require()
+    if app.service in unit.names() or not server.port_open(app.web.port):
+        return app
+    if store.tied(app, ctx.paths.home):
+        raise UserError(
+            f"a porta {app.web.port} está com outro programa, e a config que o {app.name} já tem "
+            "neste celular usa ela; feche o outro ou mude a config"
+        )
+    taken = {x.web.port for x in store.APPS if x.web} | set(store.ports(ctx.paths).values())
+    port = free_port(taken, store.SPARE)
+    ctx.out(f"a porta {app.web.port} já é de outro programa: o {app.name} fica na {port}")
+    return store.on_port(store.find(app.id), port)
 
 
 def _search(ctx: Context, text: str) -> int:
@@ -84,6 +113,9 @@ def _search(ctx: Context, text: str) -> int:
 
 def _info(ctx: Context, name: str) -> int:
     package, app = store.package_name(name), store.CATALOGUE.get(name)
+    app = _here(ctx, app) if app else None
+    if app and app.outside:
+        return _info_outside(ctx, app, app.outside)
     shop = store.Store()
     found, installed = shop.info(package), shop.installed()
     ctx.out(f"{app.name if app else package}: {app.about if app else found['about']}")
@@ -100,24 +132,39 @@ def _info(ctx: Context, name: str) -> int:
     return 0
 
 
+def _info_outside(ctx: Context, app: store.App, item: outside.Outside) -> int:
+    ctx.out(f"{app.name}: {app.about}")
+    ctx.out(f"  versão {item.version}, do {item.place}, {app.mb} MB depois")
+    ctx.out("  instalado" if outside.version(ctx.paths, app.id) else "  não instalado")
+    ctx.out(f"  site: {item.site}")
+    if app.web:
+        ctx.out(f"  fica no ar em 127.0.0.1:{app.web.port}. {app.web.note}".rstrip())
+    return 0
+
+
 def _updates(ctx: Context, args: argparse.Namespace) -> int:
     """Tudo junto: no Termux, atualizar um pacote só pode deixar os outros sem abrir."""
     go = decide(Risk.SENSITIVE, args.apply, args.yes) if args.action == "update" else None
     if go and go.execute:  # a lista guardada pode ser velha: confere com a de agora
         _pkg(ctx, "update")
     found = store.Store().updates()
-    if not found.updates and not found.adds:
+    late = {key: why for key, why in store.programs(ctx.paths).items() if why}
+    if not found.updates and not found.adds and not late:
         ctx.out("tudo na versão mais nova que este aparelho conhece")
         return 0
     if args.action == "updates":
         for name, old, new in found.versions:
             ctx.out(f"{name}: {old} -> {new}")
+        for app_id, why in late.items():
+            ctx.out(f"{app_id}: {why}")
         ctx.out("para atualizar tudo: ryx store update --apply --yes")
         return 0
     if go and not go.execute:
         ctx.out(f"[simulação] atualizar os pacotes do Termux ({go.reason}):")
         for line in found.lines():
             ctx.out(line)
+        for app_id, why in late.items():
+            ctx.out(f"  atualiza, de fora do Termux: {app_id} ({why})")
         ctx.out("  config que você mudou fica como está; app da loja que estava no ar é religado")
         return 0
     try:
@@ -125,7 +172,7 @@ def _updates(ctx: Context, args: argparse.Namespace) -> int:
     except UserError as exc:
         journal.note(ctx.paths, "atualização", journal.BAD, f"A atualização falhou: {exc}")
         raise
-    broken = _refresh(ctx, set(found.updates))
+    broken = _refresh(ctx, set(found.updates)) + _refresh_outside(ctx)
     text = f"Pacotes atualizados: {len(found.updates)}."
     if broken:
         text += f" Não voltaram ao ar: {', '.join(broken)}."
@@ -139,17 +186,34 @@ def _refresh(ctx: Context, updated: set[str]) -> list[str]:
     unit, broken = server.runit(ctx), []
     known = set(unit.names()) if unit.installed else set()
     for app in store.APPS:
-        if app.web is None or app.package not in updated or app.id not in known:
+        under = {app.package} if app.outside is None else outside.base(app.outside)
+        if app.web is None or under.isdisjoint(updated) or app.service not in known:
             continue
-        if not unit.managed(app.id) or unit.info(app.id).state != services.RUNNING:
+        app = _here(ctx, app)
+        if not unit.managed(app.service) or unit.info(app.service).state != services.RUNNING:
             continue
         try:
-            unit.act(app.id, "restart")
+            unit.act(app.service, "restart")
             back = healthy(app)
         except UserError:
             back = False
         ctx.out(f"{app.name}: {'religado' if back else 'não voltou a responder'}")
         if not back:
+            broken.append(app.name)
+    return broken
+
+
+def _refresh_outside(ctx: Context) -> list[str]:
+    """Reinstala os de fora que ficaram atrás: versão nova na vitrine ou Python trocado."""
+    broken = []
+    for app_id, why in store.programs(ctx.paths).items():
+        app = _here(ctx, store.CATALOGUE[app_id])
+        if why is None or app.outside is None:
+            continue
+        try:
+            _put(ctx, app, app.outside)
+        except UserError as exc:
+            ctx.out(f"{app.name}: {exc}")
             broken.append(app.name)
     return broken
 
@@ -169,7 +233,7 @@ def _auto(ctx: Context, args: argparse.Namespace) -> int:
 
 
 def _kits(ctx: Context) -> int:
-    for kit in store.kits(store.Store().installed()):
+    for kit in store.kits(_installed(ctx)):
         ctx.out(f"{kit['id']}: {kit['name']}. {kit['about']} ({kit['mb']} MB)")
         ctx.out(f"  {', '.join(kit['apps'])}")
     return 0
@@ -178,22 +242,31 @@ def _kits(ctx: Context) -> int:
 def _kit(ctx: Context, args: argparse.Namespace) -> int:
     kit, shop = store.KITS[args.kit], store.Store()
     shop.require()
-    installed = shop.installed() or set()
-    missing = [store.CATALOGUE[x].package for x in kit.apps]
-    missing = [name for name in missing if name not in installed]
-    if not missing:
+    installed = _installed(ctx) or set()
+    lacks = [app for app in map(store.find, kit.apps) if app.package not in installed]
+    others = [(app, app.outside) for app in lacks if app.outside]
+    missing = [app.package for app in lacks if not app.outside]
+    for _app, item in others:
+        missing += [x for x in outside.packages(item, installed) if x not in missing]
+    if not lacks:
         ctx.out(f"{kit.name}: já está tudo instalado")
         return 0
-    change = shop.change("install", *missing)
+    change = shop.change("install", *missing) if missing else store.Change((), (), (), ())
+    extra = sum(app.mb for app, _item in others)
     decision = decide(Risk.SENSITIVE, args.apply, args.yes)
     if not decision.execute:
         ctx.out(f"[simulação] instalar {kit.name} ({decision.reason}):")
         for line in change.lines():
             ctx.out(line)
-        _room(ctx, shop, change)
+        for app, item in others:
+            ctx.out(f"  entra: {app.name} {item.version}, do {item.place}")
+        _room(ctx, shop, change, extra)
         return 0
-    _room(ctx, shop, change)
-    _pkg(ctx, "install", "-y", *missing)
+    _room(ctx, shop, change, extra)
+    if missing:
+        _pkg(ctx, "install", "-y", *missing)
+    for app, item in others:
+        _put(ctx, app, item)
     ctx.out(f"{kit.name}: instalado")
     for name in kit.apps:
         if store.CATALOGUE[name].web:
@@ -220,9 +293,14 @@ def _pkg(ctx: Context, verb: str, *options: str) -> None:
     ctx.logger.info("loja: pkg %s %s", verb, " ".join(options))
 
 
-def _room(ctx: Context, shop: store.Store, change: store.Change) -> None:
+def _room(ctx: Context, shop: store.Store, change: store.Change, extra_mb: int = 0) -> None:
     """Diz o peso com as dependências, e recusa o que encheria o celular."""
     weight = shop.weigh(change)
+    if extra_mb:  # de fora do Termux: o tamanho medido, e o mesmo tanto enquanto monta
+        ctx.out(f"  ocupa uns {extra_mb + _mb(weight[1] if weight else 1)} MB")
+        need = 2 * extra_mb * 1024**2 + (sum(weight) if weight else 0)
+        appdata.room(ctx.paths.home, need)
+        return
     if weight is None:
         ctx.out("  tamanho: o apt não soube dizer")
         return
@@ -239,6 +317,8 @@ def _change(ctx: Context, args: argparse.Namespace) -> int:
     package = store.package_name(args.app)
     shop, app = store.Store(), store.by_package(store.package_name(args.app))
     shop.require()
+    if app and app.outside:
+        return _change_outside(ctx, args, app, app.outside)
     installed = shop.installed() or set()
     install = args.action == "install"
     serve = install and getattr(args, "serve", False)
@@ -246,11 +326,9 @@ def _change(ctx: Context, args: argparse.Namespace) -> int:
         if app is None or app.web is None:
             raise UserError(f"{package} não tem página própria; instale sem o --serve")
         args.app = app.id
-        server.runit(ctx).require()
         if package in installed:
             return _serve(ctx, args)
-        if server.port_open(app.web.port):  # antes de baixar, e não depois
-            raise UserError(f"a porta {app.web.port} já está em uso; o {app.name} não abriria")
+        app = _seat(ctx, app)  # antes de baixar, e não depois
     if install and package in installed:
         ctx.out(f"{package} já está instalado")
         return 0
@@ -281,7 +359,7 @@ def _change(ctx: Context, args: argparse.Namespace) -> int:
     if install:
         _room(ctx, shop, change)
     if hosted and app:
-        server.runit(ctx).remove(app.id)
+        server.runit(ctx).remove(app.service)
         ctx.out(f"{app.name}: fora do ar")
     _pkg(ctx, "install" if install else "uninstall", "-y", package)
     ctx.out(f"{package}: {'instalado' if install else 'desinstalado'}")
@@ -294,12 +372,151 @@ def _change(ctx: Context, args: argparse.Namespace) -> int:
     return 0
 
 
+# ---- de fora do Termux: npm e PyPI --------------------------------------------------------------
+
+
+def _memory(ctx: Context, app: store.App) -> None:
+    if not app.ram:
+        return
+    path = capabilities.READABLE["proc.meminfo"]
+    free, total = capabilities.read_mem_available_mb(path), capabilities.read_mem_total_mb(path)
+    text = f"  usa uns {app.ram} MB de memória"
+    if free is not None and total is not None:
+        text += f"; este celular tem {free} MB livres, de {total}"
+        if app.ram > free:
+            text += ". Vai ficar apertado"
+    ctx.out(text)
+
+
+def _change_outside(
+    ctx: Context, args: argparse.Namespace, app: store.App, item: outside.Outside
+) -> int:
+    install, shop = args.action == "install", store.Store()
+    serve = install and getattr(args, "serve", False)
+    have = outside.version(ctx.paths, app.id)
+    if not install:
+        return _remove_outside(ctx, args, app, item, have)
+    if serve:
+        args.app = app.id
+    if have and not outside.stale(ctx.paths, app.id, item):
+        if serve:
+            return _serve(ctx, args)
+        ctx.out(f"{app.name} já está instalado, na versão {have}")
+        return 0
+    app = _seat(ctx, app) if serve else _here(ctx, app)
+    needs = outside.packages(item, shop.installed() or set())
+    change = shop.change("install", *needs) if needs else store.Change((), (), (), ())
+    decision = decide(Risk.SENSITIVE, args.apply, args.yes)
+    if not decision.execute:
+        verb = f"atualizar {app.name} de {have}" if have else f"instalar {app.name}"
+        ctx.out(f"[simulação] {verb} ({decision.reason}):")
+        ctx.out(f"  versão {item.version}, do {item.place}, já aberta num celular")
+        for line in change.lines():
+            ctx.out(line)
+        _room(ctx, shop, change, app.mb)
+        _memory(ctx, app)
+        ctx.out("  nada do pacote executa na instalação; depois ele roda com as mesmas "
+                "permissões do Termux")  # fmt: skip
+        if have and app.web:
+            ctx.out("  os dados são copiados antes; se a nova não abrir, voltam a versão e eles")
+        if serve and app.web:
+            ctx.out(f"  depois sobe em 127.0.0.1:{app.web.port}, só neste aparelho, "
+                    "e volta sozinho se cair")  # fmt: skip
+        if app.web and app.web.note:
+            ctx.out(f"  {app.web.note}")
+        return 0
+    _room(ctx, shop, change, app.mb)
+    if needs:
+        _pkg(ctx, "install", "-y", *needs)
+    _put(ctx, app, item)
+    if serve:
+        return _serve(ctx, args)
+    if app.web:
+        ctx.out(f"para deixar no ar: ryx store serve {app.id} --apply --yes")
+    return 0
+
+
+def _put(ctx: Context, app: store.App, item: outside.Outside) -> None:
+    """Monta ao lado e troca. Se o app estava no ar e o novo não responde, volta tudo."""
+    prefix, paths = store.prefix(), ctx.paths
+    ctx.out(f"{app.name}: baixando do {item.place}; pode levar alguns minutos")
+    with outside.alone(paths, app.id):
+        place = outside.build(paths, app.id, item, run_command, prefix)
+        unit = server.runit(ctx)
+        up = (
+            unit.installed
+            and app.service in unit.names()
+            and unit.managed(app.service)
+            and unit.info(app.service).state == services.RUNNING
+        )
+        if not up:
+            outside.swap(paths, app.id, place)
+        else:
+            _swap_up(ctx, app, place, unit)
+        outside.settle(paths, app.id)
+    name = outside.publish(paths, app.id, item, prefix, appdata.data(paths, app.id))
+    ctx.logger.info("loja: %s %s do %s", app.id, item.version, item.place)
+    ctx.out(f"{app.name}: instalado, versão {item.version}")
+    if name:
+        ctx.out(f"para abrir: {app.start or name}")
+    elif item.command:
+        ctx.out(f"o comando {item.command} já é de outro programa deste celular; não mexi nele")
+
+
+def _swap_up(ctx: Context, app: store.App, place: Path, unit: services.Runit) -> None:
+    paths = ctx.paths
+    unit.act(app.service, "stop")
+    saved = None
+    try:
+        if appdata.data(paths, app.id).is_dir():
+            saved, _skipped = appdata.save(paths, app.id)
+        outside.swap(paths, app.id, place)
+    finally:
+        unit.act(app.service, "start")
+    if healthy(app):
+        return
+    unit.act(app.service, "stop")
+    try:
+        back = outside.undo(paths, app.id)
+        if back and saved:
+            box = appdata.unpack(paths, app.id, saved)
+            appdata.swap(paths, app.id, box)
+            shutil.rmtree(box, ignore_errors=True)
+    finally:
+        unit.act(app.service, "start")
+    raise UserError("a versão nova não respondeu; voltei a anterior e os dados dela")
+
+
+def _remove_outside(
+    ctx: Context, args: argparse.Namespace, app: store.App, item: outside.Outside, have: str | None
+) -> int:
+    if have is None:
+        ctx.out(f"{app.name} não está instalado")
+        return 0
+    hosted = _hosted(ctx, app)
+    decision = decide(Risk.SENSITIVE, args.apply, args.yes)
+    if not decision.execute:
+        ctx.out(f"[simulação] desinstalar {app.name} {have} ({decision.reason})")
+        if hosted:
+            ctx.out("  sai do ar primeiro, e o serviço dele é apagado")
+        ctx.out("  os dados que o app gravou ficam onde estão")
+        return 0
+    if hosted:
+        server.runit(ctx).remove(app.service)
+        ctx.out(f"{app.name}: fora do ar")
+    with outside.alone(ctx.paths, app.id):
+        outside.remove(ctx.paths, app.id, item, store.prefix())
+    ctx.logger.info("loja: %s desinstalado", app.id)
+    ctx.out(f"{app.name}: desinstalado")
+    return 0
+
+
 def _hosted(ctx: Context, app: store.App) -> bool:
     """O app é um serviço que dá para apagar? Um que a pessoa mudou não é tocado."""
     unit = server.runit(ctx)
-    if app.id not in unit.names():
+    if app.service not in unit.names():
         return False
-    unit.check_removable(app.id)
+    unit.check_removable(app.service)
     return True
 
 
@@ -307,7 +524,7 @@ def _hosted(ctx: Context, app: store.App) -> bool:
 
 
 def _copies(ctx: Context, name: str) -> int:
-    app = _with_data(name)
+    app = _with_data(ctx, name)
     found = appdata.overview(ctx.paths, app.id)["copies"]
     for item in found:
         when = time.strftime("%d/%m/%Y %H:%M", time.localtime(item["at"]))
@@ -317,8 +534,8 @@ def _copies(ctx: Context, name: str) -> int:
     return 0
 
 
-def _with_data(name: str) -> store.App:
-    app = store.find(name)
+def _with_data(ctx: Context, name: str) -> store.App:
+    app = _here(ctx, store.find(name))
     if app.web is None:
         raise UserError(f"{app.name} não guarda dados pela loja")
     return app
@@ -327,22 +544,22 @@ def _with_data(name: str) -> store.App:
 def _paused(ctx: Context, app: store.App, work: Callable[[], None]) -> bool:
     """Para o app, faz e liga de novo, mesmo que o meio falhe. True se ele está de pé no fim."""
     unit = server.runit(ctx)
-    up = app.id in unit.names() and unit.info(app.id).state == services.RUNNING
+    up = app.service in unit.names() and unit.info(app.service).state == services.RUNNING
     if not up:
         if app.web and server.port_open(app.web.port):
             raise UserError(f"o {app.name} parece aberto fora dos serviços; feche antes")
         work()
         return True
-    unit.act(app.id, "stop")
+    unit.act(app.service, "stop")
     try:
         work()
     finally:
-        unit.act(app.id, "start")
+        unit.act(app.service, "start")
     return healthy(app)
 
 
 def _copy(ctx: Context, args: argparse.Namespace) -> int:
-    app = _with_data(args.app)
+    app = _with_data(ctx, args.app)
     decision = decide(Risk.SENSITIVE, args.apply, args.yes)
     if not decision.execute:
         size = appdata.overview(ctx.paths, app.id)["bytes"]
@@ -364,12 +581,12 @@ def _copy(ctx: Context, args: argparse.Namespace) -> int:
 
 def _told(ctx: Context, app: store.App, fine: bool) -> int:
     if not fine:
-        ctx.out(f"{app.name} não voltou a responder; veja: ryx server logs {app.id}")
+        ctx.out(f"{app.name} não voltou a responder; veja: ryx server logs {app.service}")
     return 0 if fine else 1
 
 
 def _restore(ctx: Context, args: argparse.Namespace) -> int:
-    app = _with_data(args.app)
+    app = _with_data(ctx, args.app)
     path = appdata.check(ctx.paths, app.id, args.copy)
     decision = decide(Risk.SENSITIVE, args.apply, args.yes)
     if not decision.execute:
@@ -393,11 +610,11 @@ def _restore(ctx: Context, args: argparse.Namespace) -> int:
     return _told(ctx, app, fine)
 
 
-def healthy(app: store.App, wait_s: float = HEALTH_WAIT_S) -> bool:
+def healthy(app: store.App, wait_s: float | None = None) -> bool:
     """O app responde na porta dele? Tenta até o prazo: programa grande demora a abrir."""
     if app.web is None:
         return False
-    end = time.monotonic() + wait_s
+    end = time.monotonic() + (app.web.wait if wait_s is None else wait_s)
     while not app.web.page:  # banco ou fila: não fala HTTP, basta aceitar conexão
         if server.port_open(app.web.port):
             return True
@@ -421,34 +638,33 @@ def healthy(app: store.App, wait_s: float = HEALTH_WAIT_S) -> bool:
 
 def _serve(ctx: Context, args: argparse.Namespace) -> int:
     app = store.find(args.app)
-    argv = store.command(app, ctx.paths.home)
+    if app.web is None:
+        raise UserError(f"{app.name} não tem página própria; abra pelo terminal")
+    if app.package not in (_installed(ctx) or set()):
+        raise UserError(f"instale antes: ryx store install {app.id} --apply --yes")
+    app, programs = _seat(ctx, app), outside.root(ctx.paths)
+    argv = store.command(app, ctx.paths.home, programs)
     web = app.web
     if web is None:  # `command` já recusou; aqui é só para o tipo
         return 1
-    if (store.Store().installed() or set()).isdisjoint({app.package}):
-        raise UserError(f"instale antes: ryx store install {app.id} --apply --yes")
-    unit = server.runit(ctx)
-    unit.require()
-    up = app.id in unit.names() and unit.info(app.id).state == services.RUNNING
-    if not up and server.port_open(web.port):
-        raise UserError(f"a porta {web.port} já está em uso; o {app.name} pode já estar aberto")
     folder = store.data_dir(app, ctx.paths.home)
     where = f"{'http://' if web.page else ''}127.0.0.1:{web.port}"
     notes = [f"abre em {where}, só neste aparelho"]
     notes += [web.note] if web.note else []
     if args.apply and args.yes:
-        first = store.prepare(app, ctx.paths.home)
+        store.keep_port(ctx.paths, app)
+        first = store.prepare(app, ctx.paths.home, programs)
         if first:
             ctx.out(f"preparando o {app.name} pela primeira vez")
             _first_time(first, folder, web.made.partition("/")[0])
-    if not server.host(ctx, app.id, argv, folder, args.apply, args.yes, notes):
+    if not server.host(ctx, app.service, argv, folder, args.apply, args.yes, notes):
         return 0
     if healthy(app):
         ctx.out(f"{app.name} respondeu em {where}")
         if web.note:
             ctx.out(web.note)
         return 0
-    ctx.out(f"{app.name} está de pé, mas ainda não respondeu; veja: ryx server logs {app.id}")
+    ctx.out(f"{app.name} está de pé, mas ainda não respondeu; veja: ryx server logs {app.service}")
     return 1
 
 
