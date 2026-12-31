@@ -32,3 +32,4 @@ Mudar uma decisão aceita exige ADR nova que aponte a antiga.
 | [0025](0025-arquivos-do-servidor.md) | Arquivos do servidor, em prateleiras | ACEITA |
 | [0026](0026-projetos-no-ar.md) | Projetos seus no ar, com volta automática | ACEITA (npm e git no aparelho pendentes) |
 | [0027](0027-varios-celulares-um-servidor.md) | Vários celulares, um servidor | ACEITA (dois celulares reais pendentes) |
+| [0028](0028-git-pelo-painel.md) | Baixar do Git e pôr no ar pelo painel | ACEITA |

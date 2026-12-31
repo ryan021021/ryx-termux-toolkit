@@ -6,7 +6,8 @@ let shop = null; // a vitrine da loja
 let crew = null; // agentes, modelos prontos e programas de IA
 let bots = null;
 let keyring = null; // contas de IA
-let works = null; // projetos
+let works = null; // projetos e repositórios baixados
+let gits = null; // achados no GitHub
 let shelves = null; // estantes de arquivos e lixeira
 let folder = null; // a pasta aberta
 let where = { shelf: "", path: "" };
@@ -144,6 +145,45 @@ function drawDay(found) {
     one("heat", "Temperatura", "cold", 42, 15, 55, (value) => `${number(value, 1)}°`), one("load", "Carga", "cold", null, 0, 100, percent))];
 }
 
+// ---- git ----------------------------------------------------------------------------------------
+
+/** Endereço colado vai direto ao pedido de baixar; texto pergunta ao GitHub, só quando a pessoa manda. */
+async function searchGit(event) {
+  event.preventDefault();
+  const asked = $("texto-git").value.trim();
+  if (/^https:/i.test(asked)) { openAction("projects.get", { repo: asked }); return; }
+  if (asked.length < 2) { notice("Escreva o que procura, ou cole um endereço https.", true); return; }
+  gits = { asked };
+  paintHub();
+  let found;
+  try { found = await ask(`/api/projects/search?text=${encodeURIComponent(asked)}`); } catch (error) { found = { error: error.message }; }
+  if (gits.asked === asked) { gits = { asked, ...found }; paintHub(); }
+}
+
+function drawGits(now) {
+  if (!now.asked) return [];
+  if (now.error) return [el("section", {}, el("p", { class: "quiet", text: now.error }))];
+  if (!now.items) return [el("section", {}, el("p", { class: "quiet", text: "Perguntando ao GitHub…" }))];
+  if (!now.items.length) return [el("section", {}, el("p", { class: "quiet", text: "Nenhum repositório público com esse texto." }))];
+  return [el("section", {}, el("h2", { text: `No GitHub: ${now.asked}` }), el("ul", { class: "crew" }, now.items.map((item) => el("li", {},
+    el("div", { class: "title" }, el("h3", { text: item.name }), item.have ? status(["ok", "✓", "Baixado"]) : item.archived ? status(["warn", "!", "Sem manutenção"]) : null),
+    item.about ? el("p", { class: "why", text: item.about }) : null,
+    note([known(item.stars) ? plural(item.stars, "estrela", "estrelas") : null, item.language, known(item.mb) ? `${number(item.mb)} MB` : null, item.license ? `licença ${item.license}` : "sem licença declarada", item.day ? `mexido em ${item.day.split("-").reverse().join("/")}` : null].filter(Boolean).join(" · ")),
+    el("div", { class: "orders" }, item.have ? null : doing("projects.get", "Baixar", { repo: item.url }, "main"), out(item.url, "Ver no GitHub", "plain"))))),
+    el("p", { class: "quiet", text: "São programas de outras pessoas: olhe quem fez antes de pôr no ar." }))];
+}
+
+function drawClones(items) {
+  if (!items.length) return [el("p", { class: "quiet", text: "Nada baixado ainda. Busque acima, ou cole o endereço de um repositório." })];
+  return [el("ul", { class: "crew" }, items.map((item) => el("li", {},
+    el("div", { class: "title" }, el("h3", { text: item.name }), item.project ? status(["ok", "●", "Publicado"]) : item.kind ? status(["info", "·", item.kind]) : null),
+    item.source ? note(`De ${item.source}`) : null, item.at ? el("p", { class: "meta" }, "baixado ou conferido ", when(item.at)) : null,
+    item.kind ? null : note("Não reconheci um programa para pôr no ar. Dá para ver os arquivos e usar pelo Termux."),
+    el("div", { class: "orders" }, item.kind && !item.project ? doing("projects.serve", "Pôr no ar", { clone: item.name }, "main") : null,
+      press("Ver arquivos", () => { where = { shelf: "git", path: item.name }; location.hash = "arquivos"; }, item.kind && !item.project ? null : "main"),
+      doing("projects.pull", "Buscar mudanças", { clone: item.name }), doing("projects.drop", "Apagar", { clone: item.name }, "plain")))))];
+}
+
 // ---- projetos -----------------------------------------------------------------------------------
 
 function drawProjects(list) {
@@ -153,8 +193,8 @@ function drawProjects(list) {
     note(`De ${item.source}`), item.variables.length ? note(`Variáveis: ${item.variables.join(", ")}`) : null,
     el("div", { class: "orders" }, item.url && item.state === "RUNNING" ? out(item.url, "Abrir", "main") : null, doing("projects.update", "Atualizar", { project: item.name }),
       item.versions > 1 ? doing("projects.rollback", "Voltar versão", { project: item.name }, "plain") : null, press("Registro", () => openLog(item.service), "plain"), doing("projects.remove", "Tirar do ar", { project: item.name }, "plain"))));
-  return [cards.length ? el("ul", { class: "crew" }, cards) : el("p", { class: "say", text: "Nenhum projeto ainda. Publique uma pasta deste celular ou um repositório." }),
-    el("p", { class: "quiet", text: "Publicar é no terminal, porque o programa do projeto roda neste celular. O ryx acha sozinho se é site, Node ou Python, cria o serviço e guarda a versão anterior:" }),
+  return [cards.length ? el("ul", { class: "crew" }, cards) : el("p", { class: "say", text: "Nenhum projeto no ar. Baixe um repositório e toque em Pôr no ar." }),
+    el("p", { class: "quiet", text: "O ryx acha sozinho se é site, Node ou Python, cria o serviço e guarda a versão anterior. Para publicar uma pasta sua, use o terminal:" }),
     copyable("ryx projects deploy meu-site ~/minha-pasta --apply --yes")];
 }
 
@@ -635,7 +675,8 @@ function paintHub() {
   if (keyring) { draw("contas", [keyring], drawAccounts); draw("entrar", [keyring], drawProviders); }
   if (keyring && crew) draw("programas", [crew, keyring], drawTools);
   if (bots) { draw("telegram", [bots], drawControl); draw("bots", [bots], drawBots); }
-  if (works) draw("projetos", [works], drawProjects);
+  if (works) { draw("projetos", [works], drawProjects); draw("baixados", [works.status === "ok" ? { status: "ok", items: works.clones } : works], (now) => drawClones(now.items)); }
+  draw("achados-git", [gits || {}], drawGits);
   if (measures) draw("dia", [measures], drawDay);
   paintFiles();
 }
@@ -756,6 +797,7 @@ document.addEventListener("keydown", (event) => {
   openSearch();
 });
 $("achar-app").addEventListener("input", searchShop);
+$("achar-git").addEventListener("submit", searchGit);
 window.addEventListener("beforeinstallprompt", (event) => { event.preventDefault(); installer = event; $("instalar").hidden = false; });
 window.addEventListener("appinstalled", () => { installer = null; $("instalar").hidden = true; });
 $("instalar").addEventListener("click", () => { installer?.prompt(); installer = null; $("instalar").hidden = true; });

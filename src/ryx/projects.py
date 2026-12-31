@@ -5,8 +5,8 @@
 - Cada publicação é uma pasta nova. Se a nova não ficar de pé, a anterior volta sozinha.
 - O serviço chama sempre o mesmo comando (`ryx projects exec`): trocar de versão não muda o
   cadastro.
-- O projeto é código seu: instala e roda com as permissões do Termux, sem isolamento. Por isso
-  publicar um projeto novo é só no terminal.
+- O projeto instala e roda com as permissões do Termux, sem isolamento. Por isso o painel só põe
+  no ar o que já foi baixado (`repos.py`); pasta ou endereço direto é só no terminal.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ import re
 import secrets
 import shutil
 import socket
+import stat
 import subprocess  # noqa: S404
 import sys
 import time
@@ -27,6 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ryx import web
 from ryx.locks import LockBusy, exclusive
 from ryx.modules import UserError
 from ryx.paths import Paths
@@ -35,6 +37,7 @@ from ryx.text import printable
 
 VERSION = 1
 NAME_RE = re.compile(r"[a-z][a-z0-9-]{0,23}")
+SITE_RE = re.compile(r"[A-Za-z0-9.-]+(:[0-9]{1,5})?")
 ENV_RE = re.compile(r"[A-Z_][A-Z0-9_]{0,63}")
 RESERVED = {"PORT", "HOST", "PATH", "HOME", "PREFIX", "LD_PRELOAD", "LD_LIBRARY_PATH", "PYTHONPATH"}
 PREFIX = "proj-"
@@ -42,6 +45,7 @@ KEPT = 3
 PORTS = range(8900, 9000)
 MAX_BYTES = 2 * 1024**3
 MAX_FILES = 200_000
+MAX_TEXT = 1024**2
 SKIP = {".git", "node_modules", ".venv", "__pycache__"}
 ENTRIES = ("main.py", "app.py", "server.py", "bot.py", "index.js", "server.js", "bot.js")
 INSTALL_S, CLONE_S = 1800, 900
@@ -134,9 +138,10 @@ def check_source(text: str) -> tuple[str, str]:
         parts = urllib.parse.urlsplit(text)
         if parts.scheme != "https" or not parts.hostname:
             raise UserError("repositório só por https://")
-        if parts.username or parts.password:
+        if "@" in parts.netloc:  # `https://@site` também: usuário vazio ainda é usuário
             raise UserError("tire a senha do endereço; para repositório fechado, use o git daqui")
-        if text != printable(text, 500) or parts.query or parts.fragment:
+        plain = SITE_RE.fullmatch(parts.netloc) and web.URL_RE.fullmatch(text)
+        if not plain or parts.query or parts.fragment:
             raise UserError("endereço não aceito")
         return "git", text
     folder = Path(text).expanduser().resolve()
@@ -167,7 +172,7 @@ def run_command(command: list[str], folder: Path, timeout: int) -> tuple[int, st
     return process.returncode, out[-8000:].decode("utf-8", "replace")
 
 
-def _must(run: Runner, command: list[str], folder: Path, timeout: int, what: str) -> None:
+def must(run: Runner, command: list[str], folder: Path, timeout: int, what: str) -> None:
     code, out = run(command, folder, timeout)
     if code != 0:
         tail = " / ".join(printable(x, 200) for x in out.strip().splitlines()[-4:])
@@ -181,7 +186,7 @@ def fetch(source: tuple[str, str], target: Path, run: Runner = run_command) -> N
             raise UserError("falta o git; instale com: pkg install git")
         command = ["git", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
                    "clone", "--depth", "1", "--", where, str(target)]  # fmt: skip
-        _must(run, command, target.parent, CLONE_S, "baixar o repositório")
+        must(run, command, target.parent, CLONE_S, "baixar o repositório")
         shutil.rmtree(target / ".git", ignore_errors=True)
         return
     origin, count, size = Path(where), 0, 0
@@ -201,9 +206,18 @@ def fetch(source: tuple[str, str], target: Path, run: Runner = run_command) -> N
 # ---- tipo ---------------------------------------------------------------------------------------
 
 
+def _small(path: Path) -> str:
+    """O texto de um arquivo comum. Num repositório de fora, um atalho pode apontar para o que
+    nunca acaba, como /dev/zero."""
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_TEXT:
+        raise OSError("não é um arquivo pequeno")
+    return path.read_text(encoding="utf-8")
+
+
 def _procfile(folder: Path) -> dict[str, str]:
     try:
-        text = (folder / "Procfile").read_text(encoding="utf-8")[:16_384]
+        text = _small(folder / "Procfile")
     except (OSError, UnicodeDecodeError):
         return {}
     found = {}
@@ -216,7 +230,7 @@ def _procfile(folder: Path) -> dict[str, str]:
 
 def _package(folder: Path) -> dict[str, Any] | None:
     try:
-        data = json.loads((folder / "package.json").read_text(encoding="utf-8"))
+        data = json.loads(_small(folder / "package.json"))
     except (OSError, ValueError, RecursionError):
         return None
     return data if isinstance(data, dict) else None
@@ -320,7 +334,7 @@ def _publish(
         hands.say(f"tipo: {kind.name}")
         for command in kind.installs:
             hands.say(f"instalando: {' '.join(command[:4])}")
-            _must(hands.run, command, folder, INSTALL_S, "instalar")
+            must(hands.run, command, folder, INSTALL_S, "instalar")
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise

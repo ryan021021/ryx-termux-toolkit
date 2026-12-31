@@ -88,6 +88,7 @@ READ_PATHS = (
     "/api/files/list",
     "/api/files/read",
     "/api/projects",
+    "/api/projects/search",
     "/api/history",
     "/fundo",
     DOWNLOAD,
@@ -415,6 +416,8 @@ class PanelHandler(BaseHTTPRequestHandler):
             return service.job(job) if job else service.job_list()
         if path == "/api/store/search":
             return service.store_search(self._param(query, "text"))
+        if path == "/api/projects/search":
+            return service.repo_search(self._param(query, "text"))
         if path == "/api/store/info":
             return service.store_info(self._param(query, "name"))
         if path == "/api/pulse":

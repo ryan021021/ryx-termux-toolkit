@@ -49,6 +49,7 @@ from ryx import (
     processes,
     projects,
     providers,
+    repos,
     scheduler,
     services,
     store,
@@ -899,7 +900,14 @@ class Service:
             }
             for x in projects.overview(ctx.paths)
         ]
-        return clean({"items": items, "folder": str(ctx.paths.home / "ryx-projetos")})
+        return clean({"items": items, "folder": str(ctx.paths.home / "ryx-projetos"),
+                      "clones": repos.overview(ctx.paths)})  # fmt: skip
+
+    def repo_search(self, text: str) -> Section:
+        """Pergunta ao GitHub. Só quando a pessoa toca em buscar."""
+        ctx, _flags = self._module("projects")
+        have = {item["source"] for item in repos.overview(ctx.paths)}
+        return clean({"items": [{**x, "have": x["url"] in have} for x in repos.search(text)]})
 
     def measures(self) -> Section:
         """As medidas das últimas 24 horas, que a guarda grava a cada cinco minutos."""

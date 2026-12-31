@@ -9,7 +9,8 @@ Estado: ACEITA (31/12/2026).
 3. **Cada publicação é uma pasta nova**, com as dependências dela. Ficam três versões.
 4. **Só vale se ficar de pé.** Site precisa responder na porta; o que não dá para saber precisa continuar rodando. Senão, a versão
    anterior volta e o erro é dito.
-5. **Um projeto novo só entra pelo terminal.** O painel atualiza, volta e remove o que já existe.
+5. **Projeto novo de uma pasta ou endereço direto só entra pelo terminal.** O painel atualiza, volta, remove e, desde a
+   [ADR-0028](0028-git-pelo-painel.md), põe no ar um repositório já baixado.
 6. **Variáveis em arquivo privado (0600)**, digitadas sem aparecer. O painel mostra só os nomes. `PORT` e `HOST` são do ryx.
 
 ## Limites

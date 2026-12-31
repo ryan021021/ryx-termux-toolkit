@@ -69,7 +69,7 @@
 <main id="conteudo" tabindex="-1" aria-busy="true">
 <p id="aviso" class="notice" role="status"></p>
 <noscript><p class="notice bad">O painel precisa de JavaScript. No terminal, use ryx panel --terminal.</p></noscript>
-<nav class="parts" id="p-servidor" aria-label="Partes de Servidor" hidden><a href="#servicos">Serviços</a><a href="#sempre">Sempre ligado</a><a href="#projetos">Projetos</a><a href="#arquivos">Arquivos</a><a href="#processos">Processos</a><a href="#backups">Backups</a></nav>
+<nav class="parts" id="p-servidor" aria-label="Partes de Servidor" hidden><a href="#servicos">Serviços</a><a href="#sempre">Sempre ligado</a><a href="#projetos">Git e projetos</a><a href="#arquivos">Arquivos</a><a href="#processos">Processos</a><a href="#backups">Backups</a></nav>
 <nav class="parts" id="p-ia" aria-label="Partes de IA" hidden><a href="#contas">Contas</a><a href="#agentes">Agentes</a><a href="#bots">Bots</a><a href="#ia">Conversa</a></nav>
 <nav class="parts" id="p-rede" aria-label="Partes de Rede" hidden><a href="#mesh">Aparelhos</a><a href="#tarefas">Tarefas</a></nav>
 <nav class="parts" id="p-sistema" aria-label="Partes de Sistema" hidden><a href="#sistema">Checagens</a><a href="#registro">Registro</a><a href="#acoes">Ações</a><a href="#politicas">Políticas</a><a href="#compatibilidade">Compatibilidade</a></nav>
@@ -152,9 +152,14 @@
   </div>
   <div class="view" id="v-projetos" hidden>
     <header class="head">
-      <div><h1>Projetos</h1><p>O seu site, bot ou API, no ar a partir de uma pasta ou de um repositório.</p></div>
-      
-    </header><div class="deck one">
+      <div><h1>Git e projetos</h1><p>Ache um programa no GitHub, baixe e ponha no ar neste celular.</p></div>
+      <form id="achar-git" class="seek" role="search"><input type="search" id="texto-git" aria-label="Buscar no GitHub ou colar um endereço" placeholder="Buscar no GitHub ou colar um endereço https" autocomplete="off" maxlength="300"><button class="main">Buscar</button></form>
+    </header><div class="shop" data-body="achados-git"></div>
+    <div class="deck one">
+      <section class="panel all" aria-labelledby="t-baixados">
+        <div class="title"><h2 id="t-baixados">Baixados</h2></div>
+        <div data-body="baixados"><p class="quiet">Carregando…</p></div>
+      </section>
       <section class="panel all" aria-labelledby="t-projetos">
         <div class="title"><h2 id="t-projetos">No ar</h2></div>
         <div data-body="projetos"><p class="quiet">Carregando…</p></div>

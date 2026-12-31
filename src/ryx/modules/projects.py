@@ -8,13 +8,14 @@ import http.client
 import os
 import sys
 import time
+from pathlib import Path
 
-from ryx import projects, services
+from ryx import projects, repos, services
 from ryx.modules import UserError, add_apply_flags, server
 from ryx.permissions import Risk, decide
 from ryx.registry import Context, ModuleSpec
 
-SPEC = ModuleSpec("projects", "Seus programas no ar: publicar, atualizar e voltar atrás")
+SPEC = ModuleSpec("projects", "Git e projetos: baixar, pôr no ar, atualizar e voltar atrás")
 
 
 def add_parser(subparsers: argparse._SubParsersAction) -> None:
@@ -30,6 +31,20 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
         ("update", "busca de novo da mesma origem"),
         ("rollback", "volta para a versão anterior"),
         ("remove", "tira do ar e apaga as cópias; a sua pasta fica"),
+    ):
+        item = actions.add_parser(name, help=text)
+        item.add_argument("name")
+        add_apply_flags(item)
+    find = actions.add_parser("search", help="procura repositórios no GitHub")
+    find.add_argument("text")
+    get = actions.add_parser("get", help="baixa um repositório https, sem rodar nada dele")
+    get.add_argument("url")
+    add_apply_flags(get)
+    actions.add_parser("downloads", help="os repositórios baixados")
+    for name, text in (
+        ("pull", "busca o que mudou num repositório baixado"),
+        ("serve", "põe no ar um repositório baixado"),
+        ("drop", "manda um repositório baixado para a lixeira"),
     ):
         item = actions.add_parser(name, help=text)
         item.add_argument("name")
@@ -101,8 +116,6 @@ def _publish(ctx: Context, name: str, source: str, port: int | None, args) -> in
         ctx.out(f"[simulação] publicar {name} ({decision.reason}):")
         ctx.out(f"  origem: {where}")
         if kind == "pasta":
-            from pathlib import Path
-
             found = projects.detect(Path(where))
             ctx.out(f"  tipo: {found.name}")
             for command in found.installs:
@@ -138,7 +151,92 @@ def _env(ctx: Context, args: argparse.Namespace) -> int:
     return 0
 
 
+def _search(ctx: Context, text: str) -> int:
+    found = repos.search(text)
+    for item in found:
+        facts = [f"{item['stars']} estrelas" if item["stars"] is not None else "", item["language"]]
+        facts += [f"{item['mb']} MB" if item["mb"] else "", "parado" if item["archived"] else ""]
+        ctx.out(f"{item['name']} ({', '.join(x for x in facts if x)})")
+        if item["about"]:
+            ctx.out(f"  {item['about']}")
+    ctx.out(f"para baixar: ryx projects get {found[0]['url']} --apply --yes" if found else "nada")
+    return 0
+
+
+def _downloads(ctx: Context) -> int:
+    items = repos.overview(ctx.paths)
+    for item in items:
+        state = f"no ar como {item['project']}" if item["project"] else "baixado"
+        can = f"; dá para pôr no ar ({item['kind']})" if item["kind"] else ""
+        ctx.out(f"{item['name']}: {state}{'' if item['project'] else can}")
+        ctx.out(f"  de {item['source'] or 'origem desconhecida'}")
+    if not items:
+        ctx.out("nenhum repositório; procure com: ryx projects search TEXTO")
+    return 0
+
+
+def _repo(ctx: Context, args: argparse.Namespace) -> int:
+    """Baixar, atualizar e apagar: mexem só na pasta de baixados."""
+    decision = decide(
+        Risk.REVERSIBLE if args.action == "drop" else Risk.SENSITIVE, args.apply, args.yes
+    )
+    if args.action == "get":
+        url, name = repos.planned(ctx.paths, args.url)
+        if not decision.execute:
+            ctx.out(f"[simulação] baixar {name} ({decision.reason}):")
+            ctx.out(f"  de {url}")
+            ctx.out(f"  para {repos.root(ctx.paths) / name}")
+            ctx.out("  só copia os arquivos: nada dele é instalado nem executado")
+            return 0
+        name = repos.get(ctx.paths, args.url)
+        ctx.logger.info("repositório %s baixado", name)
+        ctx.out(f"{name}: baixado em {repos.root(ctx.paths) / name}")
+        item = next(item for item in repos.overview(ctx.paths) if item["name"] == name)
+        if item["kind"]:
+            ctx.out(f"dá para pôr no ar ({item['kind']}): ryx projects serve {name} --apply --yes")
+        else:
+            ctx.out("não reconheci um programa para pôr no ar; veja o README dele")
+        return 0
+    repos.find(ctx.paths, args.name)
+    live = next((x["project"] for x in repos.overview(ctx.paths) if x["name"] == args.name), None)
+    if args.action == "pull":
+        if not decision.execute:
+            ctx.out(f"[simulação] buscar o que mudou em {args.name} ({decision.reason})")
+            return 0
+        changed = repos.pull(ctx.paths, args.name)
+        ctx.out(f"{args.name}: {'atualizado' if changed else 'já estava na última versão'}")
+        if changed and live:
+            ctx.out(f"no ar ainda é a versão de antes; troque com: ryx projects update {live}")
+        return 0
+    if not decision.execute:
+        ctx.out(f"[simulação] {args.name} vai para a lixeira ({decision.reason})")
+        if live:
+            ctx.out(f"  {live} continua no ar, mas não dá mais para atualizar daqui")
+        return 0
+    ident = repos.drop(ctx.paths, args.name)
+    ctx.out(f"na lixeira; para voltar: ryx files restore {repos.SHELF} {ident} --apply")
+    return 0
+
+
+def _serve(ctx: Context, args: argparse.Namespace) -> int:
+    folder, name = repos.find(ctx.paths, args.name), repos.project_name(args.name)
+    old = projects.load(ctx.paths).get(name)
+    if old is not None and old["source"] != str(folder.resolve()):
+        raise UserError(
+            f"já há outro projeto {name}; escolha o nome: ryx projects deploy NOME {folder}"
+        )
+    return _publish(ctx, name, str(folder), old["port"] if old else None, args)
+
+
 def run(args: argparse.Namespace, ctx: Context) -> int:
+    if args.action == "search":
+        return _search(ctx, args.text)
+    if args.action == "downloads":
+        return _downloads(ctx)
+    if args.action in ("get", "pull", "drop"):
+        return _repo(ctx, args)
+    if args.action == "serve":
+        return _serve(ctx, args)
     if args.action == "list":
         return _list(ctx)
     if args.action == "deploy":

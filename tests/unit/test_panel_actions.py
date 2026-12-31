@@ -112,6 +112,22 @@ class CatalogueTest(ActionCase):
         ):
             self.assertNotIn(closed, commands)
 
+    def test_por_no_ar_so_aceita_o_que_ja_foi_baixado(self):
+        (self.ctx.paths.home / "ryx-git" / "robo" / ".git").mkdir(parents=True)
+        build = lambda name: panel_actions.build(self.ctx, FLAGS, "projects.serve", {"clone": name})  # noqa: E731
+        self.assertEqual(build("robo"), ["projects", "serve", "robo"])
+        for bad in ("https://github.com/a/b", "/etc", "../robo", "outro", "--apply", ""):
+            with self.subTest(bad), self.assertRaises(UserError):
+                build(bad)
+
+    def test_endereco_do_git_e_so_https_e_nao_vira_opcao(self):
+        build = lambda url: panel_actions.build(self.ctx, FLAGS, "projects.get", {"repo": url})  # noqa: E731
+        self.assertEqual(build("https://github.com/a/b")[-1], "https://github.com/a/b")
+        for bad in ("--upload-pack=x", "http://a.com/b", "ssh://a/b", "file:///etc", "git@a:b",
+                    "https://a.com/b c", "https://a.com/b\n--apply", "ext::sh -c x"):  # fmt: skip
+            with self.subTest(bad), self.assertRaises(UserError):
+                build(bad)
+
     def test_modulo_desligado_some_e_fecha_a_acao(self):
         flags = {**FLAGS, "node": False}
         found = {item["group"] for item in panel_actions.catalogue(self.ctx, flags)}

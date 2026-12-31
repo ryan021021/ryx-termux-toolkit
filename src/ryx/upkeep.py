@@ -42,6 +42,7 @@ def places(paths: Paths, prefix: Path | None) -> list[Place]:
     found = [
         Place("arquivos", "Seus arquivos", paths.data_dir / "arquivos", False),
         Place("projetos", "Projetos", paths.home / "ryx-projetos", False),
+        Place("git", "Baixados do Git", paths.home / "ryx-git", False),
         Place("apps", "Dados dos apps", paths.home / "ryx-apps", False),
         Place("agentes", "Agentes", paths.data_dir / "agentes", False),
         Place("backups", "Backups", paths.backup_dir, False),

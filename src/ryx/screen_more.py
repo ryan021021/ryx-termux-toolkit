@@ -197,10 +197,10 @@ def projects(app: Screen, columns: int, _room: int) -> list[Line]:
     def build() -> list[Line]:
         assert found is not None  # noqa: S101
         if not found["items"]:
-            said = "Nenhum projeto no ar. Um comando põe um site, um bot ou uma API sua para rodar:"
+            said = "Nenhum projeto no ar. Baixe um do Git, abaixo, ou publique uma pasta sua:"
             return [
                 *text(said, inner),
-                *_command("ryx projects deploy PASTA-OU-GIT --apply --yes", inner),
+                *_command("ryx projects deploy NOME PASTA --apply --yes", inner),
             ]
         lines: list[Line] = []
         for item in found["items"]:
@@ -226,7 +226,26 @@ def projects(app: Screen, columns: int, _room: int) -> list[Line]:
             lines += [*flow(buttons, inner), []]
         return lines[:-1]
 
-    return card("Seus projetos", section(found, inner, build), columns)
+    def downloaded() -> list[Line]:
+        assert found is not None  # noqa: S101
+        lines: list[Line] = [*flow([app.doing("projects.get", "Baixar do Git", "accent")], inner)]
+        for item in found["clones"]:
+            given = {"clone": item["name"]}
+            state = "publicado" if item["project"] else item["kind"] or "só arquivos"
+            lines += [[], ends([Span(item["name"], bold=True)], [Span(state, "quiet")], inner)]
+            if item["source"]:
+                lines += text(f"de {item['source']}", inner, "quiet")
+            buttons = [app.doing("projects.pull", "Buscar mudanças", given=given)]
+            if item["kind"] and not item["project"]:
+                buttons.insert(0, app.doing("projects.serve", "Pôr no ar", "accent", given))
+            buttons.append(app.doing("projects.drop", "Apagar", "bad", given))
+            lines += flow(buttons, inner)
+        return lines
+
+    return [
+        *card("Seus projetos", section(found, inner, build), columns),
+        *card("Baixados do Git", section(found, inner, downloaded), columns),
+    ]
 
 
 # ---- arquivos -----------------------------------------------------------------------------------

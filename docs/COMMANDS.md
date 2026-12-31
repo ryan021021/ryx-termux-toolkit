@@ -62,6 +62,12 @@ O celular como servidor (ADR-0014). Só no Termux, sem root; precisa de `pkg ins
 | `ryx projects list` | leitura | seus programas no ar |
 | `ryx projects deploy NOME ORIGEM [--port N]` | sensível | publica uma pasta ou um repositório `https://`; instala o que ele pede e confere se ficou de pé |
 | `ryx projects update NOME` · `ryx projects rollback NOME` | sensível | busca de novo da origem, ou volta à versão anterior |
+| `ryx projects search TEXTO` | leitura | procura repositórios públicos; o texto vai ao GitHub, sem conta |
+| `ryx projects get URL` | sensível | baixa um repositório `https://` para `~/ryx-git`, sem instalar nem rodar nada dele |
+| `ryx projects downloads` | leitura | os repositórios baixados e quais dá para pôr no ar |
+| `ryx projects pull NOME` | sensível | busca o que mudou num baixado; mudança sua não é apagada |
+| `ryx projects serve NOME` | sensível | instala o que um baixado pede e põe no ar |
+| `ryx projects drop NOME` | reversível | manda um baixado para a lixeira |
 | `ryx projects env NOME CHAVE [--unset]` | sensível | guarda uma variável; o valor é digitado e não aparece |
 | `ryx projects remove NOME` | sensível | tira do ar e apaga as cópias; a pasta de origem fica |
 | `ryx projects exec NOME` | fica aberto | é o que o serviço roda; não é para usar à mão |

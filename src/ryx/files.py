@@ -56,6 +56,8 @@ def shelves(paths: Paths) -> dict[str, Shelf]:
               paths.data_dir / "agentes" / "respostas", False),
         Shelf("projetos", "Projetos", "Os seus programas no ar",
               paths.home / "ryx-projetos", False),
+        Shelf("git", "Baixados do Git", "Os repositórios que você baixou",
+              paths.home / "ryx-git", True),
         Shelf("apps", "Apps", "Os dados dos apps da loja", paths.home / "ryx-apps", False),
     )  # fmt: skip
     return {item.id: item for item in found}

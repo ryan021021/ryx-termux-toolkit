@@ -12,6 +12,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 ### Adicionado
 - Loja (`ryx store`): vitrine de 65 apps do Termux e busca nos demais pacotes, com o plano do apt antes de instalar.
 - Agentes (`ryx agents`): IAs que rodam no aparelho na hora marcada, com teto por dia, sem computador ligado.
+- Git pelo painel (`ryx projects search`, `get`, `pull`, `serve`, `drop`): achar no GitHub, baixar sem rodar nada e pôr no ar.
 - Grok (`ryx ai grok-set`): chave própria da xAI, com teto diário. Testado só com servidor falso.
 - App no celular (`ryx app`): o painel sempre no ar, com ícone na tela inicial. Em aparelho, ainda NOT RUN.
 - As duas linhas do ryx viraram uma. Da antiga vieram o adaptador `colab`, `ryx ai chat`, a ligação com o OpenCode,

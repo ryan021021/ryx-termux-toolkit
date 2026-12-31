@@ -37,8 +37,10 @@ from ryx import (
     mesh_tasks,
     personas,
     projects,
+    repos,
     services,
     store,
+    web,
 )
 from ryx.backup import list_backups
 from ryx.modules import UserError, automation
@@ -64,6 +66,7 @@ SHAPES = {
     "task": re.compile(r"[0-9a-f]{12}"),
     "agent": agents.NAME_RE,
     "package": store.PACKAGE_RE,
+    "repo": web.URL_RE,
     "service_name": services.NAME_RE,
 }
 ON_OFF = [("on", "Ligado"), ("off", "Desligado")]
@@ -123,6 +126,7 @@ SHAPE = (
     Field("allow", "Pode sair do aparelho, ou rodar modelo pesado aqui?", "yesno", "nao",
           "--allow", True),
 )  # fmt: skip
+CLONE = Field("clone", "Repositório baixado", "clones")
 PROJECT = Field("project", "Projeto", "projects")
 TEMPLATE = Field("template", "Modelo pronto", "templates", "", "--template", True)
 
@@ -177,6 +181,19 @@ _ALL = (
            (Field("pid", "Número do processo", "pid"),), writes=True, danger=True),
     Action("files.empty", "Servidor", "files", "Esvaziar a lixeira",
            "Apaga de vez. Não dá para voltar.", ("files", "empty"), writes=True, danger=True),
+    Action("projects.get", "Projetos", "projects", "Baixar do Git",
+           "Copia um repositório para este celular. Nada dele é instalado nem executado.",
+           ("projects", "get", "{repo}"), (Field("repo", "Endereço https do repositório", "repo"),),
+           writes=True, timeout_s=1000),
+    Action("projects.pull", "Projetos", "projects", "Buscar o que mudou",
+           "Atualiza um repositório baixado. O que você mudou nele não é apagado.",
+           ("projects", "pull", "{clone}"), (CLONE,), writes=True, timeout_s=700),
+    Action("projects.serve", "Projetos", "projects", "Pôr no ar um baixado",
+           "Instala o que ele pede e deixa rodando neste celular, com as permissões do Termux.",
+           ("projects", "serve", "{clone}"), (CLONE,), writes=True, danger=True, timeout_s=3600),
+    Action("projects.drop", "Projetos", "projects", "Apagar um baixado",
+           "Vai para a lixeira. O que já está no ar continua.",
+           ("projects", "drop", "{clone}"), (CLONE,), writes=True),
     Action("projects.update", "Projetos", "projects", "Atualizar um projeto",
            "Busca da mesma origem. Se a versão nova não ficar de pé, a anterior volta.",
            ("projects", "update", "{project}"), (PROJECT,), writes=True, danger=True,
@@ -375,6 +392,8 @@ def _choices(ctx: Context, source: str) -> list[tuple[str, str]] | None:
         return [(name, name) for name in personas.load(ctx.paths)]
     if source == "projects":
         return [(name, name) for name in projects.load(ctx.paths)]
+    if source == "clones":
+        return [(name, name) for name in repos.names(ctx.paths)]
     if source == "accounts":
         return [(name, name) for name in accounts.load(ctx.paths)]
     if source == "grantable":

@@ -73,7 +73,7 @@ Referência completa: [docs/COMMANDS.md](docs/COMMANDS.md). Bots e agentes no ce
 
 - A CI roda a suíte no Ubuntu e no macOS. Em aparelho real só houve algumas checagens; o que passou e o que falta
   está em [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
-- O painel só abre neste aparelho (`127.0.0.1`). Cadastrar programa, publicar projeto e parear continuam só no terminal.
+- O painel só abre neste aparelho (`127.0.0.1`). Pelo painel dá para baixar do Git e pôr no ar o que foi baixado; cadastrar programa livre e parear continuam só no terminal.
 - App da loja não fica isolado: ele lê o mesmo que o Termux lê.
 - Celular não é servidor de data center: o Android pode encerrar o Termux, e não há garantia de 24 horas no ar.
 - Sem sistema de plugins e sem agendamento por horário (o `ryx automation crontab` só
