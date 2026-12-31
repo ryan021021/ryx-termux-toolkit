@@ -36,6 +36,7 @@ from unittest import mock
 
 from ryx.ai import accounts, agents, duty, grok, logins, personas, providers
 from ryx.ai.accounts import Account
+from ryx.ai.adapters import colab
 from ryx.ai.adapters.compat import Compat
 from ryx.ai.providers import ProviderError
 from ryx.core import config as config_module
@@ -52,7 +53,7 @@ from ryx.network import mesh_tasks, pairing, ssh, wire
 from ryx.network.errors import MeshError
 from ryx.network.identity import load_identity, parse_public_key
 from ryx.network.meshstore import MESH_VERSION
-from ryx.terminal import screen, screen_map
+from ryx.terminal import screen, screen_map, screen_paint
 from ryx.terminal.term import Event, width
 from ryx.work import journal, scheduler, taskqueue
 from ryx.work.kinds import TaskError
@@ -444,7 +445,7 @@ class Rede(Area):
         clock, bad = [NOW], [True]
         spare = scheduler.Facts("worker", False, 4000, 9000)
 
-        def wire(argv: list[str], input: str = "", timeout: float = 0) -> Any:  # noqa: A002
+        def carry(argv: list[str], input: str = "", timeout: float = 0) -> Any:  # noqa: A002
             luck = rng.random() if bad[0] else 1.0
             lost = subprocess.CompletedProcess(argv, 255, "", "Connection reset")
             if luck < 0.3:
@@ -462,7 +463,7 @@ class Rede(Area):
             return subprocess.CompletedProcess(argv, 0, json.dumps(reply), "")
 
         def call(paths: Any, peer: str, kind: str, now: Any, body: Any = None) -> Any:
-            return ssh.call(paths, peer, kind, wire, now, body)
+            return ssh.call(paths, peer, kind, carry, now, body)
 
         def tick() -> int:
             return clock[0]
@@ -881,7 +882,7 @@ class Provedor(Area):
 
     @staticmethod
     def sabotage() -> AbstractContextManager[Any]:
-        return swap(providers, "clean", lambda text: text)
+        return swap(colab, "clean", lambda text: text)
 
 
 INNER = [ipaddress.ip_network(net) for net in (
@@ -953,7 +954,8 @@ class Segredos(Area):
     def case(self, rng: random.Random) -> None:
         text, key = self.secret(rng)
         around = [noise(rng, 30).replace("-", " ") for _ in range(2)]
-        whole = f"{around[0]} {text} {around[1]}"
+        glued = rng.choice([" ", " ", "\x1b[31m", " \x1b[1;94m", "\x1b(B", "\x1b", " \x1b "])
+        whole = f"{around[0]}{glued}{text} {around[1]}"
         need(key not in logger_module.redact(whole), f"passou: {text[:12]}…")
         from ryx.dashboard.service.readings import clean
 
@@ -1116,7 +1118,7 @@ class Agentes(Area):
 
     @staticmethod
     def sabotage() -> AbstractContextManager[Any]:
-        return swap(agents, "used", lambda _agent, _now: 0)
+        return swap(duty, "used", lambda _agent, _now: 0)
 
 
 class Tela(Area):
@@ -1167,7 +1169,7 @@ class Tela(Area):
 
     @staticmethod
     def sabotage() -> AbstractContextManager[Any]:
-        return swap(screen, "fill", lambda line, _columns, _ground=None: list(line))
+        return swap(screen_paint, "fill", lambda line, _columns, _ground=None: list(line))
 
 
 class Acoes(Area):

@@ -18,6 +18,9 @@ _NAMES = (
 )
 # Valor: entre aspas (aceita espaço) ou, se não houver aspas fechando, até o próximo espaço.
 _VALUE = r"""(?P<q>["'])(?:(?!(?P=q)).)*(?P=q)|\S+"""
+# Só as cores de verdade: ESC solto antes de "senha=" não pode levar a primeira letra.
+_COLOR = re.compile(r"\x1b(?:\[[0-?]*(?: q|[@-~])|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[()][0-~])")
+# `\x1b` dentro das chaves: ver `redact`.
 _PATTERNS = [
     # chave=valor, "chave": "valor", GITHUB_TOKEN=..., AWS_SECRET_ACCESS_KEY=..., --token=...
     re.compile(
@@ -29,19 +32,24 @@ _PATTERNS = [
     ),
     # opção de linha de comando com o valor separado por espaço: --token abc
     re.compile(
-        r"(?i)(?P<head>(?<!\S)--[\w-]{0,64}" + _NAMES + r"[\w-]{0,64}\s+)(?!-)(?:" + _VALUE + ")"
+        r"(?i)(?P<head>(?<![^\s\x1b])--[\w-]{0,64}"
+        + _NAMES
+        + r"[\w-]{0,64}\s+)(?!-)(?:"
+        + _VALUE
+        + ")"
     ),
     # usuário:senha@host dentro de URL
     re.compile(r"(?P<head>\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@]+:)[^\s@/]+(?=@)"),
-    re.compile(r"(?i)(?P<head>\bbearer\s+)[A-Za-z0-9._~+/=-]{8,}"),
+    re.compile(r"(?i)(?P<head>\bbearer\s+)[A-Za-z0-9._~+/=\x1b-]{8,}"),
     # Sem \b: para o Python, letra com acento encostada na chave é parte da mesma palavra.
     re.compile(
-        r"(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{20,}"
-        r"|(?:gsk|hf)_[A-Za-z0-9]{20,}|(?:xai|csk|nvapi)-[A-Za-z0-9_-]{20,}"
-        r"|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,})"
+        r"(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_\x1b-]{16,}|gh[pousr]_[A-Za-z0-9\x1b]{20,}"
+        r"|AIza[A-Za-z0-9_\x1b-]{20,}|(?:gsk|hf)_[A-Za-z0-9\x1b]{20,}"
+        r"|(?:xai|csk|nvapi)-[A-Za-z0-9_\x1b-]{20,}"
+        r"|AKIA[0-9A-Z\x1b]{16,20}|xox[abprs]-[A-Za-z0-9\x1b-]{10,})"
     ),
     # token de bot do Telegram, que também aparece dentro do endereço: .../bot123:ABC/metodo
-    re.compile(r"(?<!\d)\d{5,20}:[A-Za-z0-9_-]{30,100}"),
+    re.compile(r"(?<!\d)\d{5,20}:[A-Za-z0-9_\x1b-]{30,100}"),
 ]
 
 
@@ -51,11 +59,20 @@ def _mask(match: re.Match[str]) -> str:
     return (groups.get("head") or "") + quote + REDACTED + quote
 
 
-def redact(text: str) -> str:
-    out = text
+def _masked(text: str) -> str:
     for pattern in _PATTERNS:
-        out = pattern.sub(_mask, out)
-    return out
+        text = pattern.sub(_mask, text)
+    return text
+
+
+def redact(text: str) -> str:
+    if "\x1b" not in text:
+        return _masked(text)
+    # Cor encostada esconde onde a chave começa; no meio, parte a chave em duas. Primeiro a cor vale
+    # como separação, depois some. Sem segredo nenhum, o texto volta com as cores.
+    marked = _COLOR.sub("\x1b", text)
+    safe = _masked(_masked(marked).replace("\x1b", ""))
+    return text if safe == marked.replace("\x1b", "") else safe
 
 
 class RedactingFormatter(logging.Formatter):
