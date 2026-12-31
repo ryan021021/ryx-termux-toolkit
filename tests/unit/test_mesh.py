@@ -118,6 +118,23 @@ class ChaveTest(unittest.TestCase):
         self.assertEqual(done.stdout.split()[1], key.fingerprint)
 
 
+class SshArgvTest(Base):
+    @unittest.skipUnless(shutil.which("ssh"), "ssh ausente")
+    def test_o_ssh_de_verdade_le_os_caminhos_com_e_sem_espaco(self):
+        end = {"host": "127.0.0.1", "port": 22, "user": "u0_a1"}
+        for home in ("semespaco", "Nome Sobrenome"):
+            ctx, _lines = make_ctx(self.root / home)
+            argv = mesh.ssh_argv(ctx.paths, end, self.peer_id)
+            done = subprocess.run(  # noqa: S603
+                [argv[0], "-G", *argv[1:]], capture_output=True, text=True, timeout=20
+            )
+            self.assertEqual(done.returncode, 0, done.stderr)
+            read = dict(x.split(" ", 1) for x in done.stdout.splitlines() if " " in x)
+            files = mesh.mesh_files(ctx.paths)
+            self.assertEqual(Path(read["identityfile"]), files.key)
+            self.assertEqual(Path(read["userknownhostsfile"]), files.known_hosts)
+
+
 class PareamentoTest(Base):
     def test_impressao_digital_errada_nao_pareia(self):
         with self.assertRaisesRegex(mesh.MeshError, "não confere"):

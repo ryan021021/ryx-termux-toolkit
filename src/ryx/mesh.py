@@ -967,6 +967,9 @@ def new_message(
 
 def _ssh_path(path: Path) -> str:
     """Caminho para `-o`: sem aspas o ssh o parte no espaço, e `%x` ele troca por outra coisa."""
+    if os.name == "nt":
+        # O ssh do Git para Windows perde aspas sem espaço em volta; barra normal vale em todos.
+        return path.as_posix().replace("%", "%%").replace(" ", "\\ ")
     text = str(path).replace("%", "%%").replace("\\", "\\\\").replace('"', '\\"')
     return f'"{text}"'
 
@@ -978,7 +981,7 @@ def ssh_argv(paths: Paths, endpoint: Mapping[str, Any], peer_id: str) -> list[st
         "ssh",
         "-T",
         "-F",
-        os.devnull,
+        "none" if os.name == "nt" else os.devnull,  # `nul` não abre no ssh do Git
         "-o",
         f"IdentityFile={_ssh_path(files.key)}",
         "-o",

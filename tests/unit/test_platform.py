@@ -1,7 +1,7 @@
 import sys
 import unittest
 
-from ryx.platform import detect, run_status, run_text
+from ryx.platform import Shared, detect, run_status, run_text
 
 TERMUX_PREFIX = "/data/data/com.termux/files/usr"
 
@@ -85,6 +85,21 @@ class RunStatusTest(unittest.TestCase):
         self.assertIsNone(
             run_status([sys.executable, "-c", "import time; time.sleep(5)"], timeout=0.3)
         )
+
+
+class SharedTest(unittest.TestCase):
+    def test_quem_pergunta_quase_junto_recebe_a_mesma_resposta(self):
+        asked = []
+
+        def slow(command):
+            asked.append(command)
+            return 0, str(len(asked))
+
+        shared = Shared(slow, seconds=60)
+        self.assertEqual([shared(["bateria"]), shared(["bateria"])], [(0, "1")] * 2)
+        self.assertEqual(shared(["outro"]), (0, "2"))
+        old = Shared(slow, seconds=-1)
+        self.assertNotEqual(old(["bateria"]), old(["bateria"]))
 
 
 if __name__ == "__main__":

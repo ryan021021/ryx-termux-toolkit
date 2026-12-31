@@ -5,6 +5,7 @@
 
 const REFRESH_MS = 30000;
 const PULSE_MS = 4000;
+const RENEW_MS = 5000;
 const JOB_MS = 600;
 const UNKNOWN = ["unknown", "?", "desconhecido"];
 const TASK = {
@@ -1009,8 +1010,10 @@ async function refresh(byHand) {
   $("atualizar").disabled = !lastSeen;
   $("conteudo").setAttribute("aria-busy", "true");
   try {
-    show(await ask("/api/state"));
+    const state = await ask("/api/state");
+    show(state);
     loadHub();
+    if (state.renewing) setTimeout(refresh, RENEW_MS);
     if (byHand || $("aviso").dataset.offline) notice("");
   } catch (error) {
     if (!(error instanceof PanelError)) throw error;

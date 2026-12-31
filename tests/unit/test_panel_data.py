@@ -6,12 +6,14 @@ import hashlib
 import json
 import os
 import tempfile
+import threading
+import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from ryx import accounts, colab, grok, mesh, mesh_tasks, panel_data, scheduler
+from ryx import accounts, colab, grok, mesh, mesh_tasks, panel_data, scheduler, upkeep
 from ryx.modules import UserError, automation, packages
 from ryx.panel_data import Service
 from ryx.permissions import Risk
@@ -227,6 +229,42 @@ class SnapshotTest(PanelCase):
             self.now += panel_data.MEASURE_TTL_S + 1
             self.service.snapshot()
             self.assertEqual(measure.call_count, 2)
+
+    def test_painel_no_ar_mostra_a_ultima_medida_e_renova_por_tras(self):
+        self.service.lasting = True
+        go, done = threading.Event(), threading.Event()
+        numbers = iter(range(9))
+
+        def slow(_ctx):
+            number = next(numbers)
+            if number:
+                go.wait(5)
+                done.set()
+            return {"result": number}
+
+        def seen():
+            found = self.service.snapshot()
+            return found["health"]["result"], found["renewing"]
+
+        with mock.patch.object(panel_data, "measure", slow):
+            self.assertEqual(seen(), (0, False))
+            self.now += panel_data.MEASURE_TTL_S + 1
+            self.assertEqual(seen(), (0, True))  # não esperou a medida lenta
+            self.assertEqual(seen()[0], 0)  # nem abriu uma terceira
+            go.set()
+            self.assertTrue(done.wait(5))
+            for _ in range(200):
+                if not self.service._behind:
+                    break
+                time.sleep(0.01)
+            self.assertEqual(seen(), (1, False))
+            self.now += panel_data.STALE_S + 1
+            self.assertEqual(seen()[0], 2)  # velha demais: espera a nova
+
+    def test_loja_diz_desligado_quando_ninguem_ligou(self):
+        self.assertIs(self.service.store_state()["auto"], False)
+        upkeep.set_nightly(self.ctx.paths, True, upkeep.UPDATE)
+        self.assertIs(self.service.store_state()["auto"], True)
 
 
 class PolicyTest(PanelCase):

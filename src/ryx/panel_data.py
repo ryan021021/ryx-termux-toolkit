@@ -67,6 +67,7 @@ from ryx.modules import accounts as accounts_cli
 from ryx.panel_chat import Chat
 from ryx.paths import Paths
 from ryx.permissions import Plan, Risk
+from ryx.platform import Shared, run_status
 from ryx.providers import ProviderError
 from ryx.registry import Context, build_registry
 from ryx.state import StateError
@@ -77,6 +78,7 @@ LOG_TAIL_BYTES = 64 * 1024
 LOG_LINES = 50
 LOG_LINE_CHARS = 2000
 SERVICE_LOG_LINES = 200
+STALE_S = 900  # mais velha que isso, a medida não aparece nem por um instante
 MEASURE_TTL_S = 15  # as sondas abrem processos: abas e recargas seguidas usam a mesma medida
 PULSE_MIN_S = 1.5  # abas juntas dividem a mesma leitura rápida
 PULSES = 720  # uma hora, de 5 em 5 s
@@ -503,10 +505,13 @@ def image_kind(data: bytes) -> tuple[str, str] | None:
     return None
 
 
+_ask = Shared(lambda command: run_status(command, 10.0))  # a bateria já levou 4 s num A15
+
+
 def measure(ctx: Context) -> Section:
     """O mesmo que `ryx doctor --json`."""
     checks = diagnostics.run_checks(ctx)
-    found = capabilities.collect(ctx.platform.is_termux)
+    found = capabilities.collect(ctx.platform.is_termux, status=_ask)
     now = capabilities.utcnow()
     node_state, severity = diagnostics.determine_node_state(checks, found, now=now)
     return {
@@ -522,7 +527,9 @@ def measure(ctx: Context) -> Section:
 def measure_node(ctx: Context) -> Section:
     """O mesmo que `ryx scheduler facts`, menos a contagem da fila, que `read_node` lê na hora."""
     profile = ctx.config.get("worker", "profile")
-    return measure_facts(ctx.platform.is_termux, profile, ctx.paths.state_dir, None).as_dict()
+    folder = ctx.paths.state_dir
+    termux = ctx.platform.is_termux
+    return measure_facts(termux, profile, folder, None, shutil.which, _ask).as_dict()
 
 
 def read_node(ctx: Context, measured: Section) -> Section:
@@ -562,6 +569,8 @@ class Service:
         self._entering = threading.Lock()
         self._login: tuple[accounts.Login, str, float] | None = None
         self._pairing: Section | None = None
+        self.lasting = False  # painel que fica no ar: a última medida sai já, a nova vem por trás
+        self._behind: set[str] = set()
 
     def _settings(self) -> tuple[Context, dict[str, bool], str | None]:
         try:
@@ -570,7 +579,35 @@ class Service:
             config, flags, error = self.ctx.config, {}, str(exc)
         return replace(self.ctx, config=config, config_error=error), flags, error
 
-    def _cached(self, name: str, read: Callable[[], Section]) -> Section:
+    def warm(self) -> None:
+        """Mede antes de alguém abrir."""
+        self.lasting = True
+        threading.Thread(target=self.snapshot, daemon=True).start()
+
+    def _older(self, name: str, read: Callable[[], Section]) -> Section | None:
+        """A medida vencida há pouco, com a nova já a caminho. None: é preciso esperar."""
+        taken = self._measured.get(name)
+        if not self.lasting or taken is None:
+            return None
+        age = self._clock() - taken[0]
+        if not MEASURE_TTL_S < age <= STALE_S:
+            return None
+        if name not in self._behind:
+            self._behind.add(name)
+
+            def renew() -> None:
+                try:
+                    self._cached(name, read, wait=True)
+                finally:
+                    self._behind.discard(name)
+
+            threading.Thread(target=renew, daemon=True).start()
+        return taken[1]
+
+    def _cached(self, name: str, read: Callable[[], Section], wait: bool = False) -> Section:
+        older = None if wait else self._older(name, read)
+        if older is not None:
+            return older
         with self._measuring:
             taken = self._measured.get(name)
             if taken is None or self._clock() - taken[0] > MEASURE_TTL_S:
@@ -616,6 +653,7 @@ class Service:
             "backups": always(error, lambda: read_backups(ctx)),
             "hub": always(error, lambda: self._hub(ctx)),
         }
+        found["renewing"] = bool(self._behind)  # a tela pergunta de novo logo
         return clean(found)
 
     def close(self) -> None:
@@ -744,7 +782,7 @@ class Service:
                 "items": items,
                 "kits": store.kits(shop.installed()),
                 "ready": ready,
-                "auto": upkeep.nightly(ctx.paths, upkeep.UPDATE),
+                "auto": upkeep.nightly(ctx.paths, upkeep.UPDATE)["on"],
             }
         )
 

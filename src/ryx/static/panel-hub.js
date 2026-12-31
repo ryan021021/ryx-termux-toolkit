@@ -303,7 +303,7 @@ async function openApp(id) {
 
 const drawKits = (list) => (!list.kits.length ? [] : [el("section", {}, el("h2", { text: "Conjuntos prontos" }), el("ul", { class: "kits" }, list.kits.map((kit) => el("li", {},
   el("p", { class: "what", text: kit.name }), note(kit.about), el("p", { class: "why", text: kit.apps.join(", ") }),
-  kit.missing === 0 ? status(["ok", "✓", "Completo"]) : list.ready ? doing("store.kit", kit.missing === null || kit.missing === kit.apps.length ? `Instalar os ${kit.apps.length}` : `Instalar os ${kit.missing} que faltam`, { kit: kit.id }) : note(`${number(kit.mb)} MB`)))))]);
+  kit.missing === 0 ? status(["ok", "✓", "Completo"]) : list.ready ? doing("store.kit", kit.missing === null || kit.missing === kit.apps.length ? `Instalar os ${kit.apps.length}` : kit.missing === 1 ? "Instalar o que falta" : `Instalar os ${kit.missing} que faltam`, { kit: kit.id }) : note(`${number(kit.mb)} MB`)))))]);
 
 function drawUpdates(now) {
   if (!now.ready) return [];

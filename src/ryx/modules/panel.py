@@ -37,9 +37,10 @@ def _app(ctx: Context) -> int:
     from ryx.panel_data import Service
 
     port, session = panel_app.key(ctx.paths)
+    service = Service(ctx)
     try:
         server = PanelServer(
-            Service(ctx),
+            service,
             port,
             session=session,
             invited=lambda token: panel_app.redeem(ctx.paths, token),
@@ -47,6 +48,7 @@ def _app(ctx: Context) -> int:
     except OSError as exc:
         raise UserError(f"não consegui abrir o app (porta {port}): {exc}") from exc
     with server:
+        service.warm()
         ctx.out(f"app no ar em {server.origin}; para entrar: ryx app open")
         sys.stdout.flush()
         server.serve_forever()
@@ -78,11 +80,13 @@ def run(args: argparse.Namespace, ctx: Context) -> int:
     from ryx.panel import PanelServer
     from ryx.panel_data import Service
 
+    service = Service(ctx)
     try:
-        server = PanelServer(Service(ctx), args.port)
+        server = PanelServer(service, args.port)
     except OSError as exc:
         raise UserError(f"não consegui abrir o painel (porta {args.port}): {exc}") from exc
     with server:
+        service.warm()
         ctx.out("abra no navegador deste aparelho (o endereço vale para um acesso só):")
         ctx.out(f"  {server.entry_url}")
         ctx.out("Ctrl-C desliga o painel")

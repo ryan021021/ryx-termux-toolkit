@@ -6,6 +6,8 @@ import os
 import platform as _stdlib
 import shutil
 import subprocess  # noqa: S404
+import threading
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 
@@ -56,6 +58,27 @@ def run_status(command: list[str], timeout: float = 5.0) -> tuple[int, str] | No
     except (OSError, subprocess.SubprocessError):
         return None
     return done.returncode, done.stdout.strip()
+
+
+class Shared:
+    """Uma resposta só para quem pergunta quase junto.
+
+    No Android, a bateria leva segundos para responder, e o painel precisa dela em dois lugares.
+    """
+
+    def __init__(self, status: StatusRunner, seconds: float = 10.0) -> None:
+        self._status, self._seconds = status, seconds
+        self._lock = threading.Lock()
+        self._taken: dict[tuple[str, ...], tuple[float, tuple[int, str] | None]] = {}
+
+    def __call__(self, command: list[str]) -> tuple[int, str] | None:
+        with self._lock:
+            key = tuple(command)
+            taken = self._taken.get(key)
+            if taken is None or time.monotonic() - taken[0] > self._seconds:
+                found = self._status(command)
+                taken = self._taken[key] = (time.monotonic(), found)
+            return taken[1]
 
 
 def detect(
