@@ -738,7 +738,11 @@ class Service:
         return self.job(job.id)
 
     def job(self, job_id: str) -> Section:
-        return clean(self.jobs.get(job_id))
+        found = self.jobs.get(job_id)
+        link = found.pop("link", None)  # já conferido letra por letra; limpar cortaria o fim
+        if found["action"] in panel_actions.LOGINS and found["state"] == panel_actions.DONE:
+            self._measured.pop("programs", None)  # a tela já mostra a conta ligada
+        return {**clean(found), "link": link}
 
     def job_list(self) -> Section:
         return clean({"items": self.jobs.list()})
@@ -939,6 +943,7 @@ class Service:
                         "name": item.name,
                         "state": state,
                         "device": item.device,
+                        "code": bool(item.code),
                         "login": f"ryx accounts login {key} --apply --yes" if item.login else None,
                     }
                     for (key, item), state in zip(accounts.PROGRAMS.items(), states, strict=True)

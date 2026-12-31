@@ -282,7 +282,7 @@ em **Contas**, é só tocar em Entrar.
 |---|---|---|
 | `ryx accounts providers` | leitura | os serviços e como entrar em cada um |
 | `ryx accounts list` | rede | as contas ligadas, o uso de hoje e o login dos programas |
-| `ryx accounts login SERVIÇO [--name NOME] [--limit USD]` | sensível | `openrouter` entra pelo site deles; `claude`, `codex`, `grok`, `copilot`, `agy` e `opencode` abrem o login oficial do próprio programa, e a conta fica com ele. `kilo` e `pollinations` entram pelo painel |
+| `ryx accounts login SERVIÇO [--name NOME] [--limit USD] [--code]` | sensível | `openrouter` entra pelo site deles; `claude`, `codex`, `grok`, `copilot`, `agy` e `opencode` abrem o login oficial do próprio programa, e a conta fica com ele. `kilo` e `pollinations` entram pelo painel. `--code` é o login do Codex por código, para navegador em outro aparelho: só funciona com essa opção ligada na segurança do ChatGPT |
 | `ryx accounts open PROGRAMA` | leitura | abre um programa de IA neste terminal; o app usa este comando |
 | `ryx accounts connect SERVIÇO [--name NOME] [--url URL] [--key-env VAR] [--model M] [--max-tokens N] [--daily N]` | sensível | liga com uma chave, pedida no terminal sem aparecer; confere pela lista de modelos |
 | `ryx accounts models NOME [--find TEXTO] [--free]` | rede | os modelos da conta, grátis primeiro |

@@ -178,10 +178,22 @@ function draw(name, data, build) {
 const command = (text) =>
   el("code", {}, text.split(" ").map((word, at) => [at ? " " : "", el("span", { class: "word", text: word })]).flat());
 
+/** O jeito antigo vem primeiro: dentro do app Android, o novo não responde. */
+async function copyText(text, near) {
+  const box = el("textarea", { class: "hide", readonly: true, "aria-hidden": "true" });
+  box.value = text;
+  near.after(box); // dentro da janela aberta: fora dela nada recebe foco
+  box.select();
+  const done = document.execCommand("copy");
+  box.remove();
+  near.focus();
+  if (!done) await navigator.clipboard.writeText(text);
+}
+
 function copyButton(text, look) {
   const button = el("button", { type: "button", class: look, text: "Copiar", "aria-label": `Copiar ${text}`, on: async () => {
     try {
-      await navigator.clipboard.writeText(text);
+      await copyText(text, button);
       button.textContent = "Copiado";
     } catch {
       button.textContent = "Selecione e copie";
@@ -454,7 +466,7 @@ function spoken(text) {
     if (at % 2 === 0) return el("p", { text: part.trim() });
     const code = part.replace(/^[\w+-]*\n/, "").trimEnd();
     const button = el("button", { type: "button", class: "plain", text: "Copiar", on: async () => {
-      try { await navigator.clipboard.writeText(code); button.textContent = "Copiado"; } catch { button.textContent = "Selecione e copie"; }
+      try { await copyText(code, button); button.textContent = "Copiado"; } catch { button.textContent = "Selecione e copie"; }
     } });
     return el("div", { class: "code" }, button, el("pre", {}, el("code", { text: code })));
   });
@@ -626,9 +638,9 @@ function paintAction() {
   $("fazer").className = planned && item.danger ? "danger" : "main";
   $("fazer").textContent = again ? "Mudar a resposta" : planned ? "Fazer agora" : item.writes ? "Simular" : "Rodar";
   const body = $("corpo-acao");
-  if (job && item.id === LOGIN && job.state === "RUNNING") {
+  if (job && LOGINS.includes(item.id) && job.state === "RUNNING") {
     $("fazer").hidden = true;
-    const seen = job.mode + (job.lines || []).join("\n");
+    const seen = job.mode + job.link + (job.lines || []).join("\n");
     if (act.seen !== seen) body.replaceChildren(...drawLogin(job)); // redesenhar à toa engoliria o toque em Copiar
     act.seen = seen;
     return;
@@ -647,18 +659,19 @@ function paintAction() {
   output.scrollTop = stick ? output.scrollHeight : kept;
 }
 
-const LOGIN = "accounts.login";
+const LOGINS = ["accounts.login", "accounts.code"];
 
 /** O endereço e o código que o programa mostrou, prontos para tocar. O login é no site dele. */
 function drawLogin(job) {
   const said = job.mode === "simulate" ? "" : (job.lines || []).join("\n");
-  const [site] = /https:\/\/[^\s"'<>]+/.exec(said) || [];
+  const site = job.mode === "simulate" ? null : job.link;
   const [code] = /\b[A-Z0-9]{4}-[A-Z0-9]{4,5}\b/.exec(said) || [];
   if (!site) return [el("p", { class: "say", text: "Abrindo o login…" }), said ? el("pre", {}, el("code", { text: said })) : null].filter(Boolean);
+  const page = el("a", { class: "press main", href: site, target: "_blank", rel: "noreferrer", text: "Abrir a página do login" });
   return [code ? el("p", { text: "1. Copie este código" }) : null, code ? el("p", { class: "once", text: code }) : null, code ? copyButton(code, "main") : null,
     el("p", { text: code ? "2. Abra a página, entre na sua conta e cole o código" : "Abra a página e entre na sua conta" }),
-    el("a", { class: "press main", href: site, target: "_blank", rel: "noreferrer", text: "Abrir a página do login" }), el("p", { class: "meta", text: site }),
-    el("p", { class: "quiet", text: "Depois volte aqui: a tela avisa quando a conta ligar. Só cole o código se foi você que começou." })].filter(Boolean);
+    page, el("p", { class: "meta", text: `Abre ${page.host}` }),
+    el("p", { class: "quiet", text: `Depois volte aqui: a tela avisa quando a conta ligar.${code ? " Só cole o código se foi você que começou." : ""}` })].filter(Boolean);
 }
 
 async function launch(plan) {
@@ -688,12 +701,12 @@ async function watchJob(mine) {
   if (mine === act && $("acao").open) paintAction();
   if (mine.job.state === "RUNNING") { setTimeout(() => watchJob(mine), JOB_MS); return; }
   // Entrar numa conta não apaga nem troca nada: a simulação passou, o login abre sem outra pergunta.
-  if (mine.item.id === LOGIN && mine.given && mine.job.mode === "simulate" && mine.job.plan && mine === act && $("acao").open) { launch(mine.job.plan); return; }
+  if (LOGINS.includes(mine.item.id) && mine.given && mine.job.mode === "simulate" && mine.job.plan && mine === act && $("acao").open) { launch(mine.job.plan); return; }
   loadJobs();
   if (mine.job.mode === "apply" && mine.given) {
     if (!$("acao").open) notice(`${mine.item.title}: ${JOB[mine.job.state][2].toLowerCase()}.`, mine.job.state === "FAILED");
     if (mine.job.state === "DONE" && mine.ready) $("ficha").close();
-    if (mine.job.state === "DONE" && mine.item.id === LOGIN && mine === act && $("acao").open) { $("acao").close(); notice("Conta ligada."); }
+    if (mine.job.state === "DONE" && LOGINS.includes(mine.item.id) && mine === act && $("acao").open) { $("acao").close(); notice("Conta ligada."); }
     refresh();
     loadActions();
     loadHub();
@@ -988,10 +1001,10 @@ function paintSearch() {
   const found = targets().filter((item) => words.every((word) => plain(`${item.title} ${item.about}`).includes(word)));
   $("achados").replaceChildren(...found.slice(0, FOUND).map((item) => {
     const about = el("span", { class: "meta", text: item.about });
-    return el("li", {}, el("button", { type: "button", on: async () => {
+    return el("li", {}, el("button", { type: "button", on: async (event) => {
       if (!item.copy) { $("busca").close(); item.go(); return; }
       try {
-        await navigator.clipboard.writeText(item.title);
+        await copyText(item.title, event.currentTarget);
         about.textContent = "Copiado. Cole no terminal.";
       } catch {
         about.textContent = "Não deu para copiar: selecione o texto.";

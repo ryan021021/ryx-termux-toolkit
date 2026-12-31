@@ -148,14 +148,18 @@ class Program:
     name: str
     login: tuple[str, ...]
     status: tuple[str, ...]  # vazio: o programa não tem como dizer
-    device: bool  # o login mostra um endereço e um código, então serve para o painel
+    device: bool  # o login mostra um endereço, então serve para o painel
+    code: tuple[str, ...] = ()  # outro login, por código: para navegador em outro aparelho
 
 
 PROGRAMS: dict[str, Program] = {
     item.command: item
     for item in (
         Program("claude", "Claude Code", ("auth", "login"), ("auth", "status"), False),
-        Program("codex", "Codex CLI", ("login", "--device-auth"), ("login", "status"), True),
+        # O login por código do Codex só funciona se a pessoa o ligar na segurança do ChatGPT.
+        Program(
+            "codex", "Codex CLI", ("login",), ("login", "status"), True, ("login", "--device-auth")
+        ),
         Program("grok", "Grok Build", ("login", "--device-auth"), (), True),
         Program("copilot", "GitHub Copilot CLI", ("login", "--device-code"), (), True),
         Program("agy", "Antigravity CLI", ("login",), ("login", "--status"), False),

@@ -227,9 +227,9 @@ class HeadersTest(PanelServerCase):
         """Toda ação que grava mostra a simulação e espera; entrar numa conta é a única exceção."""
         script = self.scripts()
         self.assertEqual(len(re.findall(r"launch\((?:\w+\.)+plan\)", script)), 2)
-        self.assertIn('const LOGIN = "accounts.login";', script)
+        self.assertIn('const LOGINS = ["accounts.login", "accounts.code"];', script)
         self.assertRegex(
-            script, r"if \(mine\.item\.id === LOGIN && [^\n]*launch\(mine\.job\.plan\)"
+            script, r"if \(LOGINS\.includes\(mine\.item\.id\) && [^\n]*launch\(mine\.job\.plan\)"
         )
 
     def test_os_dois_scripts_nao_declaram_o_mesmo_nome(self):

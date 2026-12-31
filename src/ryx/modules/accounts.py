@@ -51,6 +51,11 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
         metavar="USD",
         help="teto de gasto sugerido para a chave nova (padrão: %(default)s)",
     )
+    login.add_argument(
+        "--code",
+        action="store_true",
+        help="codex: entra por código, quando o navegador está em outro aparelho",
+    )
     add_apply_flags(login)
     launch = actions.add_parser("open", help="abre um programa de IA neste terminal")
     launch.add_argument("service", choices=list(accounts.PROGRAMS))
@@ -246,14 +251,15 @@ def _login(ctx: Context, args: argparse.Namespace) -> int:
         path = shutil.which(args.service)
         if path is None:
             raise UserError(f"{item.name} não está instalado; veja: ryx agents tools")
+        order = item.code if args.code and item.code else item.login
         if not decision.execute:
             ctx.out(f"[simulação] abrir o login do {item.name} ({decision.reason}):")
-            ctx.out(f"  {args.service} {' '.join(item.login)}")
+            ctx.out(f"  {args.service} {' '.join(order)}")
             ctx.out("  a conta fica com o programa: o ryx não vê nem guarda a credencial")
             return 0
         sys.stdout.flush()
         try:
-            done = subprocess.run([path, *item.login], check=False, timeout=LOGIN_TIMEOUT_S)  # noqa: S603
+            done = subprocess.run([path, *order], check=False, timeout=LOGIN_TIMEOUT_S)  # noqa: S603
         except subprocess.TimeoutExpired:
             raise UserError("o login passou de 15 minutos: entre de novo") from None
         except OSError as exc:

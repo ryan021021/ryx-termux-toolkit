@@ -47,12 +47,15 @@ from ryx.modules import UserError, automation
 from ryx.permissions import Plan
 from ryx.registry import Context
 from ryx.taskqueue import KINDS
+from ryx.text import uncolor
 
 MAX_LINES = 600
 MAX_LINE_CHARS = 2000
 KEPT_JOBS = 20
 MAX_READING = 3
 GRACE_S = 5
+LOGINS = ("accounts.login", "accounts.code")
+LINK_RE = re.compile(r"https://[a-z0-9.-]+/[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{0,1900}")
 TEXT_RE = re.compile(r"(?!-)[^\x00-\x1f\x7f]{1,200}")
 SHAPES = {
     "text": TEXT_RE,
@@ -331,8 +334,12 @@ _ALL = (
            "Apaga a chave deste aparelho.", ("accounts", "remove", "{name}"), (ACCOUNT,),
            writes=True, danger=True),
     Action("accounts.login", "Contas", "accounts", "Entrar num programa de IA",
-           "O programa mostra um endereço e um código. A conta fica com ele, não com o ryx.",
+           "O login é no site do programa. A conta fica com ele, não com o ryx.",
            ("accounts", "login", "{program}"), (Field("program", "Programa", "logins"),),
+           writes=True, timeout_s=900),
+    Action("accounts.code", "Contas", "accounts", "Entrar num programa de IA por código",
+           "Para quando o navegador está em outro aparelho. O login é no site do programa.",
+           ("accounts", "login", "{program}", "--code"), (Field("program", "Programa", "logins"),),
            writes=True, timeout_s=900),
     Action("agents.once", "Agentes", "agents", "Rodar um agente agora",
            "Não espera a hora marcada. Conta no teto do dia.",
@@ -505,6 +512,7 @@ class Job:
     plan: str | None = None
     ended: float | None = None
     lines: deque[str] = field(default_factory=lambda: deque(maxlen=MAX_LINES))
+    link: str | None = None  # a página do login, inteira: a saída limpa cortaria o endereço
     process: subprocess.Popen[str] | None = None
 
     def as_dict(self, now: float, full: bool) -> dict[str, Any]:
@@ -520,7 +528,10 @@ class Job:
             "danger": self.action.danger,
             "seconds": int((self.ended or now) - self.started),
         }
-        return {**found, "lines": list(self.lines)} if full else found
+        if not full:
+            return found
+        link = self.link if self.state == RUNNING else None
+        return {**found, "lines": list(self.lines), "link": link}
 
 
 class Jobs:
@@ -611,6 +622,9 @@ class Jobs:
                 assert process.stdout is not None  # noqa: S101 — pedido acima
                 while line := process.stdout.readline(MAX_LINE_CHARS):
                     keep(line.rstrip("\r\n"))
+                    if job.link is None and job.action.id in LOGINS:
+                        seen = LINK_RE.search(uncolor(line))
+                        job.link = seen and seen[0]
                 return process.wait()
         finally:
             guard.cancel()

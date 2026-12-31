@@ -475,7 +475,7 @@ function drawTools(list, now) {
     const [, app] = /^ryx store install (\S+)/.exec(item.install) || [];
     const account = state[item.command];
     const can = item.found && account?.login && account.state !== "AUTHENTICATED";
-    const orders = [can && account.device ? doing("accounts.login", "Entrar", { program: item.command }) : can && APP ? press("Entrar", () => termux("entrar", item.command)) : null,
+    const orders = [can && account.device ? doing(APP || !account.code ? "accounts.login" : "accounts.code", "Entrar", { program: item.command }) : can && APP ? press("Entrar", () => termux("entrar", item.command)) : null,
       item.found && account && APP ? press("Abrir", () => termux("abrir", item.command), "plain") : null, !item.found && app ? doing("store.install", "Instalar", { app }) : null];
     return el("li", {}, el("span", { class: "what", text: item.name }),
       el("div", { class: "meta" }, el("p", { text: `${item.about} Conta: ${item.account}.` }), item.found ? el("p", {}, "Abra no terminal com ", command(item.command)) : app ? null : el("p", {}, "Instalar: ", command(item.install)),

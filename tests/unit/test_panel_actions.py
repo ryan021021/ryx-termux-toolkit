@@ -274,6 +274,32 @@ class JobTest(ActionCase):
             ["Open this link", "   https://login.example/device", "   ABCD-12345", "aqui"],
         )
 
+    def test_pagina_do_login_vem_inteira_e_some_no_fim(self):
+        """O endereço do Codex tem 465 letras: a saída limpa corta, o campo `link` não."""
+        page = "https://login.example/oauth?" + "&".join(f"x{n}=abcdefghij" for n in range(40))
+        real = panel_actions.subprocess.Popen
+        loud = (
+            "import sys, time; print('http://localhost:1455'); "
+            f"print('\\x1b[94m{page}\\x1b[0m', flush=True); time.sleep(float(sys.argv[1]))"
+        )
+        jobs = Jobs(self.env, self.ctx.paths.home)
+        self.addCleanup(jobs.close)
+        self.service.jobs = jobs
+        for name, shown in (("accounts.login", page), ("doctor", None)):
+            action = panel_actions.ACTIONS[name]
+            fake = [sys.executable, "-c", loud, "3"]
+            with mock.patch.object(
+                panel_actions.subprocess, "Popen", lambda _a, _f=fake, **o: real(_f, **o)
+            ):
+                job = jobs.start(action, ["x"], None)
+                until = time.monotonic() + 20
+                while len(jobs.get(job.id)["lines"]) < 2 and jobs.get(job.id)["link"] is None:
+                    if time.monotonic() > until or jobs.get(job.id)["state"] != "RUNNING":
+                        break
+                    time.sleep(0.05)
+                self.assertEqual(self.service.job(job.id)["link"], shown, name)
+                self.assertIsNone(self.finish(self.service.job(job.id))["link"], name)
+
 
 class ChatTest(ActionCase):
     def talk(self, adapter, text, share=False, heavy=False):
