@@ -5,8 +5,8 @@ from __future__ import annotations
 import argparse
 from types import ModuleType
 
+from ryx.core.registry import Context, ModuleSpec
 from ryx.modules import UserError
-from ryx.registry import Context, ModuleSpec
 
 SPEC = ModuleSpec("remote", "no computador, abre o painel dos seus celulares por túnel SSH")
 
@@ -21,8 +21,8 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
 
 
 def run(args: argparse.Namespace, ctx: Context) -> int:
-    from ryx import remote
-    from ryx.mesh import MeshError
+    from ryx.desktop import remote
+    from ryx.network.mesh import MeshError
 
     try:
         return _run(args, ctx, remote)
@@ -33,7 +33,7 @@ def run(args: argparse.Namespace, ctx: Context) -> int:
 def _run(args: argparse.Namespace, ctx: Context, remote: ModuleType) -> int:
     if args.action == "window":
         try:
-            from ryx import remote_window
+            from ryx.desktop import remote_window
         except ImportError as exc:
             raise UserError("este Python não tem janela (tkinter); use: ryx remote open") from exc
         remote_window.run(ctx)

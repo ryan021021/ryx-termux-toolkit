@@ -23,10 +23,12 @@ import time
 import unittest
 from pathlib import Path
 
-from ryx import mesh, mesh_tasks, panel_app, remote
-from ryx.paths import resolve_paths
-from ryx.state import save_state
-from ryx.taskqueue import open_queue
+from ryx.core.paths import resolve_paths
+from ryx.core.state import save_state
+from ryx.dashboard import panel_app
+from ryx.desktop import remote
+from ryx.network import mesh, mesh_tasks
+from ryx.work.taskqueue import open_queue
 from tests.helpers import REPO
 
 SSHD_CANDIDATES = ("/usr/sbin/sshd", "/usr/local/sbin/sshd", "/opt/homebrew/sbin/sshd")

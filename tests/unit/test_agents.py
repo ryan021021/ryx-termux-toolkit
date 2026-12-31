@@ -11,10 +11,10 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from ryx import agents, bot
+from ryx.ai import agents, bot
 from ryx.modules import UserError
 from ryx.modules import agents as cli
-from ryx.scheduler import Facts
+from ryx.work.scheduler import Facts
 from tests.helpers import make_ctx, write
 
 NOW = datetime(2026, 1, 2, 12, 0, tzinfo=UTC)

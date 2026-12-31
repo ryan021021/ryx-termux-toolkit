@@ -3,7 +3,7 @@
 **Data:** 2026-10-21  
 **Agente:** GEM-IDE-2 (Conta 2 · Antigravity IDE)  
 **Tarefa:** T99  
-**Alvos:** `src/ryx/backup.py` e `src/ryx/permissions.py`  
+**Alvos:** `src/ryx/host/backup.py` e `src/ryx/core/permissions.py`  
 **Suítes de Teste:**
 - `tests/unit/test_permissions.py`
 - `tests/unit/test_backup.py`
@@ -21,15 +21,15 @@ Ao final, **100% dos mutantes vulneráveis foram mortos** com provas executávei
 
 | Módulo | Mutantes Testados | Mortos Inicialmente | Sobreviventes Iniciais | Mortos com Novos Testes | Sobreviventes Finais |
 |---|---|---|---|---|---|
-| `src/ryx/permissions.py` | 12 | 9 | 3 | 3 | 0 |
-| `src/ryx/backup.py` | 28 | 21 | 7 | 7 | 0 |
+| `src/ryx/core/permissions.py` | 12 | 9 | 3 | 3 | 0 |
+| `src/ryx/host/backup.py` | 28 | 21 | 7 | 7 | 0 |
 | **Total** | **40** | **30** | **10** | **10** | **0** |
 
 ---
 
 ## 2. Inventário de Mutantes e Análise Detalhada
 
-### A. Módulo `src/ryx/permissions.py`
+### A. Módulo `src/ryx/core/permissions.py`
 
 | ID | Linha | Mutante | Status Inicial | Teste que Matou / Ação |
 |---|---|---|---|---|
@@ -48,7 +48,7 @@ Ao final, **100% dos mutantes vulneráveis foram mortos** com provas executávei
 
 ---
 
-### B. Módulo `src/ryx/backup.py`
+### B. Módulo `src/ryx/host/backup.py`
 
 | ID | Linha | Mutante | Status Inicial | Teste que Matou / Ação |
 |---|---|---|---|---|

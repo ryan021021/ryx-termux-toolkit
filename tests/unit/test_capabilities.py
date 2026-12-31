@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from ryx import capabilities as caps
+from ryx.core import capabilities as caps
 from ryx.modules import diagnostics
 from tests.helpers import make_ctx
 

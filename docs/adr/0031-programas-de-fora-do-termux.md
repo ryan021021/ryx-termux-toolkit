@@ -10,7 +10,7 @@ a porta que a loja evita: qualquer versão, com script de instalação que execu
 
 ## Decisão
 
-1. **Só o que está na vitrine,** com nome, registro e versão exata escritos em `src/ryx/store.py`, e só depois de aberto num celular.
+1. **Só o que está na vitrine,** com nome, registro e versão exata escritos em `src/ryx/shop/store.py`, e só depois de aberto num celular.
    Pacote qualquer do npm ou do PyPI não se instala pela loja.
 2. **Nada executa durante a instalação.** O npm vai com `--ignore-scripts`; o pip, com `--only-binary=:all:`. O que exige compilar fica fora.
 3. **Dependência nova demais não entra:** `--before` e `--uploaded-prior-to` com o dia da prova. Quem confere o conteúdo é cada registro,

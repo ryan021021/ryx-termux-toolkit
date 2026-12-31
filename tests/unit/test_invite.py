@@ -9,9 +9,9 @@ import time
 import unittest
 from unittest import mock
 
-from ryx import fleet, invite, joining, mesh, mesh_tasks
-from ryx.mesh import LinkError, MeshError, RefusedError
 from ryx.modules import server
+from ryx.network import fleet, invite, joining, mesh, mesh_tasks
+from ryx.network.mesh import LinkError, MeshError, RefusedError
 from tests.helpers import make_ctx
 from tests.unit.test_fleet import FleetCase
 from tests.unit.test_mesh import fake_identity, key_line

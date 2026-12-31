@@ -18,8 +18,8 @@ from tests.helpers import REPO
 STATIC = REPO / "src" / "ryx" / "static"
 CHECK = """
 import pathlib, sys, ryx
-from ryx.panel import load_assets
-from ryx.panel_data import DEFAULT_BACKGROUND
+from ryx.dashboard.panel import load_assets
+from ryx.dashboard.panel_data import DEFAULT_BACKGROUND
 assert pathlib.Path(ryx.__file__).is_relative_to(sys.argv[1]), ryx.__file__
 files = {body for body, _ in load_assets().values()}  # a página responde em dois endereços
 print(sum(map(len, files)) + DEFAULT_BACKGROUND.stat().st_size)

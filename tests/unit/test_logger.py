@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ryx.logger import REDACTED, JsonRedactingFormatter, get_logger, redact
+from ryx.core.logger import REDACTED, JsonRedactingFormatter, get_logger, redact
 from tests.helpers import IS_WINDOWS
 
 

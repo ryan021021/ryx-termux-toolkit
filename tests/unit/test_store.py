@@ -10,9 +10,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ryx import apps, panel, store
+from ryx.dashboard import panel
 from ryx.modules import UserError, server
 from ryx.modules import store as cli
+from ryx.shop import apps, store
 from tests.helpers import IS_WINDOWS, make_ctx
 from tests.unit.test_services import RunitCase
 

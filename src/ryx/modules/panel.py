@@ -6,8 +6,8 @@ import argparse
 import os
 import sys
 
+from ryx.core.registry import Context, ModuleSpec
 from ryx.modules import UserError
-from ryx.registry import Context, ModuleSpec
 
 SPEC = ModuleSpec("panel", "painel deste aparelho, no navegador (127.0.0.1) ou no terminal")
 
@@ -32,9 +32,9 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
 
 
 def _app(ctx: Context) -> int:
-    from ryx import panel_app
-    from ryx.panel import PanelServer
-    from ryx.panel_data import Service
+    from ryx.dashboard import panel_app
+    from ryx.dashboard.panel import PanelServer
+    from ryx.dashboard.panel_data import Service
 
     port, session = panel_app.key(ctx.paths)
     service = Service(ctx)
@@ -57,9 +57,9 @@ def _app(ctx: Context) -> int:
 
 
 def _terminal(ctx: Context) -> int:
-    from ryx import term
-    from ryx.panel_data import Service
-    from ryx.screen import Screen
+    from ryx.dashboard.panel_data import Service
+    from ryx.terminal import term
+    from ryx.terminal.screen import Screen
 
     term.require(sys.stdin, sys.stdout, os.environ)
     service = Service(ctx)
@@ -78,8 +78,8 @@ def run(args: argparse.Namespace, ctx: Context) -> int:
     if args.app:
         return _app(ctx)
     # Importa aqui: o servidor HTTP só é carregado por quem abre o painel.
-    from ryx.panel import PanelServer
-    from ryx.panel_data import Service
+    from ryx.dashboard.panel import PanelServer
+    from ryx.dashboard.panel_data import Service
 
     service = Service(ctx)
     try:

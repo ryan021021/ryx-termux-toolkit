@@ -34,39 +34,22 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from ryx import (
-    accounts,
-    agents,
-    appdata,
-    backup,
-    files,
-    grok,
-    guard,
-    journal,
-    logins,
-    mesh,
-    mesh_tasks,
-    panel_actions,
-    personas,
-    projects,
-    providers,
-    scheduler,
-    screen,
-    services,
-    state,
-    taskqueue,
-    upkeep,
-    web,
-)
-from ryx import config as config_module
-from ryx import logger as logger_module
-from ryx.accounts import Account
-from ryx.config import BUILTIN_DEFAULTS, ConfigError
+from ryx.ai import accounts, agents, grok, logins, personas, providers
+from ryx.ai.accounts import Account
+from ryx.ai.providers import ProviderError
+from ryx.core import config as config_module
+from ryx.core import logger as logger_module
+from ryx.core import state
+from ryx.core.config import BUILTIN_DEFAULTS, ConfigError
+from ryx.dashboard import panel_actions
+from ryx.dashboard.panel import PanelServer
+from ryx.dashboard.panel_data import Service
+from ryx.host import appdata, backup, files, guard, projects, services, upkeep, web
 from ryx.modules import UserError
-from ryx.panel import PanelServer
-from ryx.panel_data import Service
-from ryx.providers import ProviderError
-from ryx.term import Event, width
+from ryx.network import mesh, mesh_tasks
+from ryx.terminal import screen
+from ryx.terminal.term import Event, width
+from ryx.work import journal, scheduler, taskqueue
 from tests.helpers import REPO, make_ctx, write
 from tests.unit.test_mesh import fake_identity, key_line
 
@@ -576,7 +559,7 @@ class Arquivos(Area):
 CHILD = """
 import os, sys
 from pathlib import Path
-from ryx import state
+from ryx.core import state
 folder = Path(sys.argv[1])
 if sys.argv[2] == "ruim":
     def direct(path, data):
@@ -820,7 +803,7 @@ class Painel(Area):
 
     @staticmethod
     def sabotage() -> AbstractContextManager[Any]:
-        from ryx import panel
+        from ryx.dashboard import panel
 
         return swap(panel, "same", lambda _one, _two: True)
 
@@ -966,7 +949,7 @@ class Segredos(Area):
         around = [noise(rng, 30).replace("-", " ") for _ in range(2)]
         whole = f"{around[0]} {text} {around[1]}"
         need(key not in logger_module.redact(whole), f"passou: {text[:12]}…")
-        from ryx.panel_data import clean
+        from ryx.dashboard.panel_data import clean
 
         shown = clean({"a": [whole]})["a"][0]
         need(key not in shown and all(ch.isprintable() for ch in shown), "vazou no painel")

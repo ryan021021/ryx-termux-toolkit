@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import unittest
 
-from ryx import mesh
 from ryx.modules import FAIL, OK, WARN, diagnostics
+from ryx.network import mesh
 from tests.unit.test_mesh_tasks import Base
 
 

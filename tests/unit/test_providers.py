@@ -17,10 +17,11 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import parse_qsl
 
-from ryx import providers, taskqueue
+from ryx.ai import providers
+from ryx.ai.providers import ClaudeCode, LlamaServer, ProviderError, Rules
 from ryx.modules import UserError, ai
-from ryx.providers import ClaudeCode, LlamaServer, ProviderError, Rules
-from ryx.scheduler import Facts
+from ryx.work import taskqueue
+from ryx.work.scheduler import Facts
 from tests.helpers import make_ctx, write
 
 KEY = "chave-que-nao-pode-vazar-123"

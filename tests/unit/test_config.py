@@ -3,14 +3,14 @@ import tomllib
 import unittest
 from pathlib import Path
 
-from ryx.config import (
+from ryx.core.config import (
     BUILTIN_DEFAULTS,
     ConfigError,
     load_config,
     load_modules_flags,
     validate,
 )
-from ryx.registry import MODULE_NAMES
+from ryx.core.registry import MODULE_NAMES
 from tests.helpers import REPO, write
 
 NL = bytes([10])

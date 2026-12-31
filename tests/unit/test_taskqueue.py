@@ -9,10 +9,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from ryx import taskqueue
-from ryx.locks import exclusive
-from ryx.state import StateError
-from ryx.taskqueue import (
+from ryx.core.locks import exclusive
+from ryx.core.state import StateError
+from ryx.work import taskqueue
+from ryx.work.taskqueue import (
     CANCELLED,
     FAILED,
     QUEUED,

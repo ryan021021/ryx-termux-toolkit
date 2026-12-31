@@ -11,9 +11,21 @@ import time
 import unittest
 from pathlib import Path
 
-from ryx import term
 from ryx.modules import UserError
-from ryx.term import Event, Keys, Span, area, big, color_mode, cut, encode, fill, width, wrap
+from ryx.terminal import term
+from ryx.terminal.term import (
+    Event,
+    Keys,
+    Span,
+    area,
+    big,
+    color_mode,
+    cut,
+    encode,
+    fill,
+    width,
+    wrap,
+)
 from tests.helpers import IS_WINDOWS, REPO
 
 

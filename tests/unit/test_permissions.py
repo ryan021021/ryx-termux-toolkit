@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path, PurePosixPath
 from unittest import mock
 
-from ryx.permissions import Risk, decide, inside, safe_relative
+from ryx.core.permissions import Risk, decide, inside, safe_relative
 
 
 class DecideTest(unittest.TestCase):

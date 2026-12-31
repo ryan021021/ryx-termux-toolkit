@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ryx.paths import SOURCE_ROOT, find_resource, resolve_paths
+from ryx.core.paths import SOURCE_ROOT, find_resource, resolve_paths
 
 
 class ResolvePathsTest(unittest.TestCase):

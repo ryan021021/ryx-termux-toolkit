@@ -1,7 +1,7 @@
 import types
 import unittest
 
-from ryx.registry import MODULE_NAMES, ModuleSpec, Registry, build_registry
+from ryx.core.registry import MODULE_NAMES, ModuleSpec, Registry, build_registry
 
 
 def fake_module(name):

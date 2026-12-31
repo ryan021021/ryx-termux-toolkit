@@ -79,14 +79,14 @@ class PcPackageTest(unittest.TestCase):
         self.assertIn("nenhum celular ainda", done.stdout + done.stderr)
 
 
-SOURCE = (REPO / "pc" / "Kraken.cs").read_text(encoding="utf-8")
+SOURCE = (REPO / "apps" / "pc" / "Kraken.cs").read_text(encoding="utf-8")
 
 
 class SetupRulesTest(unittest.TestCase):
     """O que o instalador promete, lido no código: vale também onde não dá para compilar."""
 
     def test_so_para_o_usuario_e_sem_rede(self):
-        manifest = (REPO / "pc" / "kraken.manifest").read_text(encoding="utf-8")
+        manifest = (REPO / "apps" / "pc" / "kraken.manifest").read_text(encoding="utf-8")
         self.assertIn('level="asInvoker"', manifest)
         self.assertNotIn("Registry.LocalMachine.CreateSubKey", SOURCE)
         for word in ("WebClient", "HttpWebRequest", "Socket", "cmd.exe", "powershell", "runas"):
@@ -96,7 +96,7 @@ class SetupRulesTest(unittest.TestCase):
         self.assertNotIn("Directory.Delete(folder, true)", SOURCE)
         self.assertEqual(SOURCE.count("Directory.Delete("), 1)
         self.assertIn('".kraken-mesh"', SOURCE)
-        window = (REPO / "src/ryx/remote_window.py").read_text(encoding="utf-8")
+        window = (REPO / "src/ryx/desktop/remote_window.py").read_text(encoding="utf-8")
         self.assertIn('HOME = ".kraken-mesh"', window)
 
 

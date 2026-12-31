@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from ryx.registry import Context
+    from ryx.core.registry import Context
 
 OK, WARN, FAIL = "ok", "warn", "fail"
 

@@ -6,10 +6,10 @@ import argparse
 import shutil
 import subprocess  # noqa: S404
 
-from ryx import panel_app
+from ryx.core.permissions import Risk, decide
+from ryx.core.registry import Context, ModuleSpec
+from ryx.dashboard import panel_app
 from ryx.modules import UserError, add_apply_flags, server
-from ryx.permissions import Risk, decide
-from ryx.registry import Context, ModuleSpec
 
 SPEC = ModuleSpec("app", "O painel como app no celular, sempre no ar")
 ICON_HINT = "no Chrome: menu ⋮, Adicionar à tela inicial. O ícone abre direto no servidor"

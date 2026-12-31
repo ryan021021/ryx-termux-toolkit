@@ -22,12 +22,12 @@ precisa de justificativa forte.
 
 ## Regras do código
 
-- Escrita no disco ou no sistema passa por `ryx.permissions.decide` (simulação por padrão).
+- Escrita no disco ou no sistema passa por `ryx.core.permissions.decide` (simulação por padrão).
 - Nada de `shell=True`, `eval`, `exec`, `os.system`; subprocesso só com lista de argumentos e *timeout*
   (o teste `tests/security/test_static_scan.py` barra isso).
 - Entrada externa (argumento, config, manifesto de backup, nome de pacote/serviço/tema) é validada na borda
   e vira `UserError`/`ConfigError`/`BackupError`, nunca traceback.
-- Segredo nunca é impresso nem logado; use `ryx.logger.redact`.
+- Segredo nunca é impresso nem logado; use `ryx.core.logger.redact`.
 - Texto para o usuário em português do Brasil; identificadores e commits em inglês técnico curto também são aceitos.
 - Sem caminhos pessoais, e-mails ou chaves no repositório (o mesmo teste confere).
 

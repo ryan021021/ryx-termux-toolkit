@@ -11,8 +11,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ryx import backup
-from ryx.backup import BackupError, restore_backup, verify_backup
+from ryx.host import backup
+from ryx.host.backup import BackupError, restore_backup, verify_backup
 
 
 def sha(data: bytes) -> str:

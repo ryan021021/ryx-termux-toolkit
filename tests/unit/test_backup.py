@@ -8,9 +8,10 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from ryx import accounts, agents, personas
-from ryx import backup as backup_module
-from ryx.backup import (
+from ryx.ai import accounts, agents, personas
+from ryx.core.paths import resolve_paths
+from ryx.host import backup as backup_module
+from ryx.host.backup import (
     BackupError,
     create_backup,
     everyday,
@@ -19,7 +20,6 @@ from ryx.backup import (
     restore_backup,
     verify_backup,
 )
-from ryx.paths import resolve_paths
 from tests.helpers import IS_WINDOWS, write
 
 NOW = datetime(2026, 10, 20, 12, 0, 0)

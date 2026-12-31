@@ -21,8 +21,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
+from ryx.host.services import FAILING, RUNNING, STOPPED, Runit  # noqa: E402
 from ryx.modules import UserError  # noqa: E402
-from ryx.services import FAILING, RUNNING, STOPPED, Runit  # noqa: E402
 
 TOOLS = ("sv", "runsvdir", "runsv", "svlogd")
 

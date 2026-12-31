@@ -9,10 +9,11 @@ from dataclasses import replace
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
-from ryx import accounts, bot, joining, mesh, personas
-from ryx.invite import make_code
+from ryx.ai import accounts, bot, personas
+from ryx.ai.telegram import TelegramError
 from ryx.modules import server as server_module
-from ryx.telegram import TelegramError
+from ryx.network import joining, mesh
+from ryx.network.invite import make_code
 from tests.security.test_panel_http import PanelServerCase
 from tests.unit.test_accounts import KEY, MODELS
 from tests.unit.test_invite import card

@@ -10,13 +10,15 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from typing import Any
 
-from ryx import accounts, agents, brains, scheduler, services, web
-from ryx.locks import LockBusy, exclusive
-from ryx.logger import redact
+from ryx.ai import accounts, agents, brains
+from ryx.core.locks import LockBusy, exclusive
+from ryx.core.logger import redact
+from ryx.core.permissions import Risk, decide
+from ryx.core.registry import Context, ModuleSpec
+from ryx.core.text import printable
+from ryx.host import services, web
 from ryx.modules import UserError, add_apply_flags, ai, server
-from ryx.permissions import Risk, decide
-from ryx.registry import Context, ModuleSpec
-from ryx.text import printable
+from ryx.work import scheduler
 
 SPEC = ModuleSpec("agents", "Agentes de IA que trabalham sozinhos, na hora marcada")
 YES_NO = ("sim", "nao")
@@ -88,9 +90,9 @@ def _lines(text: str) -> list[str]:
 
 def _runner(ctx: Context) -> Any:
     """Junta IA, fontes e Telegram num `run_one` pronto para usar."""
-    from ryx import bot
-    from ryx.panel_data import Service
-    from ryx.telegram import Telegram
+    from ryx.ai import bot
+    from ryx.ai.telegram import Telegram
+    from ryx.dashboard.panel_data import Service
 
     service = Service(ctx)
 
@@ -182,7 +184,7 @@ def _tools(ctx: Context) -> int:
 
 
 def _build(ctx: Context, name: str, args: argparse.Namespace) -> dict[str, Any]:
-    from ryx import bot
+    from ryx.ai import bot
 
     allow = args.allow == "sim"
     agent = agents.make(

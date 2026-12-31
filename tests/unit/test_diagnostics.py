@@ -183,7 +183,7 @@ class NodeStateAndObservabilityTest(unittest.TestCase):
     def test_node_state_saudavel(self):
         from datetime import datetime
 
-        from ryx.capabilities import SUPPORTED, Capability
+        from ryx.core.capabilities import SUPPORTED, Capability
         from ryx.modules import OK, Check
 
         now = datetime(2026, 10, 22, 12, 0, 0, tzinfo=UTC)
@@ -196,7 +196,7 @@ class NodeStateAndObservabilityTest(unittest.TestCase):
     def test_heartbeat_velho_vira_unknown_nunca_healthy(self):
         from datetime import datetime, timedelta
 
-        from ryx.capabilities import SUPPORTED, Capability
+        from ryx.core.capabilities import SUPPORTED, Capability
         from ryx.modules import OK, Check
 
         now = datetime(2026, 10, 22, 12, 0, 0, tzinfo=UTC)
@@ -213,7 +213,7 @@ class NodeStateAndObservabilityTest(unittest.TestCase):
     def test_capacidade_vencida_vira_unknown_nunca_healthy(self):
         from datetime import datetime, timedelta
 
-        from ryx.capabilities import SUPPORTED, Capability
+        from ryx.core.capabilities import SUPPORTED, Capability
         from ryx.modules import OK, Check
 
         now = datetime(2026, 10, 22, 12, 0, 0, tzinfo=UTC)

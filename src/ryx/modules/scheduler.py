@@ -5,15 +5,16 @@ from __future__ import annotations
 import argparse
 import json
 
-from ryx import dispatch, mesh_tasks, scheduler
-from ryx.mesh import MeshError
+from ryx.core.permissions import Risk, decide
+from ryx.core.registry import Context, ModuleSpec
+from ryx.core.state import StateError
+from ryx.core.text import printable
 from ryx.modules import UserError, add_apply_flags
-from ryx.permissions import Risk, decide
-from ryx.registry import Context, ModuleSpec
-from ryx.scheduler import Candidate
-from ryx.state import StateError
-from ryx.taskqueue import FAILED, KINDS, MAX_LINE, TaskError, describe_args, open_queue
-from ryx.text import printable
+from ryx.network import mesh_tasks
+from ryx.network.mesh import MeshError
+from ryx.work import dispatch, scheduler
+from ryx.work.scheduler import Candidate
+from ryx.work.taskqueue import FAILED, KINDS, MAX_LINE, TaskError, describe_args, open_queue
 
 SPEC = ModuleSpec("scheduler", "escolhe em que nó rodar uma tarefa e explica a escolha")
 

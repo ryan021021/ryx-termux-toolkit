@@ -39,7 +39,7 @@ else
   fi
 fi
 
-if "$PYTHON" -P -c 'from ryx.panel import load_assets; load_assets()' >/dev/null 2>&1; then
+if "$PYTHON" -P -c 'from ryx.dashboard.panel import load_assets; load_assets()' >/dev/null 2>&1; then
   ok "arquivos do painel no pacote"
 else
   fail "faltam os arquivos do painel no pacote (rode install.sh)"

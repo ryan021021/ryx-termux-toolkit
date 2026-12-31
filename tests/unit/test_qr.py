@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from ryx import qr
+from ryx.network import qr
 
 
 class QrTest(unittest.TestCase):

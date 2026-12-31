@@ -11,8 +11,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ryx import fleet, invite, joining, mesh, mesh_tasks, qr, remote, vouch
-from ryx.mesh import MeshError
+from ryx.desktop import remote
+from ryx.network import fleet, invite, joining, mesh, mesh_tasks, qr, vouch
+from ryx.network.mesh import MeshError
 from tests.helpers import make_ctx
 from tests.unit.test_mesh import fake_identity, key_line
 

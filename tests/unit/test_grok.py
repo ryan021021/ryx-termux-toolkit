@@ -8,9 +8,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from ryx import grok, providers
+from ryx.ai import grok, providers
+from ryx.ai.providers import Grok, ProviderError
 from ryx.modules import UserError, ai
-from ryx.providers import Grok, ProviderError
 from tests.helpers import IS_WINDOWS, make_ctx, write
 from tests.unit.test_providers import FakeServer
 

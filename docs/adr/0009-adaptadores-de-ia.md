@@ -10,7 +10,7 @@ como indisponível". O modelo de ameaças tinha A1, A2 e A3 abertos.
 
 ## Decisão
 
-1. **Um contrato** (`src/ryx/providers.py`): `probe` diz o estado medido agora, `generate` devolve texto, `propose`
+1. **Um contrato** (`src/ryx/ai/providers.py`): `probe` diz o estado medido agora, `generate` devolve texto, `propose`
    devolve uma ação. Cada adaptador declara o que suporta; o resto responde `unsupported`.
 2. **`rules`** é o padrão: sem modelo e sem rede, entende só `TIPO ARQUIVO`.
 3. **`llama`** fala com um `llama-server` (llama.cpp) que o usuário instalou e ligou. O ryx não baixa modelo, não

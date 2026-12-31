@@ -12,7 +12,7 @@ import time
 import unittest
 from unittest import mock
 
-from ryx import mesh, mesh_tasks, rpclog
+from ryx.network import mesh, mesh_tasks, rpclog
 from tests.helpers import IS_WINDOWS, REPO
 from tests.unit.test_mesh import Base
 

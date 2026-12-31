@@ -69,7 +69,7 @@ Nas reproduções abaixo, `a` é o nó que recebe, `b` é o par e `CMD` é um co
 
 ### A2. Resposta hostil derruba quem chama
 
-- **Onde:** `src/ryx/mesh.py:101-104` (`_run`), `:725` (`except ValueError`), e quem só trata `LinkError`:
+- **Onde:** `src/ryx/network/mesh.py:101-104` (`_run`), `:725` (`except ValueError`), e quem só trata `LinkError`:
   `mesh_tasks.py:251`, `:425` e `dispatch.py:64`.
 - **Cenário:** o par controla tudo o que sai do `ssh`. Três respostas escapam do tratamento:
   1. bytes que não são UTF-8: `UnicodeDecodeError` dentro do `subprocess.run`;
@@ -87,7 +87,7 @@ Nas reproduções abaixo, `a` é o nó que recebe, `b` é o par e `CMD` é um co
 
 ### A3. Dois pares no mesmo endereço: um responde pelo outro
 
-- **Onde:** `src/ryx/mesh.py:491` (`_known_hosts_text`) e `:679` (`UserKnownHostsFile`).
+- **Onde:** `src/ryx/network/mesh.py:491` (`_known_hosts_text`) e `:679` (`UserKnownHostsFile`).
 - **Cenário:** o `known_hosts` é um só, indexado por endereço. Se dois pares têm o mesmo `host:porta`, o `ssh` aceita a chave
   de host de qualquer um dos dois. Isso acontece se o roteador reaproveita um IP ou se o par M informa ao dono, no
   pareamento, o endereço de A. Se M também controlar esse endereço na rede, recebe o que era para A e responde com
@@ -99,7 +99,7 @@ Nas reproduções abaixo, `a` é o nó que recebe, `b` é o par e `CMD` é um co
 
 ### A4. A trava por idade do arquivo pode desfazer uma revogação
 
-- **Onde:** `src/ryx/mesh.py:212-218` (`_drop_stale_lock`) e `:239` (`unlink` sem conferir o dono).
+- **Onde:** `src/ryx/network/mesh.py:212-218` (`_drop_stale_lock`) e `:239` (`unlink` sem conferir o dono).
 - **Cenário:** trava com mais de 30 s é apagada mesmo que o dono esteja vivo. O Android suspende processos, e um acerto de
   relógio de mais de 30 s tem o mesmo efeito. Um `ryx node grant` suspenso depois de ler os pares volta e grava a lista
   antiga por cima da revogação feita no intervalo. O par reaparece como `AUTHORIZED`. A linha dele continua fora do
@@ -122,7 +122,7 @@ Nas reproduções abaixo, `a` é o nó que recebe, `b` é o par e `CMD` é um co
 
 ### A5. Chave do par já solta no `authorized_keys`
 
-- **Onde:** `src/ryx/mesh.py:357` a `:386` (`plan_pair`) e `:454` (`_write_authorized_keys`): nenhum dos dois olha o resto do
+- **Onde:** `src/ryx/network/mesh.py:357` a `:386` (`plan_pair`) e `:454` (`_write_authorized_keys`): nenhum dos dois olha o resto do
   arquivo.
 - **Cenário:** o sshd usa a primeira linha que casa com a chave. Se o dono já tinha copiado a chave do nó (por exemplo com
   `ssh-copy-id`), essa linha sem restrição fica acima do bloco. O pareamento diz "só pode rodar: ryx node rpc", mas o par
@@ -146,7 +146,7 @@ Nas reproduções abaixo, `a` é o nó que recebe, `b` é o par e `CMD` é um co
 
 ### B1. O RPC não sabe com qual chave o par entrou
 
-- **Onde:** `src/ryx/mesh.py:421` (a linha leva só `--peer ID`) e `:628` (o RPC só confere o id).
+- **Onde:** `src/ryx/network/mesh.py:421` (a linha leva só `--peer ID`) e `:628` (o RPC só confere o id).
 - **Cenário:** o dono troca a chave de um par e libera `checksum` para a nova. Se a linha antiga voltar, a chave antiga entra
   como o mesmo id, com as liberações da nova. A linha pode voltar pela cópia `.bak` que o próprio ryx guarda, ou nunca ter
   saído (B2). O hash do plano inclui a chave, mas a chave do registro, não a da conexão.
@@ -156,7 +156,7 @@ Nas reproduções abaixo, `a` é o nó que recebe, `b` é o par e `CMD` é um co
 
 ### B2. Revogação pela metade, sem segunda chance
 
-- **Onde:** `src/ryx/mesh.py:505` (grava os pares antes), `:463` (leitura em UTF-8) e `:546` ("par já revogado").
+- **Onde:** `src/ryx/network/mesh.py:505` (grava os pares antes), `:463` (leitura em UTF-8) e `:546` ("par já revogado").
 - **Cenário:** se o `authorized_keys` tiver um comentário em latin-1 ou marcadores quebrados, o par vira `REVOKED` e o comando
   falha em seguida. Consertar o arquivo e repetir não adianta: a segunda tentativa só diz "par já revogado", e a linha
   fica. O RPC recusa o par, então o acesso está cortado; falta a segunda barreira. No `pair` é o inverso: o comando
@@ -168,7 +168,7 @@ Nas reproduções abaixo, `a` é o nó que recebe, `b` é o par e `CMD` é um co
 
 ### B3. Exceção não tratada e caminhos enviados ao par
 
-- **Onde:** `src/ryx/mesh.py:582`, `:235` e `:645`; `src/ryx/cli.py`, no tratamento de erro do `_main`.
+- **Onde:** `src/ryx/network/mesh.py:582`, `:235` e `:645`; `src/ryx/cli.py`, no tratamento de erro do `_main`.
 - **Cenário:** `handle_rpc` promete nunca levantar exceção e não mandar caminhos. Três casos quebram isso:
   1. `ts` igual a `10**400` causa `OverflowError`, e o par recebe o traceback com os caminhos do código pelo stderr;
   2. com a trava ocupada, a resposta traz o caminho completo do `mesh.lock`, que costuma ter o nome do usuário. Outras
@@ -182,7 +182,7 @@ Nas reproduções abaixo, `a` é o nó que recebe, `b` é o par e `CMD` é um co
 
 ### B4. Tarefa de par revogado continua na fila
 
-- **Onde:** `src/ryx/taskqueue.py:441` e `:513` (erro transitório volta para `QUEUED`), `:450` (`run_pending` não olha a origem).
+- **Onde:** `src/ryx/work/taskqueue.py:441` e `:513` (erro transitório volta para `QUEUED`), `:450` (`run_pending` não olha a origem).
 - **Cenário:** um nome de arquivo com 300 letras dá erro de leitura e deixa a tarefa `QUEUED`. Duas assim ocupam o limite do
   perfil `personal`, e o próprio dono não consegue mais usar `ryx scheduler run` neste nó. Revogar o par não tira as
   tarefas, e `ryx tasks run --apply` ainda as executa.
@@ -193,7 +193,7 @@ Nas reproduções abaixo, `a` é o nó que recebe, `b` é o par e `CMD` é um co
 
 ### B5. Revogar durante um pedido não impede que ele rode
 
-- **Onde:** `src/ryx/mesh.py:628`: o par é lido uma vez e usado até o fim.
+- **Onde:** `src/ryx/network/mesh.py:628`: o par é lido uma vez e usado até o fim.
 - **Cenário:** a revogação que termina entre essa leitura e a execução não vale para o pedido em curso. A janela é curta: a
   espera da trava (até 1 s) mais a medição do aparelho.
 - **Reprodução:** `revoke` chamado dentro da medição. O par ficou `REVOKED`, e a resposta foi `SUCCEEDED`.
@@ -218,7 +218,7 @@ Nas reproduções abaixo, `a` é o nó que recebe, `b` é o par e `CMD` é um co
 
 ### B7. Chave revogada volta com outro id, sem aviso
 
-- **Onde:** `src/ryx/mesh.py:383`: a comparação só olha pares `AUTHORIZED`.
+- **Onde:** `src/ryx/network/mesh.py:383`: a comparação só olha pares `AUTHORIZED`.
 - **Cenário:** quem escolhe o `node_id` é o próprio par. Um par revogado muda o seu e pede para parear de novo. O dono ainda
   precisa conferir a impressão digital, mas o ryx não diz que aquela chave foi revogada.
 - **Reprodução:** depois de `revoke`, `plan_pair` com id `ffffffffffffffff` e a mesma chave passa, com `replaces=None`.
@@ -226,7 +226,7 @@ Nas reproduções abaixo, `a` é o nó que recebe, `b` é o par e `CMD` é um co
 
 ### B8. `$` aceita uma quebra de linha no fim
 
-- **Onde:** `src/ryx/mesh.py:65-70` e `KEY_RE` em `mesh_tasks.py`, usadas com `.match`.
+- **Onde:** `src/ryx/network/mesh.py:65-70` e `KEY_RE` em `mesh_tasks.py`, usadas com `.match`.
 - **Cenário:** `make_endpoint("h\n", …)` e `plan_pair` com id terminado em `\n` passam. O id quebra a linha do
   `authorized_keys` em duas.
 - **Reprodução:** com sshd real, o acesso foi negado (`Permission denied`). Falha fechada: não achei como injetar conteúdo,
@@ -235,7 +235,7 @@ Nas reproduções abaixo, `a` é o nó que recebe, `b` é o par e `CMD` é um co
 
 ### B9. Link em círculo na pasta de config
 
-- **Onde:** `permissions.inside`, chamado por `_execute_checksum` em `src/ryx/taskqueue.py`.
+- **Onde:** `permissions.inside`, chamado por `_execute_checksum` em `src/ryx/work/taskqueue.py`.
 - **Cenário:** no Python 3.11 e 3.12, `resolve()` levanta `RuntimeError`, que `run_one` não trata. Pela leitura, a tarefa fica
   `RUNNING` até o prazo vencer. Só o dono cria esse link, e o par não consegue.
 - **Reprodução:** `loop -> loop` e `_execute_checksum(root, {"path": "loop"})` nas duas versões. No 3.13 o erro é tratado.

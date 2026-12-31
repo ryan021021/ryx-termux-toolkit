@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ryx import sources
+from ryx.shop import sources
 
 
 def sheet(name, about="A tool", size="2048"):

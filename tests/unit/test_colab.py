@@ -11,9 +11,11 @@ from argparse import ArgumentParser
 from pathlib import Path
 from unittest import mock
 
-from ryx import backup, colab, panel_data, providers
+from ryx.ai import colab, providers
+from ryx.dashboard import panel_data
+from ryx.host import backup
 from ryx.modules import UserError, ai
-from ryx.scheduler import Facts
+from ryx.work.scheduler import Facts
 from tests.helpers import IS_WINDOWS, make_ctx, write
 from tests.unit.test_providers import FakeServer
 

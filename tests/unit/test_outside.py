@@ -9,9 +9,9 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from ryx import apps, outside, store
 from ryx.modules import UserError
-from ryx.outside import NPM, PYPI, Outside
+from ryx.shop import apps, outside, store
+from ryx.shop.outside import NPM, PYPI, Outside
 from tests.helpers import IS_WINDOWS, make_ctx
 
 CLAW = Outside(NPM, "@casa/bot", "1.2.3", "2026-12-31", "bot.mjs", "bot", env=("CASA={data}",))

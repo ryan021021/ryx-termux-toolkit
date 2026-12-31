@@ -7,9 +7,16 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ryx import state
-from ryx.locks import exclusive
-from ryx.state import STATE_VERSION, StateError, empty_state, load_state, save_state, update_state
+from ryx.core import state
+from ryx.core.locks import exclusive
+from ryx.core.state import (
+    STATE_VERSION,
+    StateError,
+    empty_state,
+    load_state,
+    save_state,
+    update_state,
+)
 from tests.helpers import IS_WINDOWS
 
 

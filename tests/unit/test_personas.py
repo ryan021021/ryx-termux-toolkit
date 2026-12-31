@@ -12,10 +12,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from ryx import personas
+from ryx.ai import personas
+from ryx.ai.telegram import TelegramError
 from ryx.modules import UserError
 from ryx.modules import bot as cli
-from ryx.telegram import TelegramError
 from tests.helpers import IS_WINDOWS, make_ctx, write
 
 TOKEN = "123456789:" + "A" * 35

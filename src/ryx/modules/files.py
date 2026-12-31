@@ -6,11 +6,11 @@ import argparse
 import time
 from pathlib import Path
 
-from ryx import files
+from ryx.core.permissions import Risk, decide
+from ryx.core.registry import Context, ModuleSpec
+from ryx.core.text import printable
+from ryx.host import files
 from ryx.modules import UserError, add_apply_flags
-from ryx.permissions import Risk, decide
-from ryx.registry import Context, ModuleSpec
-from ryx.text import printable
 
 SPEC = ModuleSpec("files", "Arquivos do servidor: ver, guardar, baixar e lixeira")
 

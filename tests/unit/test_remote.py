@@ -10,11 +10,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ryx import fleet, guests, mesh, mesh_tasks, panel_app, remote
-from ryx.mesh import MeshError
+from ryx.core.state import save_state
+from ryx.dashboard import panel_app
+from ryx.desktop import remote
 from ryx.modules import UserError, node
 from ryx.modules import remote as module
-from ryx.state import save_state
+from ryx.network import fleet, guests, mesh, mesh_tasks
+from ryx.network.mesh import MeshError
 from tests.helpers import make_ctx
 from tests.unit.test_mesh import fake_identity, key_line
 
@@ -257,7 +259,7 @@ class ComputerSideTest(Base):
 class WindowTextTest(unittest.TestCase):
     def test_so_diz_o_que_foi_medido(self):
         try:
-            from ryx.remote_window import summary
+            from ryx.desktop.remote_window import summary
         except ImportError:
             self.skipTest("este Python não tem tkinter")
         self.assertIn("Fora do ar", summary({"online": False, "facts": {}}))

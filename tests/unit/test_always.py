@@ -8,10 +8,11 @@ import unittest
 from argparse import Namespace
 from unittest import mock
 
-from ryx import always, boot, guard, journal, services
+from ryx.host import always, boot, guard, services
+from ryx.host.services import FAILING, RUNNING, STOPPED, ServiceInfo
 from ryx.modules import UserError, server
-from ryx.scheduler import Facts
-from ryx.services import FAILING, RUNNING, STOPPED, ServiceInfo
+from ryx.work import journal
+from ryx.work.scheduler import Facts
 from tests.helpers import IS_WINDOWS, make_ctx, write
 from tests.unit.test_services import RunitCase
 
@@ -279,7 +280,7 @@ class AlwaysTest(RunitCase):
         self.assertIn("ryx server enable site", self.always())
 
     def test_sondagem_so_no_que_e_do_ryx(self):
-        from ryx import panel_app
+        from ryx.dashboard import panel_app
 
         with mock.patch.object(panel_app, "load", lambda _p: (8799, "s")):
             with mock.patch.object(server, "port_open", lambda _p: False):

@@ -10,14 +10,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from ryx import accounts, agents, files, store
-from ryx import screen_views as views
+from ryx.ai import accounts, agents
+from ryx.dashboard.panel_actions import ACTIONS
+from ryx.dashboard.panel_data import Service
+from ryx.host import files
 from ryx.modules import UserError
-from ryx.panel_actions import ACTIONS
-from ryx.panel_data import Service
-from ryx.screen import FIND, GROUPS, LOG, NAMES, TABS, TALK, Screen
-from ryx.taskqueue import QUEUED, open_queue
-from ryx.term import Event, width
+from ryx.shop import store
+from ryx.terminal import screen_views as views
+from ryx.terminal.screen import FIND, GROUPS, LOG, NAMES, TABS, TALK, Screen
+from ryx.terminal.term import Event, width
+from ryx.work.taskqueue import QUEUED, open_queue
 from tests.helpers import make_ctx, write
 
 NOW = datetime(2026, 1, 2, 12, 0, tzinfo=UTC)

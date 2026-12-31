@@ -11,12 +11,15 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from ryx import appdata, capabilities, journal, outside, services, sources, store, upkeep
+from ryx.core import capabilities
+from ryx.core.permissions import Risk, decide
+from ryx.core.registry import Context, ModuleSpec
+from ryx.core.text import printable
+from ryx.host import appdata, services, upkeep
+from ryx.host.projects import free_port, run_command
 from ryx.modules import UserError, add_apply_flags, server
-from ryx.permissions import Risk, decide
-from ryx.projects import free_port, run_command
-from ryx.registry import Context, ModuleSpec
-from ryx.text import printable
+from ryx.shop import outside, sources, store
+from ryx.work import journal
 
 SPEC = ModuleSpec("store", "Loja: apps do Termux para instalar e deixar no ar")
 PKG_TIMEOUT_S = 1800

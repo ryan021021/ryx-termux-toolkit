@@ -16,7 +16,7 @@ de uma vez (guarda a chamada ao `urlsplit` com try/except e recusa espaço/contr
 import copy
 import unittest
 
-from ryx import apps
+from ryx.shop import apps
 
 BASE = {
     "id": "filebrowser",

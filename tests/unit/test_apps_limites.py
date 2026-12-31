@@ -3,7 +3,7 @@
 import copy
 import unittest
 
-from ryx import apps
+from ryx.shop import apps
 
 BASE = {
     "id": "filebrowser",

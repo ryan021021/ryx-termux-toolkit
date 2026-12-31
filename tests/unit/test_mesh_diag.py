@@ -5,8 +5,8 @@ from __future__ import annotations
 import unittest
 from unittest import mock
 
-from ryx import mesh, mesh_diag
 from ryx.modules import FAIL, OK, WARN, node
+from ryx.network import mesh, mesh_diag
 from tests.unit.test_mesh import Base, key_line
 
 

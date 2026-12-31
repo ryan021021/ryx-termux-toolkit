@@ -17,8 +17,8 @@ from contextlib import ExitStack
 from pathlib import Path
 from unittest import mock
 
-from ryx import mesh
 from ryx.modules import node
+from ryx.network import mesh
 from tests.helpers import IS_WINDOWS, make_ctx
 
 NOW = 1_800_000_000.0

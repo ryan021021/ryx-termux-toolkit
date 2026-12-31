@@ -10,7 +10,15 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from ryx import __version__
-from ryx.backup import (
+from ryx.core.config import Config, ConfigError, load_config, load_modules_flags
+from ryx.core.interrupt import Interrupted, graceful
+from ryx.core.logger import get_logger
+from ryx.core.paths import Paths, find_resource, resolve_paths
+from ryx.core.permissions import Risk, decide
+from ryx.core.platform import detect
+from ryx.core.registry import MODULE_NAMES, Context, Registry, build_registry
+from ryx.core.state import StateError
+from ryx.host.backup import (
     LEFT_OUT,
     BackupError,
     anything,
@@ -21,15 +29,7 @@ from ryx.backup import (
     restore_backup,
     verify_backup,
 )
-from ryx.config import Config, ConfigError, load_config, load_modules_flags
-from ryx.interrupt import Interrupted, graceful
-from ryx.logger import get_logger
 from ryx.modules import UserError, add_apply_flags
-from ryx.paths import Paths, find_resource, resolve_paths
-from ryx.permissions import Risk, decide
-from ryx.platform import detect
-from ryx.registry import MODULE_NAMES, Context, Registry, build_registry
-from ryx.state import StateError
 
 EXIT_OK, EXIT_FAIL = 0, 1
 

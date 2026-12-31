@@ -5,7 +5,8 @@ from argparse import Namespace
 from pathlib import Path
 from unittest import mock
 
-from ryx.backup import list_backups, restore_backup
+from ryx.core.state import StateError, load_state
+from ryx.host.backup import list_backups, restore_backup
 from ryx.modules import UserError
 from ryx.modules.shell import (
     END,
@@ -17,7 +18,6 @@ from ryx.modules.shell import (
     run,
     write_atomic,
 )
-from ryx.state import StateError, load_state
 from tests.helpers import FIXTURES, IS_WINDOWS, make_ctx, write
 
 

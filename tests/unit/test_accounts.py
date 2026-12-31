@@ -13,10 +13,10 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
-from ryx import accounts, brains, providers
+from ryx.ai import accounts, brains, providers
+from ryx.ai.providers import ProviderError
 from ryx.modules import UserError, ai
 from ryx.modules import accounts as cli
-from ryx.providers import ProviderError
 from tests.helpers import IS_WINDOWS, make_ctx, write
 from tests.unit.test_providers import FakeServer
 

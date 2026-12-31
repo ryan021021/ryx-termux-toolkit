@@ -8,11 +8,11 @@ import unittest
 from dataclasses import replace
 from unittest import mock
 
-from ryx import accounts, logins
-from ryx.accounts import DOORS, Account, Grant
+from ryx.ai import accounts, logins
+from ryx.ai.accounts import DOORS, Account, Grant
+from ryx.ai.providers import ProviderError
 from ryx.modules import UserError, ai
 from ryx.modules import accounts as cli
-from ryx.providers import ProviderError
 from tests.unit.test_accounts import AccountCase, said
 
 ACCESS, RENEW = "acesso-" + "a" * 40, "renova-" + "b" * 40

@@ -29,9 +29,9 @@ import unittest
 from datetime import UTC, datetime
 from pathlib import Path
 
-from ryx import mesh, mesh_tasks
-from ryx.paths import resolve_paths
-from ryx.taskqueue import open_queue
+from ryx.core.paths import resolve_paths
+from ryx.network import mesh, mesh_tasks
+from ryx.work.taskqueue import open_queue
 from tests.helpers import REPO, write
 from tests.integration.test_failures import wait_for
 from tests.integration.test_mesh_ssh import _keygen, _sshd
@@ -91,7 +91,7 @@ HOOK = f"""
 import time
 from dataclasses import replace
 from pathlib import Path
-from ryx import taskqueue
+from ryx.work import taskqueue
 
 here = Path(__file__).parent
 real = taskqueue.KINDS["checksum"]

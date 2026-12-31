@@ -11,13 +11,14 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import mock
 
-from ryx import bot, services
-from ryx.logger import redact
+from ryx.ai import bot
+from ryx.ai.telegram import MAX_TEXT, Telegram, TelegramError
+from ryx.core.logger import redact
+from ryx.dashboard.panel_data import Service
+from ryx.host import services
 from ryx.modules import UserError
 from ryx.modules import bot as cli
 from ryx.modules import server as server_module
-from ryx.panel_data import Service
-from ryx.telegram import MAX_TEXT, Telegram, TelegramError
 from tests.helpers import IS_WINDOWS, make_ctx, write
 from tests.unit.test_services import FakeSv
 
@@ -229,7 +230,7 @@ class ReadTest(BotCase):
 
     def test_nao_medido_aparece_como_desconhecido(self):
         with mock.patch(
-            "ryx.panel_data.measure_node",
+            "ryx.dashboard.panel_data.measure_node",
             return_value={
                 "battery_percent": None,
                 "charging": None,
@@ -478,8 +479,8 @@ class SecretTest(unittest.TestCase):
         with (
             mock.patch("sys.stdin.isatty", return_value=True),
             mock.patch("getpass.getpass", return_value=f" {TOKEN}\n"),
-            mock.patch("ryx.telegram.Telegram", return_value=api),
-            mock.patch("ryx.bot.pair", return_value=OWNER),
+            mock.patch("ryx.ai.telegram.Telegram", return_value=api),
+            mock.patch("ryx.ai.bot.pair", return_value=OWNER),
         ):
             self.assertEqual(self.run_cli("setup", apply=True, yes=True), 0)
         self.assertEqual(bot.load(self.ctx.paths)["owner"], OWNER)

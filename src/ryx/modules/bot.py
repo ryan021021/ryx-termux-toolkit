@@ -10,12 +10,12 @@ import sys
 import threading
 from typing import Any
 
-from ryx import accounts, brains
-from ryx.locks import LockBusy, exclusive
+from ryx.ai import accounts, brains
+from ryx.core.locks import LockBusy, exclusive
+from ryx.core.permissions import Risk, decide
+from ryx.core.registry import Context, ModuleSpec
+from ryx.core.text import printable
 from ryx.modules import UserError, add_apply_flags, server
-from ryx.permissions import Risk, decide
-from ryx.registry import Context, ModuleSpec
-from ryx.text import printable
 
 SPEC = ModuleSpec("bot", "bots do Telegram: um de controle, só seu, e os de IA que você criar")
 SERVICE_HINT = "ryx bot serve --apply --yes"
@@ -61,7 +61,7 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
 
 
 def _shape(parser: argparse.ArgumentParser) -> None:
-    from ryx import personas
+    from ryx.ai import personas
 
     parser.add_argument("--style", choices=list(personas.STYLES), help="o jeito dele")
     parser.add_argument("--text", help="instruções suas, somadas ao jeito")
@@ -78,8 +78,8 @@ def _shape(parser: argparse.ArgumentParser) -> None:
 
 
 def _setup(ctx: Context, args: argparse.Namespace) -> int:
-    from ryx import bot
-    from ryx.telegram import Telegram, TelegramError
+    from ryx.ai import bot
+    from ryx.ai.telegram import Telegram, TelegramError
 
     decision = decide(Risk.SENSITIVE, args.apply, args.yes)
     if not decision.execute:
@@ -114,7 +114,7 @@ def _setup(ctx: Context, args: argparse.Namespace) -> int:
 
 
 def _brain(ctx: Context, args: argparse.Namespace) -> int:
-    from ryx import bot
+    from ryx.ai import bot
 
     path = bot.ai_path(ctx.paths)
     decision = decide(Risk.SENSITIVE, args.apply, args.yes)
@@ -146,10 +146,10 @@ def _brain(ctx: Context, args: argparse.Namespace) -> int:
 
 
 def _run(ctx: Context) -> int:
-    from ryx import agents, bot, personas
+    from ryx.ai import agents, bot, personas
+    from ryx.ai.telegram import Telegram
+    from ryx.dashboard.panel_data import Service
     from ryx.modules import ai
-    from ryx.panel_data import Service
-    from ryx.telegram import Telegram
 
     if bot.load(ctx.paths) is None and not personas.load(ctx.paths):
         raise UserError("nenhum bot configurado; rode: ryx bot setup --apply --yes")
@@ -198,8 +198,8 @@ def _run(ctx: Context) -> int:
 
 
 def _add(ctx: Context, args: argparse.Namespace) -> int:
-    from ryx import bot, personas
-    from ryx.telegram import TelegramError
+    from ryx.ai import bot, personas
+    from ryx.ai.telegram import TelegramError
 
     personas.refuse_new(ctx.paths, args.name)
     decision = decide(Risk.SENSITIVE, args.apply, args.yes)
@@ -227,7 +227,7 @@ def _add(ctx: Context, args: argparse.Namespace) -> int:
 
 
 def _edit(ctx: Context, args: argparse.Namespace) -> int:
-    from ryx import agents, personas
+    from ryx.ai import agents, personas
 
     old = personas.get(ctx.paths, args.name)
     asked = {
@@ -264,7 +264,7 @@ def _edit(ctx: Context, args: argparse.Namespace) -> int:
 
 
 def _describe(ctx: Context, item: dict[str, Any]) -> None:
-    from ryx import personas
+    from ryx.ai import personas
 
     style = personas.STYLES[item["style"]]
     ctx.out(f"  jeito: {style.name}. {style.about}")
@@ -282,7 +282,7 @@ def _describe(ctx: Context, item: dict[str, Any]) -> None:
 
 
 def _personas(ctx: Context) -> int:
-    from ryx import personas
+    from ryx.ai import personas
 
     found = personas.overview(ctx.paths)
     if not found:
@@ -298,7 +298,7 @@ def _personas(ctx: Context) -> int:
 
 
 def _change(ctx: Context, args: argparse.Namespace) -> int:
-    from ryx import personas
+    from ryx.ai import personas
 
     item = personas.get(ctx.paths, args.name)
     words = {
@@ -323,7 +323,7 @@ def _change(ctx: Context, args: argparse.Namespace) -> int:
 
 
 def run(args: argparse.Namespace, ctx: Context) -> int:
-    from ryx import bot, personas
+    from ryx.ai import bot, personas
 
     if args.action == "list":
         return _personas(ctx)

@@ -9,8 +9,9 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
-from ryx import config, facts, scheduler
-from ryx.scheduler import HEAVY, LIGHT, Candidate, Facts, Requirements
+from ryx.core import config, facts
+from ryx.work import scheduler
+from ryx.work.scheduler import HEAVY, LIGHT, Candidate, Facts, Requirements
 from tests.helpers import FIXTURES, REPO, write
 
 EASY = Requirements(LIGHT, min_memory_mb=32, min_disk_mb=10)

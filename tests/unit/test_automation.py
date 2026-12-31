@@ -9,11 +9,11 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from ryx import boot
-from ryx.backup import create_backup, list_backups
+from ryx.core.permissions import Risk
+from ryx.core.state import load_state
+from ryx.host import boot
+from ryx.host.backup import create_backup, list_backups
 from ryx.modules import OK, Check, UserError, automation
-from ryx.permissions import Risk
-from ryx.state import load_state
 from tests.helpers import make_ctx, write
 
 

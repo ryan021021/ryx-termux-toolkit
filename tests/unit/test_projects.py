@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ryx import projects
+from ryx.host import projects
 from ryx.modules import UserError
 from ryx.modules.projects import answers
 from tests.helpers import IS_WINDOWS, make_ctx, write

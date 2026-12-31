@@ -16,9 +16,9 @@ import time
 import unittest
 from pathlib import Path
 
-from ryx import mesh, mesh_tasks
-from ryx.locks import LockBusy, exclusive
-from ryx.taskqueue import open_queue
+from ryx.core.locks import LockBusy, exclusive
+from ryx.network import mesh, mesh_tasks
+from ryx.work.taskqueue import open_queue
 from tests.helpers import IS_WINDOWS, REPO, write
 from tests.integration.test_mesh_ssh import SshBase
 
@@ -28,7 +28,8 @@ WAIT_S = 20.0
 SENDER = """
 import sys, time
 from pathlib import Path
-from ryx import cli, mesh_tasks
+from ryx import cli
+from ryx.network import mesh_tasks
 
 def stop(*_args):
     Path(sys.argv[1]).write_text("aqui")
@@ -47,7 +48,8 @@ RECEIVER = """
 import os, time
 from dataclasses import replace
 from pathlib import Path
-from ryx import mesh, taskqueue
+from ryx.network import mesh
+from ryx.work import taskqueue
 
 mesh.read_message.__defaults__ = (3.0,)
 here = Path(__file__).parent

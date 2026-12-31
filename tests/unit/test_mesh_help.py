@@ -11,11 +11,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ryx import mesh, mesh_help, mesh_tasks
-from ryx.locks import exclusive
-from ryx.mesh import LinkError, MeshError, RefusedError
-from ryx.providers import ProviderError
-from ryx.scheduler import Facts
+from ryx.ai.providers import ProviderError
+from ryx.core.locks import exclusive
+from ryx.network import mesh, mesh_help, mesh_tasks
+from ryx.network.mesh import LinkError, MeshError, RefusedError
+from ryx.work.scheduler import Facts
 from tests.helpers import make_ctx, write
 from tests.unit.test_mesh import fake_identity, key_line
 

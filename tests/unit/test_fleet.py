@@ -12,11 +12,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ryx import fleet, mesh, mesh_tasks, phones, services
-from ryx.mesh import LinkError, MeshError
+from ryx.core.platform import PlatformInfo
+from ryx.host import phones, services
 from ryx.modules import OK, WARN, UserError, server
 from ryx.modules import node as cli
-from ryx.platform import PlatformInfo
+from ryx.network import fleet, mesh, mesh_tasks
+from ryx.network.mesh import LinkError, MeshError
 from tests.helpers import make_ctx
 from tests.unit.test_mesh import fake_identity, key_line
 

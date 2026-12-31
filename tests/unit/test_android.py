@@ -17,10 +17,11 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest import mock
 
-from ryx import accounts, panel, panel_app
+from ryx.ai import accounts
+from ryx.dashboard import panel, panel_app
 from tests.helpers import REPO
 
-APP = REPO / "android"
+APP = REPO / "apps" / "android"
 JAVA = {p.stem: p.read_text("utf-8") for p in (APP / "java").rglob("*.java")}
 SCRIPT = (APP / "assets" / "preparar.sh").read_text("utf-8")
 NS = "{http://schemas.android.com/apk/res/android}"

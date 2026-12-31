@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ryx import appdata
+from ryx.host import appdata
 from ryx.modules import UserError
 from tests.helpers import IS_WINDOWS, make_ctx
 

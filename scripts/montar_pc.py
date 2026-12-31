@@ -6,7 +6,8 @@ Dentro vão `kraken-pc.pyzw` (o programa, em Python puro), `Kraken.cmd` para o W
 para o Linux. O computador precisa ter Python 3.11 ou mais novo, com tkinter, e o cliente `ssh`.
 Os arquivos saem do último commit, com data fixa: o mesmo commit dá sempre o mesmo zip.
 
-O instalador é `pc/Kraken.cs` com o programa dentro, compilado pelo csc.exe que já vem no Windows.
+O instalador é `apps/pc/Kraken.cs` com o programa dentro, compilado pelo csc.exe do
+Windows.
 Ele não tem assinatura digital. O compilador grava a hora: dois iguais por dentro têm somas
 diferentes.
 """
@@ -38,7 +39,7 @@ import sys
 if sys.version_info < (3, 11):
     raise SystemExit("o Kraken precisa do Python 3.11 ou mais novo")
 
-from ryx.remote_window import launch
+from ryx.desktop.remote_window import launch
 
 sys.exit(launch(sys.argv[1:]))
 '''
@@ -113,7 +114,7 @@ def compiler() -> Path | None:
 
 def setup(csc: Path, commit: str = "HEAD") -> bytes:
     """O instalador do Windows, com o programa, o ícone e a licença dentro."""
-    parts = sources(commit, "pc", "LICENSE", "pyproject.toml", MARK)
+    parts = sources(commit, "apps/pc", "LICENSE", "pyproject.toml", MARK)
     version = VERSION_RE.search(parts["pyproject.toml"].decode())
     if version is None:
         raise SystemExit("erro: não achei a versão no pyproject.toml")
@@ -124,10 +125,10 @@ def setup(csc: Path, commit: str = "HEAD") -> bytes:
         f'[assembly: AssemblyInformationalVersion("{version[1]}")]\n'
     )
     files = {
-        "Kraken.cs": parts["pc/Kraken.cs"],
+        "Kraken.cs": parts["apps/pc/Kraken.cs"],
         "About.cs": about.encode(),
-        "kraken.ico": parts["pc/kraken.ico"],
-        "kraken.manifest": parts["pc/kraken.manifest"],
+        "kraken.ico": parts["apps/pc/kraken.ico"],
+        "kraken.manifest": parts["apps/pc/kraken.manifest"],
         "license": parts["LICENSE"],
         "mark": parts[MARK.removeprefix("src/")],
         "program": program(commit),

@@ -8,12 +8,12 @@ import re
 import tempfile
 from pathlib import Path
 
-from ryx.backup import create_backup
+from ryx.core.paths import Paths, find_resource
+from ryx.core.permissions import Risk, decide
+from ryx.core.registry import Context, ModuleSpec
+from ryx.core.state import flush_folder, flush_to_disk, load_state, update_state
+from ryx.host.backup import create_backup
 from ryx.modules import UserError, add_apply_flags
-from ryx.paths import Paths, find_resource
-from ryx.permissions import Risk, decide
-from ryx.registry import Context, ModuleSpec
-from ryx.state import flush_folder, flush_to_disk, load_state, update_state
 
 SPEC = ModuleSpec("shell", "Bloco gerenciado no .bashrc/.zshrc (prompt e aliases)")
 START = "# >>> ryx >>>"

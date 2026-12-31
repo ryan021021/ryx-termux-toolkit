@@ -176,7 +176,7 @@ um `sshd` rodando; chamar precisa de `ssh`.
 | `ryx node rpc --peer ID --key SHA256:...` | leitura | uso interno: é o comando forçado que o `sshd` roda; lê uma mensagem JSON da entrada, em até 10 s, com no máximo 4 conexões por par. O motivo das recusas fica em `state/rpc.log` |
 
 Limites do RPC: uma mensagem por conexão, até 64 KiB, exatamente os campos `v`, `id`, `ts`, `type` (e
-`body`, só em `submit`: `key`, `kind`, `args`); `type` só um dos tipos de `MESSAGE_BODY` em `src/ryx/mesh.py`; `ts` a até 120 s do relógio local; `id` de uso único por par (repetido é recusado como replay).
+`body`, só em `submit`: `key`, `kind`, `args`); `type` só um dos tipos de `MESSAGE_BODY` em `src/ryx/network/mesh.py`; `ts` a até 120 s do relógio local; `id` de uso único por par (repetido é recusado como replay).
 O comando que o par pede no `ssh` é ignorado. Par revogado é recusado mesmo que a linha volte ao `authorized_keys`.
 
 Tarefa remota: nada roda sem `ryx node grant` no nó que recebe, e parear de novo ou revogar apaga a liberação. Só

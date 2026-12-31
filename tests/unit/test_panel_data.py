@@ -13,12 +13,16 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from ryx import accounts, colab, grok, mesh, mesh_tasks, panel_data, scheduler, upkeep
+from ryx.ai import accounts, colab, grok
+from ryx.core.permissions import Risk
+from ryx.core.state import update_state
+from ryx.dashboard import panel_data
+from ryx.dashboard.panel_data import Service
+from ryx.host import upkeep
 from ryx.modules import UserError, automation, packages
-from ryx.panel_data import Service
-from ryx.permissions import Risk
-from ryx.state import update_state
-from ryx.taskqueue import TaskError, open_queue
+from ryx.network import mesh, mesh_tasks
+from ryx.work import scheduler
+from ryx.work.taskqueue import TaskError, open_queue
 from tests.helpers import make_ctx, write
 
 PEER = "a1b2c3d4e5f60718"
@@ -161,10 +165,10 @@ class SnapshotTest(PanelCase):
         grok.save(self.ctx.paths, grok.Settings("xai-" + "a" * 40))
         with (
             mock.patch.object(mesh, "call", side_effect=AssertionError("rede")),
-            mock.patch("ryx.providers.Grok.probe", side_effect=AssertionError("grok")),
-            mock.patch("ryx.providers.Colab.probe", side_effect=AssertionError("colab")),
-            mock.patch("ryx.providers.LlamaServer.probe", side_effect=AssertionError("llama")),
-            mock.patch("ryx.providers.ClaudeCode.probe", side_effect=AssertionError("claude")),
+            mock.patch("ryx.ai.providers.Grok.probe", side_effect=AssertionError("grok")),
+            mock.patch("ryx.ai.providers.Colab.probe", side_effect=AssertionError("colab")),
+            mock.patch("ryx.ai.providers.LlamaServer.probe", side_effect=AssertionError("llama")),
+            mock.patch("ryx.ai.providers.ClaudeCode.probe", side_effect=AssertionError("claude")),
         ):
             found = self.service.snapshot()
         states = {item["name"]: item["state"] for item in found["ai"]["adapters"]}

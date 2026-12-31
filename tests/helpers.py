@@ -7,10 +7,10 @@ import logging
 import os
 from pathlib import Path
 
-from ryx.config import BUILTIN_DEFAULTS, Config
-from ryx.paths import resolve_paths
-from ryx.platform import detect
-from ryx.registry import Context
+from ryx.core.config import BUILTIN_DEFAULTS, Config
+from ryx.core.paths import resolve_paths
+from ryx.core.platform import detect
+from ryx.core.registry import Context
 
 REPO = Path(__file__).resolve().parents[1]
 FIXTURES = Path(__file__).resolve().parent / "fixtures"

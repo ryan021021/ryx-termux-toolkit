@@ -1,6 +1,6 @@
 # ADR-0003 — Capacidades com estado e frescor
 
-Estado: ACEITA (21/10/2026, T104). É a primeira fatia da Fase 1; código em `src/ryx/capabilities.py`.
+Estado: ACEITA (21/10/2026, T104). É a primeira fatia da Fase 1; código em `src/ryx/core/capabilities.py`.
 
 ## Contexto
 

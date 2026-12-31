@@ -2,7 +2,7 @@
 
 import unittest
 
-from ryx.permissions import (
+from ryx.core.permissions import (
     Approval,
     Level,
     Plan,

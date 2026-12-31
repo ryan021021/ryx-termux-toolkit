@@ -15,7 +15,7 @@ import unittest
 from importlib.util import find_spec
 from pathlib import Path
 
-from ryx import boot
+from ryx.host import boot
 from tests.helpers import FIXTURES, REPO
 
 SH = shutil.which("sh")

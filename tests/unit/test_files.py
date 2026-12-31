@@ -12,10 +12,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ryx import files, upkeep
-from ryx.backup import list_backups
+from ryx.host import files, upkeep
+from ryx.host.backup import list_backups
 from ryx.modules import UserError
-from ryx.scheduler import Facts
+from ryx.work.scheduler import Facts
 from tests.helpers import IS_WINDOWS, make_ctx, write
 
 
@@ -219,7 +219,7 @@ class UpkeepTest(FilesCase):
         self.addCleanup(child.kill)
         time.sleep(0.3)
         with self.assertRaisesRegex(UserError, "server stop"):
-            from ryx.services import ServiceInfo
+            from ryx.host.services import ServiceInfo
 
             upkeep.target(child.pid, [ServiceInfo("x", "RUNNING", True, child.pid, 1, True, "")])
         for pid in (os.getpid(), os.getppid(), 2**22 - 1):

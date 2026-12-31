@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ryx import apps
+from ryx.shop import apps
 
 
 def valid_download_manifest():

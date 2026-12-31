@@ -32,7 +32,7 @@ nome desconhecido ali é erro de configuração. Módulo desligado não aparece 
 ## Escrever um módulo novo
 
 1. Crie `src/ryx/modules/<nome>.py` com `SPEC`, `add_parser` e `run(args, ctx)`.
-2. Acrescente o nome em `MODULE_NAMES` (`src/ryx/registry.py`) e em `config/modules.toml`.
+2. Acrescente o nome em `MODULE_NAMES` (`src/ryx/core/registry.py`) e em `config/modules.toml`.
 3. Use `permissions.decide` antes de qualquer escrita e injete dependências externas para testar.
 4. Escreva testes em `tests/unit/` e, se tocar o CLI, em `tests/integration/`. O teste estático de
    `tests/security/` já cobre `eval`, `exec`, `os.system` e `shell=True`.

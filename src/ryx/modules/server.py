@@ -19,15 +19,15 @@ from collections.abc import Callable
 from pathlib import Path
 
 import ryx
-from ryx import boot, phones, services
-from ryx.locks import LockBusy, exclusive
-from ryx.logger import redact
+from ryx.core.locks import LockBusy, exclusive
+from ryx.core.logger import redact
+from ryx.core.permissions import Risk, decide, inside
+from ryx.core.platform import run_status, run_text
+from ryx.core.registry import Context, ModuleSpec
+from ryx.core.text import printable
+from ryx.host import boot, phones, services
 from ryx.modules import FAIL, OK, WARN, Check, UserError, add_apply_flags, report
 from ryx.modules.shell import write_atomic
-from ryx.permissions import Risk, decide, inside
-from ryx.platform import run_status, run_text
-from ryx.registry import Context, ModuleSpec
-from ryx.text import printable
 
 SPEC = ModuleSpec(
     "server", "Servidor no celular: SSH, serviços seus, registro e início com o aparelho"
@@ -634,7 +634,7 @@ def _boot(ctx: Context, args: argparse.Namespace) -> int:
 
 def _always(ctx: Context, args: argparse.Namespace) -> int:
     """Pedir este comando já é dizer que o aparelho é um servidor: vale em qualquer perfil."""
-    from ryx import always
+    from ryx.host import always
 
     unit = runit(ctx)
     app = always.boot_app()
@@ -655,7 +655,7 @@ def _always(ctx: Context, args: argparse.Namespace) -> int:
 
 
 def _guard(ctx: Context, _args: argparse.Namespace) -> int:
-    from ryx import always, guard
+    from ryx.host import always, guard
 
     try:
         with exclusive(guard.lock_path(ctx.paths), 3.0):
@@ -668,14 +668,14 @@ def _guard(ctx: Context, _args: argparse.Namespace) -> int:
 
 
 def _events(ctx: Context, args: argparse.Namespace) -> int:
-    from ryx import always
+    from ryx.host import always
 
     always.print_events(ctx, args.lines)
     return 0
 
 
 def _space(ctx: Context, _args: argparse.Namespace) -> int:
-    from ryx import upkeep
+    from ryx.host import upkeep
     from ryx.modules.files import human
 
     prefix = Path(ctx.platform.prefix) if ctx.platform.prefix else None
@@ -688,7 +688,7 @@ def _space(ctx: Context, _args: argparse.Namespace) -> int:
 
 
 def _clean(ctx: Context, args: argparse.Namespace) -> int:
-    from ryx import upkeep
+    from ryx.host import upkeep
     from ryx.modules.files import human
 
     prefix = Path(ctx.platform.prefix) if ctx.platform.prefix else None
@@ -722,7 +722,7 @@ def _phone(ctx: Context, _args: argparse.Namespace) -> int:
 
 
 def _nightly(ctx: Context, args: argparse.Namespace) -> int:
-    from ryx import upkeep
+    from ryx.host import upkeep
 
     on = args.power == "on"
     decision = decide(Risk.REVERSIBLE, args.apply, args.yes)
@@ -735,7 +735,7 @@ def _nightly(ctx: Context, args: argparse.Namespace) -> int:
 
 
 def _end(ctx: Context, args: argparse.Namespace) -> int:
-    from ryx import upkeep
+    from ryx.host import upkeep
 
     unit = runit(ctx)
     found = upkeep.target(args.pid, unit.list() if unit.installed else [])
@@ -859,7 +859,7 @@ def overview(ctx: Context) -> dict[str, object]:
         found["supervisor"] = (
             any(item.state != services.UNKNOWN for item in items) if items else None
         )
-    from ryx import always
+    from ryx.host import always
 
     found["always"] = always.overview(ctx, unit)
     return found

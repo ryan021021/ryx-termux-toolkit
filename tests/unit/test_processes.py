@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ryx import processes
+from ryx.host import processes
 from tests.helpers import IS_WINDOWS
 
 
@@ -54,12 +54,12 @@ class TreeTest(unittest.TestCase):
 
 class PulseTest(unittest.TestCase):
     def test_pulso_soma_por_servico(self):
-        from ryx.panel_data import Service
+        from ryx.dashboard.panel_data import Service
 
         items = [{**one, "cpu_percent": 1.5} for one in FOUND]
         service = mock.Mock()
         service.ctx.platform.prefix, service.ctx.platform.is_termux = "/usr", True
-        with mock.patch("ryx.services.Runit.pids", return_value={"ollama": 10, "morto": 99}):
+        with mock.patch("ryx.host.services.Runit.pids", return_value={"ollama": 10, "morto": 99}):
             found = Service._service_use(service, items)
         self.assertEqual(found, {"ollama": {"memory_mb": 2405, "cpu_percent": 4.5}})
         service.ctx.platform.is_termux = False

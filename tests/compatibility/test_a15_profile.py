@@ -5,7 +5,7 @@ import unittest
 from datetime import UTC, datetime
 from pathlib import Path
 
-from ryx import capabilities as caps
+from ryx.core import capabilities as caps
 
 FIXTURE_PATH = Path(__file__).resolve().parent.parent / "fixtures" / "profile_a15.json"
 T0 = datetime(2026, 10, 20, 12, 0, tzinfo=UTC)

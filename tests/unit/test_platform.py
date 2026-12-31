@@ -1,7 +1,7 @@
 import sys
 import unittest
 
-from ryx.platform import Shared, detect, run_status, run_text
+from ryx.core.platform import Shared, detect, run_status, run_text
 
 TERMUX_PREFIX = "/data/data/com.termux/files/usr"
 

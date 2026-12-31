@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ryx import panel_app
+from ryx.dashboard import panel_app
 from ryx.modules import UserError
 from ryx.modules import app as cli
 from tests.helpers import IS_WINDOWS, make_ctx, write

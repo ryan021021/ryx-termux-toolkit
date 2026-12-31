@@ -5,7 +5,7 @@ from __future__ import annotations
 import http.client
 import unittest
 
-from ryx import web
+from ryx.host import web
 from ryx.modules import UserError
 from tests.unit.test_providers import FakeServer
 

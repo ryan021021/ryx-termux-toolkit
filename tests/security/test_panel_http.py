@@ -14,11 +14,13 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import urlencode
 
-from ryx import guests, mesh, mesh_tasks, panel, panel_actions, panel_app, services
+from ryx.dashboard import panel, panel_actions, panel_app
+from ryx.dashboard.panel import PanelServer
+from ryx.dashboard.panel_data import Service
+from ryx.host import services
 from ryx.modules import server as server_module
-from ryx.panel import PanelServer
-from ryx.panel_data import Service
-from ryx.taskqueue import open_queue
+from ryx.network import guests, mesh, mesh_tasks
+from ryx.work.taskqueue import open_queue
 from tests.helpers import IS_WINDOWS, REPO, make_ctx, write
 from tests.unit.test_mesh import fake_identity, key_line
 from tests.unit.test_services import FakeSv

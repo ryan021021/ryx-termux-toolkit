@@ -7,7 +7,8 @@ import json
 import socket
 from unittest import mock
 
-from ryx import files, panel
+from ryx.dashboard import panel
+from ryx.host import files
 from tests.helpers import IS_WINDOWS
 from tests.security.test_panel_http import PanelServerCase
 

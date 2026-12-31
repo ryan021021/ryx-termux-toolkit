@@ -18,8 +18,9 @@ DRIVER = '''
 import sys, threading, time
 from dataclasses import replace
 from pathlib import Path
-from ryx import cli, taskqueue
-from ryx.locks import exclusive
+from ryx import cli
+from ryx.work import taskqueue
+from ryx.core.locks import exclusive
 
 def slow(root, args):
     Path(sys.argv[1]).write_text("rodando")

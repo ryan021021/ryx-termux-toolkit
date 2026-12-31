@@ -5,7 +5,7 @@ Estado: ACEITA (30/12/2026), a pedido do mantenedor. Usa o validador da [0007](0
 
 ## Decisão
 
-1. **A vitrine é fixa** (`src/ryx/store.py`). Fora dela, `search` procura na lista que o aparelho já baixou, sem abrir conexão.
+1. **A vitrine é fixa** (`src/ryx/shop/store.py`). Fora dela, `search` procura na lista que o aparelho já baixou, sem abrir conexão.
 2. **Só o repositório que o Termux já usa** (e, desde a [0031](0031-programas-de-fora-do-termux.md), npm e PyPI com versão fixa)**.** O ryx não baixa arquivo nem script de site; quem confere assinatura é o apt.
 3. **O apt simula antes.** `apt-get -s` diz o que entra, atualiza e sai. Instalação que apagaria outro pacote é recusada.
 4. **Pacote de que o servidor precisa não sai,** nem por dependência (`PROTECTED`: python, openssh, runit, bash e outros).

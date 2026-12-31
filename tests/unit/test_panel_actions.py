@@ -10,13 +10,15 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ryx import panel_actions, processes, providers
+from ryx.ai import providers
 from ryx.cli import build_parser
+from ryx.core.registry import MODULE_NAMES, build_registry
+from ryx.dashboard import panel_actions
+from ryx.dashboard.panel_actions import ACTIONS, Jobs
+from ryx.dashboard.panel_data import Service
+from ryx.host import processes
 from ryx.modules import UserError, ai
-from ryx.panel_actions import ACTIONS, Jobs
-from ryx.panel_data import Service
-from ryx.registry import MODULE_NAMES, build_registry
-from ryx.taskqueue import open_queue
+from ryx.work.taskqueue import open_queue
 from tests.helpers import REPO, make_ctx, write
 
 FLAGS = dict.fromkeys(MODULE_NAMES, True)

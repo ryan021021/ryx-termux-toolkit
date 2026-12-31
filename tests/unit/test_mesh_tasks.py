@@ -15,10 +15,12 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from ryx import backup, mesh, mesh_tasks, taskqueue
-from ryx.locks import exclusive
+from ryx.core.locks import exclusive
+from ryx.host import backup
 from ryx.modules import UserError, node, tasks
-from ryx.scheduler import HEAVY, Facts, Requirements
+from ryx.network import mesh, mesh_tasks
+from ryx.work import taskqueue
+from ryx.work.scheduler import HEAVY, Facts, Requirements
 from tests.helpers import make_ctx, write
 from tests.unit.test_mesh import NOW, fake_identity, key_line
 

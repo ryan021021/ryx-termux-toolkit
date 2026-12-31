@@ -10,10 +10,10 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from ryx import boot, services
 from ryx.cli import build_parser
+from ryx.core.registry import MODULE_NAMES, build_registry
+from ryx.host import boot, services
 from ryx.modules import UserError, server
-from ryx.registry import MODULE_NAMES, build_registry
 from tests.helpers import IS_WINDOWS, make_ctx, write
 
 

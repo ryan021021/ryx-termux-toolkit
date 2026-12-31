@@ -12,12 +12,13 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from ryx import dispatch, mesh, mesh_tasks, scheduler, taskqueue
-from ryx.locks import exclusive
+from ryx.core.locks import exclusive
 from ryx.modules import UserError
 from ryx.modules import scheduler as cli
 from ryx.modules import tasks as tasks_cli
-from ryx.scheduler import Facts
+from ryx.network import mesh, mesh_tasks
+from ryx.work import dispatch, scheduler, taskqueue
+from ryx.work.scheduler import Facts
 from tests.helpers import make_ctx, write
 from tests.unit.test_mesh import NOW, fake_identity, key_line
 

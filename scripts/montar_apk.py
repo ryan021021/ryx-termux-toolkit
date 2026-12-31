@@ -1,4 +1,4 @@
-"""Monta o app Android (android/) com as ferramentas do SDK, sem Gradle e sem baixar nada.
+"""Monta o app Android (apps/android/) com as ferramentas do SDK, sem Gradle e sem baixar nada.
 
     python scripts/montar_apk.py [--sdk PASTA] [--chave ARQ --senha-em VARIAVEL] [--saida ARQ]
 
@@ -19,7 +19,7 @@ import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-APP = REPO / "android"
+APP = REPO / "apps" / "android"
 INSIDE = ("src", "config", "templates", "pyproject.toml", "README.md", "LICENSE")
 MIN_SDK, TARGET_SDK = 24, 36
 

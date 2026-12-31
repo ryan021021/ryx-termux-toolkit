@@ -15,27 +15,20 @@ import time
 from pathlib import Path
 from typing import Any
 
-from ryx import (
-    __version__,
-    accounts,
-    brains,
-    fleet,
-    mesh,
-    mesh_diag,
-    mesh_help,
-    mesh_tasks,
-    panel_app,
-    phones,
-)
-from ryx.facts import measure_facts
-from ryx.mesh import MeshError
+from ryx import __version__
+from ryx.ai import accounts, brains
+from ryx.ai.providers import CHAT, HEALTHY
+from ryx.core.facts import measure_facts
+from ryx.core.permissions import Risk, decide
+from ryx.core.registry import Context, ModuleSpec
+from ryx.core.text import printable
+from ryx.dashboard import panel_app
+from ryx.host import phones
 from ryx.modules import UserError, add_apply_flags, report
-from ryx.permissions import Risk, decide
-from ryx.providers import CHAT, HEALTHY
-from ryx.registry import Context, ModuleSpec
-from ryx.rpclog import note
-from ryx.taskqueue import KINDS, MAX_LINE, TaskError, describe_args
-from ryx.text import printable
+from ryx.network import fleet, mesh, mesh_diag, mesh_help, mesh_tasks
+from ryx.network.mesh import MeshError
+from ryx.network.rpclog import note
+from ryx.work.taskqueue import KINDS, MAX_LINE, TaskError, describe_args
 
 SPEC = ModuleSpec("node", "mesh pelo OpenSSH: identidade, pareamento, RPC tipado e tarefa remota")
 
@@ -240,7 +233,7 @@ def _join(args: argparse.Namespace, ctx: Context) -> int:
 
 def _invite(args: argparse.Namespace, ctx: Context) -> int:
     """Mostra o código e pergunta por quem entrou. O sim é de quem está neste terminal."""
-    from ryx import invite, joining
+    from ryx.network import invite, joining
 
     decision = decide(Risk.SENSITIVE, args.apply, args.yes)
     if not decision.execute:
@@ -270,7 +263,7 @@ def _invite(args: argparse.Namespace, ctx: Context) -> int:
 
 
 def _enter(args: argparse.Namespace, ctx: Context) -> int:
-    from ryx import invite, joining
+    from ryx.network import invite, joining
 
     host, _port, _secret = invite.read_code(args.code)
     decision = decide(Risk.SENSITIVE, args.apply, args.yes)
@@ -290,7 +283,7 @@ def _enter(args: argparse.Namespace, ctx: Context) -> int:
 
 
 def _joined(ctx: Context, now: dict[str, Any]) -> int:
-    from ryx import invite, joining
+    from ryx.network import invite, joining
 
     if now["state"] == joining.JOINED:
         ctx.out(f"{now['name']} está na rede, sem nenhuma permissão; dê com ryx node grant")
@@ -380,8 +373,8 @@ def _rpc(args: argparse.Namespace, ctx: Context) -> int:
     O par só vê a resposta em JSON. O motivo completo vai para o log deste nó, nunca para o stderr
     da conexão.
     """
-    from ryx import vouch
     from ryx.modules import server
+    from ryx.network import vouch
 
     caught: list[Exception] = []
     try:

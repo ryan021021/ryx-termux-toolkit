@@ -11,9 +11,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ryx import files, projects, repos
+from ryx.host import files, projects
 from ryx.modules import UserError
 from ryx.modules import projects as module
+from ryx.shop import repos
 from tests.helpers import IS_WINDOWS, make_ctx, write
 
 URL = "https://github.com/alguem/meu-site"
