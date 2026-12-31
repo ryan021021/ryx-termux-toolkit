@@ -52,8 +52,9 @@ Section = dict[str, Any]
 def clean(value: Any) -> Any:
     """Mascara segredo e tira caractere de controle de todo texto, em qualquer nível."""
     if isinstance(value, str):
-        value = uncolor(value)
-        # Duas vezes: antes do corte de tamanho e depois da troca dos caracteres de controle.
+        # Antes de tirar as cores, que podem levar a primeira letra de "senha="; antes do corte de
+        # tamanho; e depois da troca dos caracteres de controle.
+        value = uncolor(redact(value))
         return redact(printable(redact(value)))
     if isinstance(value, dict):
         return {key: clean(item) for key, item in value.items()}
@@ -445,4 +446,4 @@ def read_node(ctx: Context, measured: Section) -> Section:
 
 def clean_text(text: str) -> str:
     """Como `clean`, mas o texto de várias linhas continua com elas."""
-    return "\n".join(clean(line) for line in redact(uncolor(text)).split("\n"))
+    return "\n".join(clean(line) for line in redact(uncolor(redact(text))).split("\n"))

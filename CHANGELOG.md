@@ -4,6 +4,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões: 
 
 ## [Unreleased]
 
+### Segurança
+- Chave ou token com cor de terminal encostada saía sem máscara no registro e no painel. Agora sai mascarada.
+
 ### Mudado
 - Código dividido por assunto: nenhum arquivo Python passa de 600 linhas, nenhum grupo depende de outro acima dele, e
   `docs/engineering/EXTENDING.md` diz onde entra cada coisa nova. Três testes reprovam quem voltar atrás. Nada muda no uso.
